@@ -22,7 +22,7 @@ const STATUS_CHIPS = [["new", "To review"], ["relevant", "Relevant"], ["actioned
 export default function RegWatch() {
   const d = useData();
   const [rows, setRows] = useState([]); const [sources, setSources] = useState([]); const [loading, setLoading] = useState(true);
-  const [f, setF] = useState({ status: "new", firm: "all", rel: "all", src: "all", dept: "all", q: "" }); const [folds, setFolds] = useState({}); const [showOld, setShowOld] = useState({}); const [aiOn, setAiOn] = useState(false); const [edit, setEdit] = useState(null);
+  const [f, setF] = useState({ status: "new", firm: "all", rel: "all", src: "all", dept: "all", q: "" }); const [sel, setSel] = useState(new Set()); const [folds, setFolds] = useState({}); const [showOld, setShowOld] = useState({}); const [aiOn, setAiOn] = useState(false); const [edit, setEdit] = useState(null);
   const [scanning, setScanning] = useState(false); const [showSrc, setShowSrc] = useState(false); const [digest, setDigest] = useState(false);
   const load = async () => {
     const [u, s] = await Promise.all([
@@ -45,6 +45,14 @@ export default function RegWatch() {
   const sections = useMemo(() => sectionsByDepartment(list, today), [list, today]);
   const searching = !!f.q.trim();
   const isOpen = (sec, i) => folds[sec.id] ?? (searching || f.dept !== "all" || i === 0 || sec.high > 0 && sec.id !== "other");
+  const tick = (id) => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
+  const mark = async (ids, status) => {
+    if (!ids.length) return;
+    const stamp = new Date().toISOString();
+    const r = await run(supabase.from("hub_reg_updates").update(status === "new" ? { status, updated_at: stamp } : { status, reviewed_by: d.me.id, reviewed_by_name: d.me.full_name, reviewed_at: stamp, updated_at: stamp }).in("id", ids).in("status", ["new", "hidden", "relevant", "not_relevant"]),
+      status === "not_relevant" ? `${ids.length} marked not relevant. They are hidden from "To review" (see the "Not relevant" tab).` : `${ids.length} put back in "To review"`);
+    if (r.ok) { setSel(new Set()); load(); }
+  };
   const scan = async () => {
     setScanning(true);
     const { data, error } = await supabase.functions.invoke("reg-watch", { method: "POST", body: {} });
@@ -80,15 +88,19 @@ export default function RegWatch() {
         <button className={f.dept === "all" ? "on" : ""} onClick={() => set("dept", "all")}>All departments ({base.length})</button>
         {DEPARTMENTS.filter((x) => deptCount[x.id]).map((x) => <button key={x.id} className={f.dept === x.id ? "on" : ""} onClick={() => set("dept", x.id)}>{x.name} ({deptCount[x.id]})</button>)}
       </div>
+      {sel.size > 0 && <div className="cmp-catch small" style={{ position: "sticky", top: 0, zIndex: 5 }}>
+        <span><b>{sel.size}</b> ticked</span>
+        <span style={{ display: "flex", gap: 6 }}><button className="btn-ghost" onClick={() => setSel(new Set())}>Clear</button>
+          <button className="cmp-btn-add" onClick={() => mark([...sel], "not_relevant")}>✕ Mark {sel.size} as not relevant</button></span></div>}
       {loading ? <div className="loading">Loading…</div> : list.length === 0 ? <Empty>{rows.length ? "Nothing in this list." : "No notices yet. Press “Scan now” to read the official sites."}</Empty> : sections.map((sec, i) => (
         <div key={sec.id} className="cmp-month">
           <div className="cmp-month-h cmp-fold" onClick={() => setFolds({ ...folds, [sec.id]: !isOpen(sec, i) })}>
             <span className="cmp-fold-t">{isOpen(sec, i) ? "▾" : "▸"} {sec.name}</span>
-            <span>{sec.high > 0 && <em className="cmp-late">{sec.high} high</em>}{sec.nextDeadline && <em className="cmp-late" style={{ background: "#fef3c7", color: "#92400e" }}>comments by {fmtDate(sec.nextDeadline)}</em>}{sec.count}</span></div>
+            <span>{f.status === "new" && isOpen(sec, i) && <button className="btn-ghost sm" onClick={(e) => { e.stopPropagation(); const ids = [...sec.recent, ...sec.older].map((r) => r.id); const all = ids.every((x) => sel.has(x)); const n = new Set(sel); ids.forEach((x) => (all ? n.delete(x) : n.add(x))); setSel(n); }}>Tick all</button>}{sec.high > 0 && <em className="cmp-late">{sec.high} high</em>}{sec.nextDeadline && <em className="cmp-late" style={{ background: "#fef3c7", color: "#92400e" }}>comments by {fmtDate(sec.nextDeadline)}</em>}{sec.count}</span></div>
           {isOpen(sec, i) && <>
-            {sec.recent.map((r) => <RegRow key={r.id} r={r} onOpen={setEdit} />)}
+            {sec.recent.map((r) => <RegRow key={r.id} r={r} onOpen={setEdit} ticked={sel.has(r.id)} onTick={tick} onMark={mark} />)}
             {sec.older.length > 0 && (showOld[sec.id] || sec.recent.length === 0
-              ? sec.older.slice(0, 100).map((r) => <RegRow key={r.id} r={r} onOpen={setEdit} />)
+              ? sec.older.slice(0, 100).map((r) => <RegRow key={r.id} r={r} onOpen={setEdit} ticked={sel.has(r.id)} onTick={tick} onMark={mark} />)
               : <div className="small-muted" style={{ padding: "6px 10px" }}><button className="btn-ghost sm" onClick={() => setShowOld({ ...showOld, [sec.id]: true })}>Show {sec.older.length} older notice{sec.older.length === 1 ? "" : "s"}</button></div>)}
             {sec.older.length > 100 && (showOld[sec.id] || sec.recent.length === 0) && <div className="small-muted" style={{ padding: "6px 10px" }}>Showing the newest 100 older notices. Use the filters to narrow.</div>}
           </>}
@@ -101,10 +113,11 @@ export default function RegWatch() {
 
 const sameDepts = (chosen, row) => { const auto = departmentsOf({ ...row, departments: [] }); return chosen.length === auto.length && chosen.every((x, i) => x === auto[i]); };
 
-function RegRow({ r, onOpen }) {
+function RegRow({ r, onOpen, ticked, onTick, onMark }) {
   const deps = departmentsOf(r).slice(1).filter((x) => x !== "other");
   return (
     <div className="cmp-row" onClick={() => onOpen(r)} style={{ alignItems: "flex-start" }}>
+      {r.status === "new" && <input type="checkbox" checked={!!ticked} onClick={(e) => e.stopPropagation()} onChange={() => onTick(r.id)} title="Tick to mark several as not relevant" style={{ marginTop: 4 }} />}
       <span className="small-muted" style={{ minWidth: 86 }}>{fmtDate(r.published_on)}</span>
       <span className="cmp-title" style={{ flex: "1 1 320px" }}><b>{r.title}</b>
         <div style={{ marginTop: 3 }}>{(r.tags || []).map((t) => <Pill key={t} tone="cyan">{t}</Pill>)}{deps.map((x) => <Pill key={x} tone="blue" title="Also relevant to this department">also: {DEPT_NAME[x]}</Pill>)}</div></span>
@@ -112,6 +125,8 @@ function RegRow({ r, onOpen }) {
       {r.comment_by && <Pill tone="amber" title="Last date to send comments to BIS">Comments by {fmtDate(r.comment_by)}</Pill>}
       <Pill tone={KIND_TONE[r.doc_kind]}>{KIND[r.doc_kind] || "Notice"}</Pill>
       <Pill tone={REL_TONE[r.relevance]}>{r.relevance} relevance</Pill>
+      {r.status === "new" && <button className="btn-ghost sm" title="Hide this notice: not relevant to Velite" onClick={(e) => { e.stopPropagation(); onMark([r.id], "not_relevant"); }}>✕ Not relevant</button>}
+      {r.status === "not_relevant" && <button className="btn-ghost sm" onClick={(e) => { e.stopPropagation(); onMark([r.id], "new"); }}>↩ Put back</button>}
       {r.status !== "new" && <Pill tone={r.status === "actioned" ? "green" : ""}>{STATUS_CHIPS.find((c) => c[0] === r.status)?.[1] || r.status}</Pill>}
     </div>
   );
