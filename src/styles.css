@@ -1014,3 +1014,6 @@ button.qc-row{cursor:pointer;} button.qc-row:hover{background:#f9fafb;}
 .cmp-grp .cmp-row{padding-left:44px;background:#fafbfc;}
 .cmp-fold{cursor:pointer;user-select:none;} .cmp-fold.old{background:#f2f4f7;color:#475467;} .cmp-fold.old span:last-child{background:#667085;}
 .cmp-late{font-style:normal;background:#fee2e2;color:#b91c1c;border-radius:10px;padding:0 8px;margin-right:6px;font-size:11px;} .cmp-viewtoggle{margin-left:auto;display:inline-flex;gap:4px;}
+
+.cmp-cal-w{font-size:10.5px;background:#f3e8ff;color:#6b21a8;border-left:3px solid #9333ea;border-radius:4px;padding:2px 4px;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+@media (max-width:760px){ .cmp-cal-w{font-size:9px;} }

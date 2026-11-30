@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { daysUntil, fmtDate, todayISO, addDaysISO } from "../lib/dates";
@@ -9,6 +9,7 @@ import {
   DEPTS, deptStyle, firmColor, FirmBadge, DeptChip, GO_LIVE, isBacklog, ruleText,
 } from "./compliance/common";
 import { groupItems, sectionsOf, mostUrgent } from "../lib/complianceGroups";
+import { parseIcs, expandEvents } from "../lib/ics";
 import ItemModal from "./compliance/ItemModal";
 import Licences from "./compliance/Licences";
 import Library from "./compliance/Library";
@@ -406,8 +407,28 @@ function DueList({ filter, setFilter, onOpen }) {
   );
 }
 
+// Family-wealth dates (owners only): the feed is fetched by a server function that keeps its secret address; cached for 10 minutes.
+let wealthCache = null;
+async function loadWealth(force) {
+  if (!force && wealthCache && Date.now() - wealthCache.t < 600000) return wealthCache.events;
+  const { data, error } = await supabase.functions.invoke("wealth-feed", { method: "POST" });
+  if (error) {
+    let msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch { /* keep message */ }
+    throw new Error(msg);
+  }
+  const events = parseIcs(data.ics); wealthCache = { t: Date.now(), events }; return events;
+}
+
 function Calendar({ onOpen }) {
   const d = useData();
+  const [wealth, setWealth] = useState({ state: d.isOwner ? "loading" : "off", events: [], error: "" });
+  const [showWealth, setShowWealth] = useState(() => { try { return localStorage.getItem("hub-cal-wealth") !== "0"; } catch { return true; } });
+  useEffect(() => {
+    if (!d.isOwner) return undefined; let live = true;
+    loadWealth().then((events) => live && setWealth({ state: "ok", events, error: "" })).catch((e) => live && setWealth({ state: e.message === "not_connected" ? "none" : "error", events: [], error: e.message }));
+    return () => { live = false; };
+  }, [d.isOwner]);
+  const toggleWealth = () => { const v = !showWealth; setShowWealth(v); try { localStorage.setItem("hub-cal-wealth", v ? "1" : "0"); } catch { /* optional */ } };
   const [ym, setYm] = useState(todayISO().slice(0, 7));
   const [firm, setFirm] = useState("all");
   const [y, m] = ym.split("-").map(Number);
@@ -418,6 +439,7 @@ function Calendar({ onOpen }) {
   const move = (k) => { const t = new Date(Date.UTC(y, m - 1 + k, 1)); setYm(t.toISOString().slice(0, 7)); };
   const items = d.cmpItems.rows.filter((i) => !i.deleted_at && i.due_date.startsWith(ym) && (firm === "all" || i.firm_id === firm));
   const today = todayISO();
+  const wev = useMemo(() => (wealth.state === "ok" && showWealth ? expandEvents(wealth.events, `${ym}-01`, `${ym}-${String(daysIn).padStart(2, "0")}`) : []), [wealth, showWealth, ym, daysIn]);
   return (
     <div className="ipanel">
       <div className="cmp-cal-top">
@@ -427,7 +449,10 @@ function Calendar({ onOpen }) {
         <button className="filter-btn" onClick={() => setYm(today.slice(0, 7))}>Today</button>
         <select className="inp inp-filter" value={firm} onChange={(e) => setFirm(e.target.value)}><option value="all">All firms</option>{d.cmpFirms.rows.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select>
         <span className="small-muted">{items.length} items · {items.filter(isOpen).length} open</span>
+        {d.isOwner && wealth.state === "ok" && <button className={`filter-btn ${showWealth ? "active" : ""}`} onClick={toggleWealth} title="Dates from the family wealth app (owners only)">💎 Wealth dates{showWealth ? ` (${wev.length})` : ""}</button>}
       </div>
+      {d.isOwner && wealth.state === "none" && <div className="rg-note grey" style={{ marginBottom: 8 }}>💎 The wealth calendar is not connected yet. Add the feed address as the secret <b>WEALTH_FEED_URL</b> in Supabase (Edge Functions → Secrets), then reload.</div>}
+      {d.isOwner && wealth.state === "error" && <div className="rg-note amber" style={{ marginBottom: 8 }}>💎 Wealth dates could not be loaded: {wealth.error} <button className="btn-ghost sm" onClick={() => { setWealth({ state: "loading", events: [], error: "" }); loadWealth(true).then((events) => setWealth({ state: "ok", events, error: "" })).catch((e) => setWealth({ state: "error", events: [], error: e.message })); }}>Try again</button></div>}
       <div className="cmp-cal">
         {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((x) => <div key={x} className="cmp-cal-h">{x}</div>)}
         {cells.map((day, k) => {
@@ -440,6 +465,7 @@ function Calendar({ onOpen }) {
                 <div key={i.id} className={`cmp-cal-i ${done ? "done" : tone(i)}`} style={{ borderLeftColor: deptStyle(l?.dept).c }} onClick={() => onOpen({ id: i.id })} title={`${i.firm_id} · ${l?.title}`}>
                   <b style={{ color: firmColor(i.firm_id) }}>{i.firm_id}</b> {done ? "✓ " : ""}{l?.title}</div>); })}
               {list.length > 4 && <div className="cmp-cal-more">+{list.length - 4} more</div>}
+              {wev.filter((e) => e.date === day).slice(0, 3).map((e, n) => <div key={`${e.uid}${n}`} className="cmp-cal-w" title={`${e.title}${e.desc ? `\n${e.desc}` : ""}`}>💎 {e.title}</div>)}
             </div>);
         })}
       </div>
