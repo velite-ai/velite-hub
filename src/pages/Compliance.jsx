@@ -458,6 +458,10 @@ function Calendar({ onOpen }) {
         <span className="small-muted">{items.length} items · {items.filter(isOpen).length} open</span>
         {d.isOwner && wealth.state === "ok" && <button className={`filter-btn ${showWealth ? "active" : ""}`} onClick={toggleWealth} title="Dates from the family wealth app (owners only)">💎 Wealth dates{showWealth ? ` (${wev.length})` : ""}</button>}
       </div>
+      {d.isOwner && wealth.state === "ok" && showWealth && (() => {
+        const all = wealth.events.length; const next = expandEvents(wealth.events, today, addDaysISO(today, 400))[0];
+        return <div className="small-muted" style={{ marginBottom: 8 }}>💎 Wealth calendar connected: {all} item{all === 1 ? "" : "s"} in the feed{wev.length === 0 ? ` · none in ${first.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })}` : ""}{next ? ` · next: ${fmtDate(next.date)} ${next.title}` : all ? " · none coming up" : ""}</div>;
+      })()}
       {d.isOwner && wealth.state === "none" && <div className="rg-note grey" style={{ marginBottom: 8 }}>💎 The wealth calendar is not connected yet. Add the feed address as the secret <b>WEALTH_FEED_URL</b> in Supabase (Edge Functions → Secrets), then reload.</div>}
       {d.isOwner && wealth.state === "error" && <div className="rg-note amber" style={{ marginBottom: 8 }}>💎 Wealth dates could not be loaded: {wealth.error} <button className="btn-ghost sm" onClick={() => { setWealth({ state: "loading", events: [], error: "" }); loadWealth(true).then((events) => setWealth({ state: "ok", events, error: "" })).catch((e) => setWealth({ state: "error", events: [], error: e.message })); }}>Try again</button></div>}
       <div className="cmp-cal">
