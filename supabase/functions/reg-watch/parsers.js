@@ -25,6 +25,28 @@ export function parseCdscoTable(html, base = "https://cdsco.gov.in") {
   return out;
 }
 
+// "25/11/2026" -> "2026-11-25"
+export function dgftDate(s) {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s || "").trim());
+  if (!m || +m[2] < 1 || +m[2] > 12 || +m[1] < 1 || +m[1] > 31) return null;
+  return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+}
+
+// DGFT lists (notifications, public notices, circulars, trade notices): Sl.No. | Number | Year | Description | Date, with the pdf link in the row
+export function parseDgftTable(html, base = "https://www.dgft.gov.in") {
+  const out = [];
+  for (const row of String(html || "").match(/<tr[^>]*>[\s\S]*?<\/tr>/gi) || []) {
+    const cells = row.match(/<td[^>]*>[\s\S]*?<\/td>/gi) || [];
+    if (cells.length < 5) continue;
+    const number = clean(cells[1]), desc = clean(cells[3]), date = dgftDate(clean(cells[4]));
+    if (!desc || !date) continue;
+    const href = /href=['"]([^'"]+)['"]/i.exec(row);
+    let url = null; try { url = href ? new URL(decode(href[1]).trim(), base).toString() : null; } catch { url = null; }
+    out.push({ title: number ? `${number}: ${desc}` : desc, number: number || null, date, url, size: null });
+  }
+  return out;
+}
+
 // Gazette numbers in a title: "G.S.R. 985(E)", "S.O. 6380(E)"
 export function docNumber(title) {
   const m = /\b(G\.?S\.?R\.?\s*\d+\s*\(E\)|S\.?O\.?\s*\d+\s*\(E\)|F\.?\s*No\.?\s*[\w./-]{4,40})/i.exec(String(title || ""));
@@ -60,13 +82,17 @@ const RULES = [
   [/\bepr\b|plastic|packaging waste|extended producer/i, 1.5, "Packaging / EPR", ["VP", "VH"]],
   [/sugam|online (application|portal)|post approval change|\bpac\b/i, 1, "CDSCO portal / process", ["VP", "VH", "VI"]],
   [/testing laborator|drug testing|\bnabl\b/i, 1, "Testing laboratories", ["VP", "VH"]],
+  // foreign trade policy (DGFT)
+  [/export promotion|\bepm\b|niryat|rodtep|rosctl|advance authori[sz]ation|export obligation|duty drawback|\bepcg\b|\bmeis\b|\biec\b|import export code|certificate of origin|\bfta\b|free trade agreement|\bcepa\b|\becta\b|\bnsws?\b/i, 2, "Export schemes / trade policy", ["VI", "VH", "VP"]],
+  [/\b(3003|3004|3303|3304|3305|3307|3401|3402)\b|chapter\s*(30|33)\b|pharmaceutical|medicament|perfumery/i, 3, "Pharma / cosmetics trade codes", ["VP", "VH", "VI"]],
 ];
 // Notices that are about one company or an internal appointment are rarely Velite's concern
-const QUIET = [/cancellation of\s+(import )?permission|cancellation of registration/i, /\bm\/s\b/i, /appointment of|nomination of|onboarding|hospitality|officers of cdsco|capacity building|hrms|sla office/i];
+const QUIET = [/\b(sugar|rice|wheat|onion|cotton|jute|tea|coffee|silver|gold|diamonds?|meat|halal|fish|steel|petroleum|crude|fertili[sz]er|urea|sandalwood|coal|lithium|batter(y|ies)|garlic|pulses|edible oil|millets?)\b/i, /cancellation of\s+(import )?permission|cancellation of registration/i, /\bm\/s\b/i, /appointment of|nomination of|onboarding|hospitality|officers of cdsco|capacity building|hrms|sla office/i];
 
-export function classify(title) {
-  const t = String(title || ""); let score = 0; const tags = new Set(); const firms = new Set();
-  for (const [re, w, tag, fs] of RULES) if (re.test(t)) { score += w; tags.add(tag); fs.forEach((f) => firms.add(f)); }
+// opts.skipTags: tags not to count for this source (DGFT titles nearly all say "export" or "import", which says nothing about Velite)
+export function classify(title, opts = {}) {
+  const t = String(title || ""); let score = 0; const tags = new Set(); const firms = new Set(); const skip = new Set(opts.skipTags || []);
+  for (const [re, w, tag, fs] of RULES) if (!skip.has(tag) && re.test(t)) { score += w; tags.add(tag); fs.forEach((f) => firms.add(f)); }
   const quiet = QUIET.some((re) => re.test(t));
   if (quiet && score < 4) score = Math.min(score, 0.9);
   const relevance = score >= 3 ? "high" : score >= 1.5 ? "medium" : score > 0 ? "low" : "none";

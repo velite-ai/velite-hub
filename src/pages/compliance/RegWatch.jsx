@@ -9,18 +9,19 @@ import { FirmBadge } from "./common";
 // Regulatory watch: notices read from official sites (CDSCO today), sorted by fixed keyword rules, then reviewed by a person.
 // Nothing here is legal advice: a notice is only treated as relevant, mandatory or actionable after someone reviews it.
 
-const KIND = { draft: "Draft", gazette: "Gazette", circular: "Circular", notice: "Notice", other: "Notice" };
-const KIND_TONE = { draft: "amber", gazette: "blue", circular: "cyan", notice: "", other: "" };
+const KIND = { draft: "Draft", gazette: "Gazette", circular: "Circular", notice: "Notice", other: "Notice", notification: "Notification", trade: "Trade notice" };
+const KIND_TONE = { draft: "amber", gazette: "blue", circular: "cyan", notice: "", other: "", notification: "blue", trade: "" };
 const REL_TONE = { high: "red", medium: "amber", low: "", none: "" };
 const LEGAL = ["Draft notification", "Final notification", "Proposed amendment", "Effective regulation", "Mandatory requirement", "Voluntary standard", "Published standard", "Circular / advisory", "Superseded requirement", "Not yet known"];
-const LEGAL_FROM_KIND = { draft: "Draft notification", gazette: "Final notification", circular: "Circular / advisory" };
+const LEGAL_FROM_KIND = { draft: "Draft notification", gazette: "Final notification", notification: "Final notification", circular: "Circular / advisory", trade: "Circular / advisory" };
+const GROUPS = [["all", "All sources"], ["cdsco", "CDSCO (drugs and cosmetics)"], ["dgft", "DGFT (foreign trade)"]];
 const FIRMS = ["VP", "VH", "VI", "VS"];
 const STATUS_CHIPS = [["new", "To review"], ["relevant", "Relevant"], ["actioned", "Task created"], ["not_relevant", "Not relevant"], ["hidden", "Low relevance"], ["all", "All"]];
 
 export default function RegWatch() {
   const d = useData();
   const [rows, setRows] = useState([]); const [sources, setSources] = useState([]); const [loading, setLoading] = useState(true);
-  const [f, setF] = useState({ status: "new", firm: "all", rel: "all", q: "" }); const [edit, setEdit] = useState(null);
+  const [f, setF] = useState({ status: "new", firm: "all", rel: "all", src: "all", q: "" }); const [aiOn, setAiOn] = useState(false); const [edit, setEdit] = useState(null);
   const [scanning, setScanning] = useState(false); const [showSrc, setShowSrc] = useState(false); const [digest, setDigest] = useState(false);
   const load = async () => {
     const [u, s] = await Promise.all([
@@ -29,13 +30,14 @@ export default function RegWatch() {
     ]);
     if (u.error) toast(u.error.message, "err"); else setRows(u.data || []);
     if (!s.error) setSources(s.data || []);
+    const st = await supabase.from("hub_reg_settings").select("ai_enabled").eq("id", 1).maybeSingle(); setAiOn(!!st.data?.ai_enabled);
     setLoading(false);
   };
   useEffect(() => { load(); }, []);
   const set = (k, v) => setF({ ...f, [k]: v });
   const counts = useMemo(() => { const c = { all: rows.length }; rows.forEach((r) => { c[r.status] = (c[r.status] || 0) + 1; }); return c; }, [rows]);
   const list = rows.filter((r) => (f.status === "all" || r.status === f.status) && (f.firm === "all" || (r.firms || []).includes(f.firm) || (r.applies_firms || []).includes(f.firm))
-    && (f.rel === "all" || r.relevance === f.rel) && (!f.q.trim() || `${r.title} ${r.doc_no || ""} ${(r.tags || []).join(" ")}`.toLowerCase().includes(f.q.trim().toLowerCase())));
+    && (f.rel === "all" || r.relevance === f.rel) && (f.src === "all" || r.source_id.startsWith(f.src)) && (!f.q.trim() || `${r.title} ${r.doc_no || ""} ${(r.tags || []).join(" ")}`.toLowerCase().includes(f.q.trim().toLowerCase())));
   const scan = async () => {
     setScanning(true);
     const { data, error } = await supabase.functions.invoke("reg-watch", { method: "POST", body: {} });
@@ -63,6 +65,7 @@ export default function RegWatch() {
       <div className="tk-views qc-tabs" style={{ marginBottom: 8 }}>{STATUS_CHIPS.map(([k, l]) => <button key={k} className={f.status === k ? "on" : ""} onClick={() => set("status", k)}>{l} ({counts[k] || 0})</button>)}</div>
       <div className="filter-bar" style={{ margin: "0 0 10px" }}>
         <select className="inp inp-filter" value={f.firm} onChange={(e) => set("firm", e.target.value)}><option value="all">All firms</option>{d.cmpFirms.rows.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        <select className="inp inp-filter" value={f.src} onChange={(e) => set("src", e.target.value)}>{GROUPS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         <select className="inp inp-filter" value={f.rel} onChange={(e) => set("rel", e.target.value)}><option value="all">Any relevance</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="none">None</option></select>
         <SearchBox value={f.q} onChange={(v) => set("q", v)} placeholder="Search e.g. Schedule M, sunscreen, G.S.R. 985…" />
       </div>
@@ -78,12 +81,12 @@ export default function RegWatch() {
         </div>))}
       {list.length > 200 && <div className="small-muted" style={{ marginTop: 6 }}>Showing the newest 200 of {list.length}. Use the filters to narrow.</div>}
       {digest && <DigestModal onClose={() => setDigest(false)} />}
-      {edit && <ReviewModal row={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); d.cmpItems.reload(); }} />}
+      {edit && <ReviewModal row={edit} aiOn={aiOn} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); d.cmpItems.reload(); }} />}
     </div>
   );
 }
 
-function ReviewModal({ row, onClose, onSaved }) {
+function ReviewModal({ row, aiOn, onClose, onSaved }) {
   const d = useData();
   const people = d.profiles.rows.filter((p) => p.status === "approved");
   const [v, setV] = useState({
@@ -136,13 +139,13 @@ function ReviewModal({ row, onClose, onSaved }) {
         {!done && <button className="btn-primary" disabled={busy} onClick={makeTask}>Create Compliance items</button>}</>}>
       <div className="cmp-info"><p><b>{row.title}</b></p>
         <div className="cmp-facts">
-          <div><b>Published</b>{fmtDate(row.published_on)}</div><div><b>Source</b>{row.source_id.replace("cdsco_", "CDSCO ").replace("_", " ")}</div>
+          <div><b>Published</b>{fmtDate(row.published_on)}</div><div><b>Source</b>{row.source_id.replace("cdsco_", "CDSCO ").replace("dgft_", "DGFT ").replace("_", " ")}</div>
           {row.doc_no && <div><b>Number</b>{row.doc_no}</div>}
           <div><b>Official document</b>{row.url ? <a href={row.url} target="_blank" rel="noreferrer">open the original ↗</a> : "no link"}</div>
           <div><b>Sorted as</b>{row.relevance} relevance by keywords: {(row.tags || []).join(", ") || "none matched"}</div>
         </div>
         <div className="small-muted">Read the original before deciding. The type below is only a guess from the title.</div></div>
-      <div className="cmp-ai">
+      {(aiOn || row.ai_summary) && <div className="cmp-ai">
         {!ai ? <button className="btn-ghost" disabled={aiBusy || !row.url} onClick={() => draft(false)} title="Reads the official PDF and writes a draft. A person must check it.">{aiBusy ? "Reading the document…" : "✨ Draft a summary with AI"}</button>
           : (<div className="rg-note grey" style={{ marginBottom: 8 }}>
             <b>AI draft, not verified</b> · confidence {ai.confidence}{ai.document_type ? ` · looks like: ${ai.document_type}` : ""}
@@ -154,7 +157,7 @@ function ReviewModal({ row, onClose, onSaved }) {
             <div style={{ marginTop: 6, display: "flex", gap: 6 }}><button className="btn-primary sm" onClick={useAi}>Use in the fields below</button><button className="btn-ghost sm" disabled={aiBusy} onClick={() => draft(true)}>{aiBusy ? "Reading…" : "Draft again"}</button></div>
           </div>)}
         {aiMsg && <div className="rg-note amber" style={{ marginBottom: 8 }}>{aiMsg}</div>}
-      </div>
+      </div>}
       {done && <div className="rg-note green" style={{ marginBottom: 8 }}>Compliance items were already created from this notice. You can still edit the review notes.</div>}
       <div className="cmp-form">
         <Field label="What kind of document is it?"><select className="inp" value={v.legal_status} onChange={set("legal_status")}>{LEGAL.map((x) => <option key={x}>{x}</option>)}</select>
