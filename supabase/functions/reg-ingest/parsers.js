@@ -1,8 +1,10 @@
 // Regulatory watch: reading official notice pages, and judging which notices matter to Velite. Pure functions, no network.
 
+import { fixText } from "./text.js";
+
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 const decode = (s) => String(s || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n));
-const clean = (s) => decode(String(s || "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+const clean = (s) => fixText(decode(String(s || "").replace(/<[^>]+>/g, " ")));
 
 // "2026-Nov-20" -> "2026-11-20"
 export function cdscoDate(s) {

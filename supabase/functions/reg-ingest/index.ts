@@ -2,10 +2,11 @@
 // The job proves itself with the header x-ingest-key (kept in the private table hub_reg_config). Nothing is invented: a failed read is stored as a failure.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { classifyBis } from "./parsers.js";
+import { fixText } from "./text.js";
 
 const SOURCES: Record<string, { kind: string }> = { bis: { kind: "draft" } };
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-const str = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : "");
+const str = (v: unknown, n: number) => (typeof v === "string" ? fixText(v).slice(0, n) : "");
 const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
 
 Deno.serve(async (req: Request) => {
