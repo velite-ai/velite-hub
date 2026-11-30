@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, SearchBox, useConfirm } from "../components/ui";
 import { FIRM_COLORS } from "./compliance/common";
 import { stateOf, STATE_LABEL, STATE_COLOR, fmtD, fmtM, monthLabel, monthKey, todayISO } from "../lib/qc";
-import { KINDS, MARKETS, normBatch, groupOf, letterOf, readBatchSheet, expiryFor, shelfOf, lastShelfMonths, uspFor, parsePack, packFromName, lastPack, packText, suggestBatchNo } from "../lib/batches";
+import { KINDS, MARKETS, normBatch, groupOf, letterOf, readBatchSheet, expiryFor, shelfOf, lastShelfMonths, uspFor, parsePack, packFromName, lastPack, packText, suggestBatchNo, piecesFor } from "../lib/batches";
 
 // Batch Detail: the production batch-coding register (replaces the "Batch Detail" Google Sheet).
 // A batch can be split into products: V-001A is the mother, V-001B and V-001C are its children. A batch entered here
@@ -149,6 +149,8 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
   const p0 = parsePack(row?.pack_size) || null;
   const [packNum, setPackNum] = useState(p0?.num || ""); const [packUnit, setPackUnit] = useState(p0?.unit || packFromName(row?.product_name)?.unit || "ml"); const [packNote, setPackNote] = useState("");
   const [kids, setKids] = useState([]);
+  const [piecesTouched, setPiecesTouched] = useState(false);
+  const armed = useRef(isNew || row?.pieces == null);   // an existing batch keeps its stored pieces until the size or pack size is changed
   const [busy, setBusy] = useState(false);
   const [ask, dialog] = useConfirm();
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -182,6 +184,13 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
     if (!isNew || batchTouched) return; const sug = suggestBatchNo(all, f.firm_id, f.kind, f.product_name, f.mfg);
     setF((x) => (x.batch_no === sug ? x : { ...x, batch_no: sug }));
   }, [f.firm_id, f.kind, f.product_name, f.mfg, all, isNew, batchTouched]); // eslint-disable-line
+  // pieces follow the batch size and the pack size (typed, or read from the product name when there is no pack field): typing a number yourself stops that
+  const packForCalc = packNum || packFromName(f.product_name)?.num || "";
+  const piecesCalc = piecesFor(f.batch_size, packForCalc);
+  useEffect(() => {
+    if (readOnly || piecesTouched || !armed.current || piecesCalc == null) return;
+    setF((x) => (String(x.pieces) === String(piecesCalc) ? x : { ...x, pieces: String(piecesCalc) }));
+  }, [piecesCalc]); // eslint-disable-line
   const uspCalc = f.firm_id === "VH" ? uspFor(f.mrp, packNum) : null;
   const sib = row ? all.filter((r) => r.id !== row.id && r.firm_id === row.firm_id && r.kind === row.kind && r.group_no === row.group_no && r.series_year === row.series_year) : [];
   const names = useMemo(() => products.filter((p) => p.active && (!f.firm_id || !p.firm_id || p.firm_id === f.firm_id)).map((p) => p.name), [products, f.firm_id]);
@@ -223,7 +232,7 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
     if (r.ok) { onSaved(); onClose(); }
   };
   const remove = async () => {
-    if (!(await ask({ title: "Delete this batch?", body: `${row.product_name} (${row.batch_no}) moves to the recycle bin. Its QC Release record is not deleted.`, okText: "Delete", danger: true }))) return;
+    if (!(await ask({ title: "Delete this batch?", body: `${row.product_name} (${row.batch_no}) is removed from Batch Detail. A QC Release record already made for it is not deleted.`, okText: "Delete", danger: true }))) return;
     const r = await run(supabase.from("hub_batches").update({ deleted_at: new Date().toISOString() }).eq("id", row.id), "Deleted");
     if (r.ok) { onSaved(); onClose(); }
   };
@@ -251,13 +260,15 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
         <Field label="MRP (₹)"><input className="form-inp" type="number" min="0" step="0.01" value={f.mrp} onChange={set("mrp")} disabled={dis} /></Field>
         {f.firm_id === "VH" && <Field label="Unit sale price (₹)" hint="Worked out: MRP ÷ pack size."><input className="form-inp" value={uspCalc != null ? uspCalc.toFixed(2) : ""} disabled placeholder="MRP ÷ pack size" /></Field>}
         {f.firm_id === "VH" && <Field label="Pack size" hint={packNote || "The number, then g or ml. It starts with the pack size of the last batch of this product."}>
-          <div style={{ display: "flex", gap: 6 }}><input className="form-inp" type="number" min="0" step="any" value={packNum} onChange={(e) => { setPackNum(e.target.value); setPackNote(""); }} disabled={dis} placeholder="30" />
+          <div style={{ display: "flex", gap: 6 }}><input className="form-inp" type="number" min="0" step="any" value={packNum} onChange={(e) => { armed.current = true; setPackNum(e.target.value); setPackNote(""); }} disabled={dis} placeholder="30" />
             <select className="form-inp" style={{ maxWidth: 90 }} value={packUnit} onChange={(e) => { setPackUnit(e.target.value); setPackNote(""); }} disabled={dis}><option value="ml">ml</option><option value="g">g</option></select></div></Field>}
       </div>
       {dup && <div className="mt-dup">⚠️ This batch number is already used for {f.firm_id} {KINDS[f.kind].toLowerCase()} in the same year.</div>}
       <div className="form-grid">
-        <Field label="Batch size"><div style={{ display: "flex", gap: 6 }}><input className="form-inp" type="number" min="0" step="any" value={f.batch_size} onChange={set("batch_size")} disabled={dis} /><select className="form-inp" style={{ maxWidth: 80 }} value={f.batch_size_unit} onChange={set("batch_size_unit")} disabled={dis}><option>kg</option><option>ltr</option></select></div></Field>
-        <Field label="Pieces"><input className="form-inp" type="number" min="0" value={f.pieces} onChange={set("pieces")} disabled={dis} /></Field>
+        <Field label="Batch size"><div style={{ display: "flex", gap: 6 }}><input className="form-inp" type="number" min="0" step="any" value={f.batch_size} onChange={(e) => { armed.current = true; set("batch_size")(e); }} disabled={dis} /><select className="form-inp" style={{ maxWidth: 80 }} value={f.batch_size_unit} onChange={set("batch_size_unit")} disabled={dis}><option>kg</option><option>ltr</option></select></div></Field>
+        <Field label="Pieces" hint={piecesCalc != null ? `Worked out: ${f.batch_size} ${f.batch_size_unit} ÷ ${packForCalc} ${f.firm_id === "VH" ? packUnit : (packFromName(f.product_name)?.unit || "g/ml")} = ${piecesCalc.toLocaleString("en-IN")} (1 kg or 1 ltr taken as 1000 g or ml). Type over it to change.` : "Worked out from the batch size and the pack size."}>
+          <input className="form-inp" type="number" min="0" value={f.pieces} onChange={(e) => { setPiecesTouched(true); set("pieces")(e); }} disabled={dis} />
+          {!dis && piecesTouched && piecesCalc != null && String(f.pieces) !== String(piecesCalc) && <button type="button" className="link-btn" onClick={() => { setPiecesTouched(false); setF((x) => ({ ...x, pieces: String(piecesCalc) })); }}>Use worked out: {piecesCalc.toLocaleString("en-IN")}</button>}</Field>
         <Field label="Market"><select className="form-inp" value={MARKETS.includes(f.market) ? f.market : f.market ? "__other" : ""} onChange={(e) => setF((x) => ({ ...x, market: e.target.value === "__other" ? "Other" : e.target.value }))} disabled={dis}><option value="">India / not specified</option>{MARKETS.map((m) => <option key={m}>{m}</option>)}<option value="__other">Other…</option></select></Field>
       </div>
       {f.market && !MARKETS.includes(f.market) && <Field label="Which market?"><input className="form-inp" value={f.market === "Other" ? "" : f.market} onChange={set("market")} disabled={dis} /></Field>}

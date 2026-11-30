@@ -74,3 +74,11 @@ export function suggestBatchNo(rows, firm, kind, product, mfg) {
   }
   return "";
 }
+
+// ── pieces ───────────────────────────────────────────────────────────────────
+// Pieces = batch size / pack size, counting 1 kg (or 1 ltr) as 1000 g (or 1000 ml): the old sheet says 100 kg of a 30 g pack = 3333 pcs, 85 kg of 20 g = 4250 pcs.
+// Whole pieces only (rounded down); null until both the batch size and the pack size are known.
+export function piecesFor(size, packNum) {
+  const s = Number(size), p = Number(packNum); if (!(s > 0) || !(p > 0)) return null;
+  return Math.floor((s * 1000) / p + 1e-9);
+}
