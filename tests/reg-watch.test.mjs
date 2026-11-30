@@ -1,6 +1,6 @@
 // Run with: node tests/reg-watch.test.mjs
 import assert from "node:assert/strict";
-import { cdscoDate, parseCdscoTable, classify, docNumber, docType, fingerprint } from "../supabase/functions/reg-watch/parsers.js";
+import { cdscoDate, parseCdscoTable, parseDgftTable, dgftDate, classify, docNumber, docType, fingerprint } from "../supabase/functions/reg-watch/parsers.js";
 
 assert.equal(cdscoDate("2026-Nov-11"), "2026-11-11"); assert.equal(cdscoDate("2026-Dec-5"), "2026-12-05"); assert.equal(cdscoDate("garbage"), null);
 
@@ -36,4 +36,22 @@ assert.equal(docNumber("S.O. 6380(E)_Notification of Government Analysts"), "S.O
 // same notice twice gives the same key; a different one does not
 assert.equal(fingerprint("cdsco_gaz", items[1]), fingerprint("cdsco_gaz", { ...items[1] }));
 assert.notEqual(fingerprint("cdsco_gaz", items[1]), fingerprint("cdsco_gaz", items[0]));
+
+// DGFT lists (rows as printed on dgft.gov.in, read 30 Nov 2026)
+assert.equal(dgftDate("25/11/2026"), "2026-11-25"); assert.equal(dgftDate("9/1/2027"), "2027-01-09"); assert.equal(dgftDate("31/13/2026"), null);
+const dg = `<table><tr><th>Sl.No.</th><th>Number</th><th>Year</th><th>Description</th><th>Date</th></tr>
+<tr><td>1</td><td>51/2026-27</td><td>2026</td><td>Amendment in import policy of raw sugar classified under Exim Code 170114 of Chapter 17 of Schedule–1 (Import Policy) of ITC (HS), 2022- reg.</td><td>25/11/2026</td><td><a href="https://content.dgft.gov.in/Website/dgftprod/fa1ec280/Notification No. 51_0001.pdf">View</a></td></tr>
+<tr><td>2</td><td>35/2026-27</td><td>2026-27</td><td>Amendments Guidelines for Market Access Support under Export Promotion Mission (EPM) — Niryat Disha</td><td>17/11/2026</td><td><a href="https://content.dgft.gov.in/x/Trade.pdf">View</a></td></tr>
+<tr><td>3</td><td>12/2026-27</td><td>2026-27</td><td>Export policy of cosmetics under ITC(HS) 3304 and pharmaceutical products of Chapter 30</td><td>03/10/2026</td><td><a href="/relative/file.pdf">View</a></td></tr>
+<tr><td>4</td><td></td><td></td><td>no date row</td><td></td></tr></table>`;
+const dgi = parseDgftTable(dg);
+assert.equal(dgi.length, 3); assert.equal(dgi[0].date, "2026-11-25"); assert.equal(dgi[0].number, "51/2026-27"); assert.ok(dgi[0].title.startsWith("51/2026-27: Amendment in import policy"));
+assert.ok(dgi[0].url.includes("Notification%20No.%2051_0001.pdf")); assert.equal(dgi[2].url, "https://www.dgft.gov.in/relative/file.pdf");
+const trade = { skipTags: ["Export / import"] };
+assert.equal(classify(dgi[0].title, trade).relevance, "none");                       // raw sugar import policy: not Velite
+assert.ok(["medium", "high"].includes(classify(dgi[1].title, trade).relevance));      // export promotion scheme
+assert.ok(classify(dgi[1].title, trade).tags.includes("Export schemes / trade policy"));
+assert.equal(classify(dgi[2].title, trade).relevance, "high");                       // cosmetics / pharma trade codes
+assert.equal(classify("Export policy of lithium battery waste", trade).relevance, "none");
+assert.notEqual(fingerprint("dgft_notifications", dgi[0]), fingerprint("dgft_notifications", dgi[1]));
 console.log("reg-watch tests passed");

@@ -2,11 +2,12 @@
 // Called by the daily schedule (header x-cron-key, kept in hub_reg_config) or by a signed-in owner pressing "Scan now".
 // Nothing is invented: a source that cannot be read is logged as failed, and no records are made up.
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { parseCdscoTable, classify, fingerprint } from "./parsers.js";
+import { parseCdscoTable, parseDgftTable, classify, fingerprint } from "./parsers.js";
 import { buildDigest, digestDue } from "./digest.js";
 
 const ALLOWED_ORIGINS = ["https://hub.velite.in"];
 const KEEP_DAYS = 400;                       // older notices are not imported
+const DGFT_KIND: Record<string, string> = { dgft_notifications: "notification", dgft_public_notices: "notice", dgft_circulars: "circular", dgft_trade_notices: "trade" };
 const UA = "Mozilla/5.0 (compatible; VeliteRegWatch/1.0; +https://hub.velite.in)";
 
 function cors(req: Request) {
@@ -41,24 +42,26 @@ Deno.serve(async (req: Request) => {
   let body: { source?: string; action?: string; test?: boolean; dry?: boolean } = {};
   try { body = await req.json(); } catch { /* no body is fine */ }
   if (body.action === "digest") return await sendDigest(req, admin, by, !!body.test, !!body.dry);
-  const { data: sources } = await admin.from("hub_reg_sources").select("*").eq("active", true).eq("kind", "cdsco_table").order("sort");
+  const { data: sources } = await admin.from("hub_reg_sources").select("*").eq("active", true).in("kind", ["cdsco_table", "dgft_table"]).order("sort");
   const todo = (sources ?? []).filter((s: { id: string }) => !body.source || s.id === body.source);
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
 
-  const results = await Promise.all(todo.map(async (s: { id: string; url: string }) => {
+  const results = await Promise.all(todo.map(async (s: { id: string; url: string; kind: string }) => {
     const t0 = Date.now(); let ok = false, found = 0, added = 0, error: string | null = null;
     try {
       const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 45000);
       const r = await fetch(s.url, { signal: ctl.signal, redirect: "follow", headers: { "User-Agent": UA, Accept: "text/html" } });
       clearTimeout(timer);
       if (!r.ok) throw new Error(`The site answered ${r.status}`);
-      const items = parseCdscoTable(await r.text(), new URL(s.url).origin);
+      const dgft = s.kind === "dgft_table";
+      const html = await r.text();
+      const items = (dgft ? parseDgftTable(html, new URL(s.url).origin) : parseCdscoTable(html, new URL(s.url).origin)) as { title: string; date: string; url: string | null; number?: string | null }[];
       if (!items.length) throw new Error("No notices found on the page. The page may have changed, so the reader needs checking.");
       found = items.length;
       const fresh = items.filter((i: { date: string }) => i.date >= cutoff);
-      const rows = fresh.map((i: { title: string; date: string; url: string | null }) => {
-        const c = classify(i.title);
-        return { source_id: s.id, fingerprint: fingerprint(s.id, i), title: i.title, url: i.url, doc_no: c.docNo, published_on: i.date, doc_kind: c.docType,
+      const rows = fresh.map((i) => {
+        const c = classify(i.title, dgft ? { skipTags: ["Export / import"] } : {});
+        return { source_id: s.id, fingerprint: fingerprint(s.id, i), title: i.title, url: i.url, doc_no: dgft ? (i.number ?? null) : c.docNo, published_on: i.date, doc_kind: dgft ? (DGFT_KIND[s.id] ?? "notice") : c.docType,
           relevance: c.relevance, score: c.score, tags: c.tags, firms: c.firms, status: c.relevance === "high" || c.relevance === "medium" ? "new" : "hidden" };
       });
       // only notices not seen before are added; existing ones (and the reviewer's notes on them) are left alone

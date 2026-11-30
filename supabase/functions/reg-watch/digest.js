@@ -1,7 +1,7 @@
 // Regulatory watch: the email digest. Pure functions: text in, text out.
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const fmt = (iso) => { if (!iso) return "—"; const [y, m, d] = iso.slice(0, 10).split("-"); return `${d}-${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][+m - 1]}-${y}`; };
-const KIND = { draft: "Draft", gazette: "Gazette", circular: "Circular", notice: "Notice", other: "Notice" };
+const KIND = { draft: "Draft", gazette: "Gazette", circular: "Circular", notice: "Notice", other: "Notice", notification: "Notification", trade: "Trade notice" };
 
 // items: new notices (title, url, published_on, doc_kind, relevance, tags, firms); deadlines: Compliance items made from notices (label, due_date, firm_id, status);
 // failed: sources that could not be read. Returns null when there is nothing to say.
