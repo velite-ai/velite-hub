@@ -171,7 +171,7 @@
   .form-inp{width:100%;padding:10px 13px;border:1.5px solid #e0e4ea;border-radius:8px;font-size:14px;font-family:'DM Sans',sans-serif;outline:none;}
   .form-inp:focus{border-color:#1a6fa8;}
   textarea.form-inp{resize:vertical;min-height:80px;}
-  .modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;}
+  .modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;position:sticky;bottom:-28px;background:#fff;padding:12px 0 4px;z-index:2;}
   .btn-primary{padding:10px 22px;background:#1a6fa8;color:#fff;border:none;border-radius:8px;font-size:14px;font-family:'DM Sans',sans-serif;cursor:pointer;}
   .btn-primary:hover{background:#15578a;}
   .btn-ghost{padding:10px 22px;background:#f0f2f5;color:#555;border:none;border-radius:8px;font-size:14px;font-family:'DM Sans',sans-serif;cursor:pointer;}
@@ -1017,3 +1017,7 @@ button.qc-row{cursor:pointer;} button.qc-row:hover{background:#f9fafb;}
 
 .cmp-cal-w{font-size:10.5px;background:#f3e8ff;color:#6b21a8;border-left:3px solid #9333ea;border-radius:4px;padding:2px 4px;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 @media (max-width:760px){ .cmp-cal-w{font-size:9px;} }
+
+/* number boxes: no little up / down arrows (type the figure) */
+input[type=number]::-webkit-outer-spin-button,input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0;}
+input[type=number]{-moz-appearance:textfield;appearance:textfield;}

@@ -1,6 +1,6 @@
 // Run with: node tests/batch-calc.test.mjs
 import assert from "node:assert/strict";
-import { expiryFor, shelfOf, lastShelfMonths, uspFor } from "../src/lib/batchCalc.js";
+import { expiryFor, shelfOf, lastShelfMonths, uspFor, piecesFor } from "../src/lib/batchCalc.js";
 
 // "Best before 24 months from the month of manufacturing": 10/26 -> 09/28 (real EX65 batch HAZ-1222)
 assert.equal(expiryFor("2026-10-01", 24), "2028-09-01");
@@ -44,3 +44,11 @@ assert.equal(lastPack(prow, "VH", "UNKNOWN"), null);
 assert.equal(packText("30", "g"), "30 g"); assert.equal(packText("", "g"), null);
 assert.equal(uspFor(699, packText("30", "g")), 23.3);
 console.log("pack size tests passed");
+
+// pieces = batch size / pack size (1 kg or 1 ltr = 1000 g or ml); examples from the old sheet
+assert.equal(piecesFor(100, "30"), 3333);     // "(100kg)3333pcs", 30 g pack
+assert.equal(piecesFor(85, "20"), 4250);      // "85kg (4250pcs)"
+assert.equal(piecesFor("100", "20"), 5000);
+assert.equal(piecesFor(0.5, 25), 20);
+assert.equal(piecesFor("", 20), null); assert.equal(piecesFor(100, ""), null); assert.equal(piecesFor(100, 0), null);
+console.log("pieces tests passed");

@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function Modal({ title, onClose, children, actions, wide }) {
+  // Once something has been typed or chosen inside, a click outside the box (or Esc) must not throw it away: the backdrop click is ignored and Esc asks first.
+  // The Cancel / Close buttons still close at once, because the person pressed them on purpose.
+  const dirty = useRef(false); const latest = useRef(onClose); latest.current = onClose;
   useEffect(() => {
-    const k = (e) => e.key === "Escape" && onClose();
+    const k = (e) => { if (e.key !== "Escape") return; if (dirty.current && !window.confirm("You have typed something that is not saved. Close anyway and lose it?")) return; latest.current(); };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  }, []);
   return (
-    <div className="modal-overlay" onMouseDown={onClose}>
-      <div className={`modal ${wide ? "modal-wide" : ""}`} onMouseDown={(e) => e.stopPropagation()}>
+    <div className="modal-overlay" onMouseDown={() => { if (!dirty.current) latest.current(); }}>
+      <div className={`modal ${wide ? "modal-wide" : ""}`} onMouseDown={(e) => e.stopPropagation()} onChange={() => { dirty.current = true; }}>
         {title && <h3>{title}</h3>}
         {children}
         {actions && <div className="modal-actions">{actions}</div>}
