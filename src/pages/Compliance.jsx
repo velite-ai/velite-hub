@@ -17,9 +17,10 @@ import Firms from "./compliance/Firms";
 import Checklists from "./compliance/Checklists";
 import Passport from "./compliance/Passport";
 import CompSearch from "./compliance/CompSearch";
+import RegWatch from "./compliance/RegWatch";
 
 const VIEWS = [
-  ["dash", "📊 Dashboard"], ["chk", "✅ Checklists"], ["due", "📋 Due list"], ["cal", "🗓️ Calendar"], ["lic", "📜 Licences"], ["pass", "🛂 Firm passport"], ["lib", "📚 Library"], ["firms", "⚙️ Settings & emails", true],
+  ["dash", "📊 Dashboard"], ["chk", "✅ Checklists"], ["due", "📋 Due list"], ["cal", "🗓️ Calendar"], ["reg", "📰 Regulatory watch"], ["lic", "📜 Licences"], ["pass", "🛂 Firm passport"], ["lib", "📚 Library"], ["firms", "⚙️ Settings & emails", true],
 ];
 const BLANK = { firm: "all", dept: "all", show: "open", mine: false, q: "" };
 
@@ -62,6 +63,7 @@ export default function Compliance() {
         {view === "cal" && <Calendar onOpen={setOpen} />}
         {view === "lic" && <Licences key={openLic ? `l${openLic.n}` : "l"} openId={openLic?.id} />}
         {view === "pass" && <Passport />}
+        {view === "reg" && staff && <RegWatch />}
         {view === "lib" && <Library />}
         {view === "firms" && d.isOwner && <Firms />}
       </>}
