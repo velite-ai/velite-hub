@@ -61,4 +61,12 @@ assert.ok(classifyBis("Cosmetics Methods of test for sunscreen products", "CHD 2
 assert.equal(classifyBis("Methods of measurement of air pollution Part 13 total fluorides in ambient air (First Revision)", "CHD 35 - Air Quality").relevance, "none");
 assert.ok(["medium", "high"].includes(classifyBis("Plastic bottles for packaging of liquid products", "PCD 12").relevance));
 assert.equal(classifyBis("Stone aggregates for road construction", "CED 06 - Stones").relevance, "none");
+// tightened BIS rules (false positives seen on the first real run, 30 Nov 2026)
+assert.equal(classifyBis("Gypsum Plaster, Concrete and Products — Method of Test: Part 2 Gypsum Products/Section 8 Determination of Nail Resistance", "CED 04 - Building Limes And Gypsum Products").relevance, "none");
+assert.equal(classifyBis("Bottle for Sterilized Milk — Specification ( First Revision of IS 5567 )", "FAD 33 - Dairy Equipment Sectional Committee").relevance, "none");
+assert.equal(classifyBis("In vitro diagnostic medical devices — Information supplied by the manufacturer (labelling) Part 3", "MHD 14 - Hospital Planning").relevance, "none");
+assert.equal(classifyBis("Cultivation of Aromatic Plants — Code of Practice Part 1 Geranium (First Revision)", "PCD 18 - Fragrance And Flavour").relevance, "medium");
+assert.equal(classifyBis("Moringa oleifera Lam. Stem Bark for use in traditional medicine – Specification", "AYD 05 - Siddha Sectional Committee").relevance, "low");
+assert.equal(classifyBis("Thermoplastic strappings — Specification", "PCD 12 - Plastics").relevance, "medium");
+assert.equal(classifyBis("Liquid hair oil — Specification (First Revision)", "CHD 25 - Soaps, Detergents And Surface Active Agents").relevance, "high");
 console.log("reg-watch tests passed");
