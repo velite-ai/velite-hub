@@ -14,7 +14,7 @@ const KIND_TONE = { draft: "amber", gazette: "blue", circular: "cyan", notice: "
 const REL_TONE = { high: "red", medium: "amber", low: "", none: "" };
 const LEGAL = ["Draft notification", "Final notification", "Proposed amendment", "Effective regulation", "Mandatory requirement", "Voluntary standard", "Published standard", "Circular / advisory", "Superseded requirement", "Not yet known"];
 const LEGAL_FROM_KIND = { draft: "Draft notification", gazette: "Final notification", notification: "Final notification", circular: "Circular / advisory", trade: "Circular / advisory" };
-const GROUPS = [["all", "All sources"], ["cdsco", "CDSCO (drugs and cosmetics)"], ["dgft", "DGFT (foreign trade)"]];
+const GROUPS = [["all", "All sources"], ["cdsco", "CDSCO (drugs and cosmetics)"], ["dgft", "DGFT (foreign trade)"], ["bis", "BIS (draft standards)"]];
 const FIRMS = ["VP", "VH", "VI", "VS"];
 const STATUS_CHIPS = [["new", "To review"], ["relevant", "Relevant"], ["actioned", "Task created"], ["not_relevant", "Not relevant"], ["hidden", "Low relevance"], ["all", "All"]];
 
@@ -75,6 +75,7 @@ export default function RegWatch() {
           <span className="cmp-title" style={{ flex: "1 1 320px" }}><b>{r.title}</b>
             <div style={{ marginTop: 3 }}>{(r.tags || []).map((t) => <Pill key={t} tone="cyan">{t}</Pill>)}</div></span>
           <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>{(r.firms || []).map((x) => <FirmBadge key={x} id={x} />)}</span>
+          {r.comment_by && <Pill tone="amber" title="Last date to send comments to BIS">Comments by {fmtDate(r.comment_by)}</Pill>}
           <Pill tone={KIND_TONE[r.doc_kind]}>{KIND[r.doc_kind] || "Notice"}</Pill>
           <Pill tone={REL_TONE[r.relevance]}>{r.relevance} relevance</Pill>
           {r.status !== "new" && <Pill tone={r.status === "actioned" ? "green" : ""}>{STATUS_CHIPS.find((c) => c[0] === r.status)?.[1] || r.status}</Pill>}
@@ -139,8 +140,9 @@ function ReviewModal({ row, aiOn, onClose, onSaved }) {
         {!done && <button className="btn-primary" disabled={busy} onClick={makeTask}>Create Compliance items</button>}</>}>
       <div className="cmp-info"><p><b>{row.title}</b></p>
         <div className="cmp-facts">
-          <div><b>Published</b>{fmtDate(row.published_on)}</div><div><b>Source</b>{row.source_id.replace("cdsco_", "CDSCO ").replace("dgft_", "DGFT ").replace("_", " ")}</div>
+          <div><b>Published</b>{fmtDate(row.published_on)}</div><div><b>Source</b>{row.source_id.replace("cdsco_", "CDSCO ").replace("dgft_", "DGFT ").replace("bis", "BIS draft standards").replace("_", " ")}</div>
           {row.doc_no && <div><b>Number</b>{row.doc_no}</div>}
+          {row.comment_by && <div><b>Comments due</b>{fmtDate(row.comment_by)} (draft standard open for comments)</div>}
           <div><b>Official document</b>{row.url ? <a href={row.url} target="_blank" rel="noreferrer">open the original ↗</a> : "no link"}</div>
           <div><b>Sorted as</b>{row.relevance} relevance by keywords: {(row.tags || []).join(", ") || "none matched"}</div>
         </div>

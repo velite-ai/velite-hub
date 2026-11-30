@@ -99,6 +99,30 @@ export function classify(title, opts = {}) {
   return { relevance, score, tags: [...tags], firms: [...firms].sort(), docType: docType(t), docNo: docNumber(t) };
 }
 
+// BIS draft standards: the title says what the standard is about; the committee name helps. Nearly every BIS title mentions an IS number, "labelling" or a bottle,
+// so those generic words are not counted. Rules on the title and on the committee name are kept apart.
+const BIS_SKIP = ["Export / import", "Labelling / Legal Metrology", "Packaging / EPR", "BIS standards", "Ingredients / bans"];
+const BIS_TITLE_RULES = [
+  [/soap|detergent|surface[- ]active|shampoo|hair (oil|dye|colou?r|care|conditioner)|skin (care|cream|lotion|cleanser)|toothpaste|perfum|essential oil|\btalc\b|petroleum jelly|emollient|cosmetic|sunscreen|lipstick|lip balm|nail (polish|enamel|varnish|lacquer)/i, 3, "Personal care / cosmetics standard", ["VH"]],
+  [/packag|closure|laminat/i, 1.5, "Packaging", ["VP", "VH"]],
+  [/pharmaceutical|\bdrugs?\b/i, 1.5, "Pharma", ["VP"]],
+  [/ayurved|unani|siddha|homoeopath|herbal|botanical|ayush/i, 1, "AYUSH / herbal", ["VH", "VP"]],
+];
+const BIS_COMMITTEE_RULES = [
+  [/soap|detergent|cosmetic|perfum/i, 3, "Personal care / cosmetics standard", ["VH"]],
+  [/fragrance|flavour/i, 1.5, "Fragrance / essential oils", ["VH"]],
+  [/plastics/i, 1.5, "Packaging", ["VP", "VH"]],
+  [/ayurved|unani|siddha|homoeopath|ayush/i, 1, "AYUSH / herbal", ["VH", "VP"]],
+];
+export function classifyBis(title, committee = "") {
+  const base = classify(title, { skipTags: BIS_SKIP });
+  let score = base.score; const tags = new Set(base.tags); const firms = new Set(base.firms);
+  const apply = (rules, text) => { for (const [re, w, tag, fs] of rules) if (re.test(text) && !tags.has(tag)) { score += w; tags.add(tag); fs.forEach((f) => firms.add(f)); } };
+  apply(BIS_TITLE_RULES, String(title || "")); apply(BIS_COMMITTEE_RULES, String(committee || ""));
+  const relevance = score >= 3 ? "high" : score >= 1.5 ? "medium" : score > 0 ? "low" : "none";
+  return { relevance, score, tags: [...tags], firms: [...firms].sort() };
+}
+
 // Same notice read twice must give the same key
 export function fingerprint(sourceId, item) {
   const norm = String(item.title || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 160);

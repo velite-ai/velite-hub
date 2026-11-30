@@ -1,0 +1,8 @@
+{
+  "name": "velite-bis-worker",
+  "private": true,
+  "type": "module",
+  "description": "Reads the BIS draft standards open for comments (like a visitor, in a real browser) and sends them to the Velite Hub Regulatory watch.",
+  "scripts": { "scrape": "node scrape.mjs", "dry": "REG_DRY_RUN=1 node scrape.mjs", "test": "node ../../tests/bis-parse.test.mjs" },
+  "dependencies": { "playwright": "1.56.1" }
+}
