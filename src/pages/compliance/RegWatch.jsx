@@ -21,7 +21,7 @@ export default function RegWatch() {
   const d = useData();
   const [rows, setRows] = useState([]); const [sources, setSources] = useState([]); const [loading, setLoading] = useState(true);
   const [f, setF] = useState({ status: "new", firm: "all", rel: "all", q: "" }); const [edit, setEdit] = useState(null);
-  const [scanning, setScanning] = useState(false); const [showSrc, setShowSrc] = useState(false);
+  const [scanning, setScanning] = useState(false); const [showSrc, setShowSrc] = useState(false); const [digest, setDigest] = useState(false);
   const load = async () => {
     const [u, s] = await Promise.all([
       supabase.from("hub_reg_updates").select("*").order("published_on", { ascending: false }).limit(1500),
@@ -50,6 +50,7 @@ export default function RegWatch() {
       <div className="ipanel-head"><div><h3>📰 Regulatory watch</h3>
         <p>Notices read from official sites and sorted by what Velite makes (drugs, cosmetics, drug sales and export). Sorting is by keywords only. A person must review each notice before it counts as relevant or mandatory. This is a monitoring aid, not legal advice.</p></div>
         <div style={{ display: "flex", gap: 6 }}><button className="btn-ghost" onClick={() => setShowSrc(!showSrc)}>{showSrc ? "Hide sources" : `Sources (${sources.filter((s) => s.active).length} active)`}</button>
+          {d.isOwner && <button className="btn-ghost" onClick={() => setDigest(true)}>✉ Email digest</button>}
           {d.isOwner && <button className="cmp-btn-add" disabled={scanning} onClick={scan}>{scanning ? "Reading…" : "↻ Scan now"}</button>}</div></div>
       {failed.length > 0 && <div className="rg-note amber" style={{ marginBottom: 8 }}>⚠ {failed.map((s) => `${s.name}: ${s.last_error || "failed"}`).join(" · ")}</div>}
       {showSrc && (
@@ -76,6 +77,7 @@ export default function RegWatch() {
           {r.status !== "new" && <Pill tone={r.status === "actioned" ? "green" : ""}>{STATUS_CHIPS.find((c) => c[0] === r.status)?.[1] || r.status}</Pill>}
         </div>))}
       {list.length > 200 && <div className="small-muted" style={{ marginTop: 6 }}>Showing the newest 200 of {list.length}. Use the filters to narrow.</div>}
+      {digest && <DigestModal onClose={() => setDigest(false)} />}
       {edit && <ReviewModal row={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); d.cmpItems.reload(); }} />}
     </div>
   );
@@ -90,6 +92,21 @@ function ReviewModal({ row, onClose, onSaved }) {
     owner_id: row.owner_id || "", deadline: row.deadline || "", priority: row.priority || "Normal",
   });
   const [busy, setBusy] = useState(false);
+  const [ai, setAi] = useState(row.ai_summary || null); const [aiBusy, setAiBusy] = useState(false); const [aiMsg, setAiMsg] = useState("");
+  const draft = async (force) => {
+    setAiBusy(true); setAiMsg("");
+    const { data, error } = await supabase.functions.invoke("reg-summary", { method: "POST", body: { id: row.id, force: !!force } });
+    setAiBusy(false);
+    if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch { /* keep */ } setAiMsg(m === "not_connected" ? "AI drafts are not connected yet. An owner must add the secret ANTHROPIC_API_KEY in Supabase (Edge Functions → Secrets)." : m); return; }
+    setAi(data.summary);
+  };
+  const useAi = () => {
+    if (!ai) return;
+    const change = [ai.previous_requirement && `Before: ${ai.previous_requirement}`, ai.revised_requirement && `After: ${ai.revised_requirement}`].filter(Boolean).join("\n");
+    setV({ ...v, summary: v.summary || ai.summary || "", change_text: v.change_text || change, action_text: v.action_text || ai.suggested_action || "",
+      applies_firms: ai.applies_to?.length && !v.applies_firms.length ? ai.applies_to : v.applies_firms, effective_on: v.effective_on || ai.effective_date || "" });
+    toast("Copied into the review fields. Read the original and correct anything wrong.");
+  };
   const set = (k) => (e) => setV({ ...v, [k]: e.target.value });
   const toggle = (id) => setV({ ...v, applies_firms: v.applies_firms.includes(id) ? v.applies_firms.filter((x) => x !== id) : [...v.applies_firms, id] });
   const base = () => ({ legal_status: v.legal_status, applies_firms: v.applies_firms, effective_on: v.effective_on || null, summary: v.summary.trim() || null, change_text: v.change_text.trim() || null, action_text: v.action_text.trim() || null,
@@ -125,6 +142,19 @@ function ReviewModal({ row, onClose, onSaved }) {
           <div><b>Sorted as</b>{row.relevance} relevance by keywords: {(row.tags || []).join(", ") || "none matched"}</div>
         </div>
         <div className="small-muted">Read the original before deciding. The type below is only a guess from the title.</div></div>
+      <div className="cmp-ai">
+        {!ai ? <button className="btn-ghost" disabled={aiBusy || !row.url} onClick={() => draft(false)} title="Reads the official PDF and writes a draft. A person must check it.">{aiBusy ? "Reading the document…" : "✨ Draft a summary with AI"}</button>
+          : (<div className="rg-note grey" style={{ marginBottom: 8 }}>
+            <b>AI draft, not verified</b> · confidence {ai.confidence}{ai.document_type ? ` · looks like: ${ai.document_type}` : ""}
+            <div style={{ marginTop: 4 }}>{ai.summary}</div>
+            {ai.revised_requirement && <div style={{ marginTop: 4 }}><b>What changes:</b> {ai.previous_requirement ? `${ai.previous_requirement} → ` : ""}{ai.revised_requirement}</div>}
+            {ai.why_relevant && <div style={{ marginTop: 4 }}><b>Why it matters:</b> {ai.why_relevant}</div>}
+            {ai.suggested_action && <div style={{ marginTop: 4 }}><b>Suggested action:</b> {ai.suggested_action}</div>}
+            <div className="small-muted" style={{ marginTop: 4 }}>{[ai.applies_to?.length && `Applies to ${ai.applies_to.join(", ")}`, ai.effective_date && `Effective ${fmtDate(ai.effective_date)}`, ai.comment_deadline && `Comments by ${fmtDate(ai.comment_deadline)}`, ai.unclear && `Unclear: ${ai.unclear}`].filter(Boolean).join(" · ")}</div>
+            <div style={{ marginTop: 6, display: "flex", gap: 6 }}><button className="btn-primary sm" onClick={useAi}>Use in the fields below</button><button className="btn-ghost sm" disabled={aiBusy} onClick={() => draft(true)}>{aiBusy ? "Reading…" : "Draft again"}</button></div>
+          </div>)}
+        {aiMsg && <div className="rg-note amber" style={{ marginBottom: 8 }}>{aiMsg}</div>}
+      </div>
       {done && <div className="rg-note green" style={{ marginBottom: 8 }}>Compliance items were already created from this notice. You can still edit the review notes.</div>}
       <div className="cmp-form">
         <Field label="What kind of document is it?"><select className="inp" value={v.legal_status} onChange={set("legal_status")}>{LEGAL.map((x) => <option key={x}>{x}</option>)}</select>
@@ -142,6 +172,39 @@ function ReviewModal({ row, onClose, onSaved }) {
         <Field label="Compliance deadline"><input className="inp" type="date" value={v.deadline} onChange={set("deadline")} min={todayISO()} /></Field>
         <Field label="Priority"><select className="inp" value={v.priority} onChange={set("priority")}>{["Urgent", "Important", "Normal"].map((x) => <option key={x}>{x}</option>)}</select></Field>
       </div>
+    </Modal>
+  );
+}
+
+function DigestModal({ onClose }) {
+  const d = useData();
+  const [st, setSt] = useState(null); const [mode, setMode] = useState("off"); const [emails, setEmails] = useState(""); const [min, setMin] = useState("medium"); const [busy, setBusy] = useState(false);
+  useEffect(() => { supabase.from("hub_reg_settings").select("*").eq("id", 1).maybeSingle().then(({ data }) => { if (data) { setSt(data); setMode(data.digest_mode); setEmails((data.digest_emails || []).join("\n")); setMin(data.min_relevance); } }); }, []);
+  const parse = () => [...new Set(emails.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean))];
+  const valid = (list) => list.length <= 10 && list.every((x) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x));
+  const save = async () => {
+    const list = parse();
+    if (!valid(list)) { toast("Check the email addresses (up to 10, one per line).", "err"); return false; }
+    if (mode !== "off" && !list.length) { toast("Add at least one email address, or choose Off.", "err"); return false; }
+    setBusy(true);
+    const r = await run(supabase.from("hub_reg_settings").update({ digest_mode: mode, digest_emails: list, min_relevance: min, updated_by_name: d.me.full_name, updated_at: new Date().toISOString() }).eq("id", 1), "Digest settings saved");
+    setBusy(false); return r.ok;
+  };
+  const test = async () => {
+    if (!(await save())) return;
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke("reg-watch", { method: "POST", body: { action: "digest", test: true } });
+    setBusy(false);
+    if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch { /* keep */ } toast(m, "err"); return; }
+    toast(data?.skipped ? `Nothing to send yet (${data.skipped}).` : `Test sent to ${data?.sent} address${data?.sent === 1 ? "" : "es"}.`);
+  };
+  return (
+    <Modal title="✉ Email digest" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-ghost" disabled={busy || mode === "off"} onClick={test}>Send a test now</button><button className="btn-primary" disabled={busy} onClick={async () => { if (await save()) onClose(); }}>Save</button></>}>
+      <p className="small-muted" style={{ marginBottom: 8 }}>A short email at 9:00 AM (India time) listing new notices to review, Compliance items made from notices, and any source that could not be read. Nothing is sent when there is nothing to report.</p>
+      <Field label="How often"><select className="inp" value={mode} onChange={(e) => setMode(e.target.value)}><option value="off">Off</option><option value="daily">Every day</option><option value="weekly">Every Monday</option></select></Field>
+      <Field label="Send to (one address per line, up to 10)"><textarea className="inp" rows={3} value={emails} onChange={(e) => setEmails(e.target.value)} placeholder="name@velite.in" /></Field>
+      <Field label="Include notices rated"><select className="inp" value={min} onChange={(e) => setMin(e.target.value)}><option value="medium">High and medium relevance</option><option value="high">High relevance only</option></select></Field>
+      {st?.last_digest_at && <div className="small-muted">Last digest sent {new Date(st.last_digest_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}.</div>}
     </Modal>
   );
 }

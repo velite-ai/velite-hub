@@ -36,6 +36,11 @@ export default function Compliance() {
   const loading = d.cmpItems.loading || d.cmpLib.loading || d.cmpFirms.loading;
   const goDue = (patch) => { setFilter({ ...BLANK, ...patch }); setView("due"); };
   const openItem = open && d.cmpItems.rows.find((i) => i.id === open.id);
+  const [regNew, setRegNew] = useState(0);   // notices to review that are rated high (owners and managers)
+  useEffect(() => {
+    if (!d.isStaff) return;
+    supabase.from("hub_reg_updates").select("id", { count: "exact", head: true }).eq("status", "new").eq("relevance", "high").then(({ count }) => setRegNew(count || 0));
+  }, [d.isStaff, view]);
 
   return (
     <div className="ipr cmp">
@@ -54,7 +59,7 @@ export default function Compliance() {
         onOpenLicence={(id) => { setOpenLic({ id, n: Date.now() }); setView("lic"); }}
         onOpenChecklist={(sel) => { setChkStart({ ...sel, n: Date.now() }); setView("chk"); }} />}
       <div className="cmp-tabs">
-        {VIEWS.filter((v) => (!v[2] || d.isOwner) && (staff || v[0] === "due" || v[0] === "cal")).map(([k, l]) => <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l}</button>)}
+        {VIEWS.filter((v) => (!v[2] || d.isOwner) && (staff || v[0] === "due" || v[0] === "cal")).map(([k, l]) => <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{k === "reg" && regNew > 0 ? `${l} (${regNew} new)` : l}</button>)}
       </div>
       {loading ? <div className="loading">Loading…</div> : <>
         {view === "dash" && <Dashboard goDue={goDue} onOpen={setOpen} goView={setView} />}

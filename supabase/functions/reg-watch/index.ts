@@ -3,6 +3,7 @@
 // Nothing is invented: a source that cannot be read is logged as failed, and no records are made up.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { parseCdscoTable, classify, fingerprint } from "./parsers.js";
+import { buildDigest, digestDue } from "./digest.js";
 
 const ALLOWED_ORIGINS = ["https://hub.velite.in"];
 const KEEP_DAYS = 400;                       // older notices are not imported
@@ -37,8 +38,9 @@ Deno.serve(async (req: Request) => {
     by = who.user.id;
   }
 
-  let body: { source?: string } = {};
+  let body: { source?: string; action?: string; test?: boolean; dry?: boolean } = {};
   try { body = await req.json(); } catch { /* no body is fine */ }
+  if (body.action === "digest") return await sendDigest(req, admin, by, !!body.test, !!body.dry);
   const { data: sources } = await admin.from("hub_reg_sources").select("*").eq("active", true).eq("kind", "cdsco_table").order("sort");
   const todo = (sources ?? []).filter((s: { id: string }) => !body.source || s.id === body.source);
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
@@ -77,3 +79,33 @@ Deno.serve(async (req: Request) => {
   console.log("reg-watch by", by, JSON.stringify(results));
   return reply(req, 200, { results });
 });
+
+// Email digest: new notices to review, Compliance items made from notices, and sources that could not be read.
+// Sent only to the addresses an owner typed in Regulatory watch > Email digest. Off until they do.
+async function sendDigest(req: Request, admin: ReturnType<typeof createClient>, by: string, test: boolean, dry: boolean) {
+  if ((test || dry) && by === "schedule") return reply(req, 403, { error: "Not allowed" });
+  const { data: st } = await admin.from("hub_reg_settings").select("*").eq("id", 1).maybeSingle();
+  if (!st) return reply(req, 200, { skipped: "no settings" });
+  if (!test && !dry && !digestDue({ mode: st.digest_mode, lastAt: st.last_digest_at })) return reply(req, 200, { skipped: "not due" });
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  const since = test || dry ? new Date(Date.now() - 30 * 86400000).toISOString() : (st.last_digest_at ?? new Date(Date.now() - 14 * 86400000).toISOString());
+  const levels = st.min_relevance === "high" ? ["high"] : ["high", "medium"];
+  const { data: newItems } = await admin.from("hub_reg_updates").select("title,url,published_on,doc_kind,relevance,tags,firms").eq("status", "new").in("relevance", levels).gt("found_at", since).order("published_on", { ascending: false }).limit(60);
+  const horizon = new Date(Date.now() + 330 * 60000 + 30 * 86400000).toISOString().slice(0, 10);
+  const { data: dl } = await admin.from("hub_cmp_items").select("period_label,due_date,firm_id").in("code", ["RW01", "RW02"]).in("status", ["pending", "in_progress"]).is("deleted_at", null).lte("due_date", horizon).order("due_date");
+  const { data: bad } = await admin.from("hub_reg_sources").select("name,last_error").eq("active", true).eq("last_status", "failed");
+  const dg = buildDigest({ newItems: newItems ?? [], deadlines: (dl ?? []).map((d: { period_label: string; due_date: string; firm_id: string }) => ({ label: d.period_label, due_date: d.due_date, firm_id: d.firm_id })),
+    failed: (bad ?? []).map((b: { name: string; last_error: string | null }) => ({ name: b.name, error: b.last_error ?? "" })), mode: st.digest_mode === "off" ? "daily" : st.digest_mode, today });
+  if (!dg) return reply(req, 200, { skipped: "nothing to report" });
+  if (dry) return reply(req, 200, { dry: true, subject: dg.subject, html: dg.html, to: st.digest_emails });
+  if (!st.digest_emails?.length) return reply(req, 400, { error: "Add at least one email address for the digest." });
+  const key = Deno.env.get("RESEND_API_KEY");
+  if (!key) return reply(req, 500, { error: "The mail key is not set up (RESEND_API_KEY)." });
+  const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ from: "Velite Regulatory Watch <regwatch@velite.in>", to: st.digest_emails, subject: `${test ? "[Test] " : ""}${dg.subject}`, html: dg.html, text: dg.text }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) return reply(req, 502, { error: `The mail service said: ${String(j?.message ?? r.status).slice(0, 200)}` });
+  if (!test) await admin.from("hub_reg_settings").update({ last_digest_at: new Date().toISOString() }).eq("id", 1);
+  console.log("reg-watch digest sent", dg.count, "notices to", st.digest_emails.length, "recipients", test ? "(test)" : "");
+  return reply(req, 200, { sent: st.digest_emails.length, notices: dg.count });
+}
