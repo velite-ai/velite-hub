@@ -5,6 +5,7 @@ import { fmtDate, todayISO } from "../../lib/dates";
 import { Empty, Field, Modal, SearchBox } from "../../components/ui";
 import { Pill } from "../ipr/shared";
 import { FirmBadge } from "./common";
+import { DEPARTMENTS, DEPT_NAME, departmentsOf, sectionsByDepartment, departmentCounts } from "../../lib/regDepartments";
 
 // Regulatory watch: notices read from official sites (CDSCO today), sorted by fixed keyword rules, then reviewed by a person.
 // Nothing here is legal advice: a notice is only treated as relevant, mandatory or actionable after someone reviews it.
@@ -21,7 +22,7 @@ const STATUS_CHIPS = [["new", "To review"], ["relevant", "Relevant"], ["actioned
 export default function RegWatch() {
   const d = useData();
   const [rows, setRows] = useState([]); const [sources, setSources] = useState([]); const [loading, setLoading] = useState(true);
-  const [f, setF] = useState({ status: "new", firm: "all", rel: "all", src: "all", q: "" }); const [aiOn, setAiOn] = useState(false); const [edit, setEdit] = useState(null);
+  const [f, setF] = useState({ status: "new", firm: "all", rel: "all", src: "all", dept: "all", q: "" }); const [folds, setFolds] = useState({}); const [showOld, setShowOld] = useState({}); const [aiOn, setAiOn] = useState(false); const [edit, setEdit] = useState(null);
   const [scanning, setScanning] = useState(false); const [showSrc, setShowSrc] = useState(false); const [digest, setDigest] = useState(false);
   const load = async () => {
     const [u, s] = await Promise.all([
@@ -36,8 +37,14 @@ export default function RegWatch() {
   useEffect(() => { load(); }, []);
   const set = (k, v) => setF({ ...f, [k]: v });
   const counts = useMemo(() => { const c = { all: rows.length }; rows.forEach((r) => { c[r.status] = (c[r.status] || 0) + 1; }); return c; }, [rows]);
-  const list = rows.filter((r) => (f.status === "all" || r.status === f.status) && (f.firm === "all" || (r.firms || []).includes(f.firm) || (r.applies_firms || []).includes(f.firm))
+  const base = rows.filter((r) => (f.status === "all" || r.status === f.status) && (f.firm === "all" || (r.firms || []).includes(f.firm) || (r.applies_firms || []).includes(f.firm))
     && (f.rel === "all" || r.relevance === f.rel) && (f.src === "all" || r.source_id.startsWith(f.src)) && (!f.q.trim() || `${r.title} ${r.doc_no || ""} ${(r.tags || []).join(" ")}`.toLowerCase().includes(f.q.trim().toLowerCase())));
+  const today = todayISO();
+  const deptCount = useMemo(() => departmentCounts(base), [base]);
+  const list = f.dept === "all" ? base : base.filter((r) => departmentsOf(r)[0] === f.dept);
+  const sections = useMemo(() => sectionsByDepartment(list, today), [list, today]);
+  const searching = !!f.q.trim();
+  const isOpen = (sec, i) => folds[sec.id] ?? (searching || f.dept !== "all" || i === 0 || sec.high > 0 && sec.id !== "other");
   const scan = async () => {
     setScanning(true);
     const { data, error } = await supabase.functions.invoke("reg-watch", { method: "POST", body: {} });
@@ -69,20 +76,43 @@ export default function RegWatch() {
         <select className="inp inp-filter" value={f.rel} onChange={(e) => set("rel", e.target.value)}><option value="all">Any relevance</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="none">None</option></select>
         <SearchBox value={f.q} onChange={(v) => set("q", v)} placeholder="Search e.g. Schedule M, sunscreen, G.S.R. 985…" />
       </div>
-      {loading ? <div className="loading">Loading…</div> : list.length === 0 ? <Empty>{rows.length ? "Nothing in this list." : "No notices yet. Press “Scan now” to read the official sites."}</Empty> : list.slice(0, 200).map((r) => (
-        <div key={r.id} className="cmp-row" onClick={() => setEdit(r)} style={{ alignItems: "flex-start" }}>
-          <span className="small-muted" style={{ minWidth: 86 }}>{fmtDate(r.published_on)}</span>
-          <span className="cmp-title" style={{ flex: "1 1 320px" }}><b>{r.title}</b>
-            <div style={{ marginTop: 3 }}>{(r.tags || []).map((t) => <Pill key={t} tone="cyan">{t}</Pill>)}</div></span>
-          <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>{(r.firms || []).map((x) => <FirmBadge key={x} id={x} />)}</span>
-          {r.comment_by && <Pill tone="amber" title="Last date to send comments to BIS">Comments by {fmtDate(r.comment_by)}</Pill>}
-          <Pill tone={KIND_TONE[r.doc_kind]}>{KIND[r.doc_kind] || "Notice"}</Pill>
-          <Pill tone={REL_TONE[r.relevance]}>{r.relevance} relevance</Pill>
-          {r.status !== "new" && <Pill tone={r.status === "actioned" ? "green" : ""}>{STATUS_CHIPS.find((c) => c[0] === r.status)?.[1] || r.status}</Pill>}
+      <div className="tk-views qc-tabs" style={{ marginBottom: 8 }}>
+        <button className={f.dept === "all" ? "on" : ""} onClick={() => set("dept", "all")}>All departments ({base.length})</button>
+        {DEPARTMENTS.filter((x) => deptCount[x.id]).map((x) => <button key={x.id} className={f.dept === x.id ? "on" : ""} onClick={() => set("dept", x.id)}>{x.name} ({deptCount[x.id]})</button>)}
+      </div>
+      {loading ? <div className="loading">Loading…</div> : list.length === 0 ? <Empty>{rows.length ? "Nothing in this list." : "No notices yet. Press “Scan now” to read the official sites."}</Empty> : sections.map((sec, i) => (
+        <div key={sec.id} className="cmp-month">
+          <div className="cmp-month-h cmp-fold" onClick={() => setFolds({ ...folds, [sec.id]: !isOpen(sec, i) })}>
+            <span className="cmp-fold-t">{isOpen(sec, i) ? "▾" : "▸"} {sec.name}</span>
+            <span>{sec.high > 0 && <em className="cmp-late">{sec.high} high</em>}{sec.nextDeadline && <em className="cmp-late" style={{ background: "#fef3c7", color: "#92400e" }}>comments by {fmtDate(sec.nextDeadline)}</em>}{sec.count}</span></div>
+          {isOpen(sec, i) && <>
+            {sec.recent.map((r) => <RegRow key={r.id} r={r} onOpen={setEdit} />)}
+            {sec.older.length > 0 && (showOld[sec.id] || sec.recent.length === 0
+              ? sec.older.slice(0, 100).map((r) => <RegRow key={r.id} r={r} onOpen={setEdit} />)
+              : <div className="small-muted" style={{ padding: "6px 10px" }}><button className="btn-ghost sm" onClick={() => setShowOld({ ...showOld, [sec.id]: true })}>Show {sec.older.length} older notice{sec.older.length === 1 ? "" : "s"}</button></div>)}
+            {sec.older.length > 100 && (showOld[sec.id] || sec.recent.length === 0) && <div className="small-muted" style={{ padding: "6px 10px" }}>Showing the newest 100 older notices. Use the filters to narrow.</div>}
+          </>}
         </div>))}
-      {list.length > 200 && <div className="small-muted" style={{ marginTop: 6 }}>Showing the newest 200 of {list.length}. Use the filters to narrow.</div>}
       {digest && <DigestModal onClose={() => setDigest(false)} />}
       {edit && <ReviewModal row={edit} aiOn={aiOn} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); d.cmpItems.reload(); }} />}
+    </div>
+  );
+}
+
+const sameDepts = (chosen, row) => { const auto = departmentsOf({ ...row, departments: [] }); return chosen.length === auto.length && chosen.every((x, i) => x === auto[i]); };
+
+function RegRow({ r, onOpen }) {
+  const deps = departmentsOf(r).slice(1).filter((x) => x !== "other");
+  return (
+    <div className="cmp-row" onClick={() => onOpen(r)} style={{ alignItems: "flex-start" }}>
+      <span className="small-muted" style={{ minWidth: 86 }}>{fmtDate(r.published_on)}</span>
+      <span className="cmp-title" style={{ flex: "1 1 320px" }}><b>{r.title}</b>
+        <div style={{ marginTop: 3 }}>{(r.tags || []).map((t) => <Pill key={t} tone="cyan">{t}</Pill>)}{deps.map((x) => <Pill key={x} tone="blue" title="Also relevant to this department">also: {DEPT_NAME[x]}</Pill>)}</div></span>
+      <span style={{ display: "inline-flex", gap: 4, flexWrap: "wrap" }}>{(r.firms || []).map((x) => <FirmBadge key={x} id={x} />)}</span>
+      {r.comment_by && <Pill tone="amber" title="Last date to send comments to BIS">Comments by {fmtDate(r.comment_by)}</Pill>}
+      <Pill tone={KIND_TONE[r.doc_kind]}>{KIND[r.doc_kind] || "Notice"}</Pill>
+      <Pill tone={REL_TONE[r.relevance]}>{r.relevance} relevance</Pill>
+      {r.status !== "new" && <Pill tone={r.status === "actioned" ? "green" : ""}>{STATUS_CHIPS.find((c) => c[0] === r.status)?.[1] || r.status}</Pill>}
     </div>
   );
 }
@@ -93,7 +123,7 @@ function ReviewModal({ row, aiOn, onClose, onSaved }) {
   const [v, setV] = useState({
     legal_status: row.legal_status || LEGAL_FROM_KIND[row.doc_kind] || "Not yet known", applies_firms: row.applies_firms?.length ? row.applies_firms : row.firms || [],
     effective_on: row.effective_on || "", summary: row.summary || "", change_text: row.change_text || "", action_text: row.action_text || "",
-    owner_id: row.owner_id || "", deadline: row.deadline || "", priority: row.priority || "Normal",
+    owner_id: row.owner_id || "", deadline: row.deadline || "", priority: row.priority || "Normal", departments: departmentsOf(row),
   });
   const [busy, setBusy] = useState(false);
   const [ai, setAi] = useState(row.ai_summary || null); const [aiBusy, setAiBusy] = useState(false); const [aiMsg, setAiMsg] = useState("");
@@ -112,9 +142,10 @@ function ReviewModal({ row, aiOn, onClose, onSaved }) {
     toast("Copied into the review fields. Read the original and correct anything wrong.");
   };
   const set = (k) => (e) => setV({ ...v, [k]: e.target.value });
+  const toggleDept = (id) => setV({ ...v, departments: v.departments.includes(id) ? v.departments.filter((x) => x !== id) : [...v.departments.filter((x) => x !== "other"), id] });
   const toggle = (id) => setV({ ...v, applies_firms: v.applies_firms.includes(id) ? v.applies_firms.filter((x) => x !== id) : [...v.applies_firms, id] });
   const base = () => ({ legal_status: v.legal_status, applies_firms: v.applies_firms, effective_on: v.effective_on || null, summary: v.summary.trim() || null, change_text: v.change_text.trim() || null, action_text: v.action_text.trim() || null,
-    owner_id: v.owner_id || null, deadline: v.deadline || null, priority: v.priority, reviewed_by: d.me.id, reviewed_by_name: d.me.full_name, reviewed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    owner_id: v.owner_id || null, deadline: v.deadline || null, priority: v.priority, departments: sameDepts(v.departments, row) ? [] : v.departments, reviewed_by: d.me.id, reviewed_by_name: d.me.full_name, reviewed_at: new Date().toISOString(), updated_at: new Date().toISOString() });
   const save = async (status) => {
     setBusy(true); const r = await run(supabase.from("hub_reg_updates").update({ ...base(), status }).eq("id", row.id), status === "not_relevant" ? "Marked not relevant" : "Saved"); setBusy(false); if (r.ok) onSaved();
   };
@@ -169,6 +200,10 @@ function ReviewModal({ row, aiOn, onClose, onSaved }) {
       <Field label="Applies to">
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>{FIRMS.map((id) => (
           <label key={id} style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={v.applies_firms.includes(id)} onChange={() => toggle(id)} /> <FirmBadge id={id} /> {d.cmpFirms.rows.find((x) => x.id === id)?.name || id}</label>))}</div></Field>
+      <Field label="Department">
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>{DEPARTMENTS.filter((x) => x.id !== "other").map((x) => (
+          <label key={x.id} style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={v.departments.includes(x.id)} onChange={() => toggleDept(x.id)} /> {x.name}</label>))}</div>
+        <div className="form-hint">Worked out from the keywords. The first one ticked is where the notice is listed; change it if it belongs elsewhere.</div></Field>
       <Field label="Summary in simple words"><textarea className="inp" rows={2} value={v.summary} onChange={set("summary")} placeholder="What this notice says, in plain English" /></Field>
       <Field label="What changes (before → after)"><textarea className="inp" rows={2} value={v.change_text} onChange={set("change_text")} /></Field>
       <Field label="Action needed for Velite"><textarea className="inp" rows={2} value={v.action_text} onChange={set("action_text")} placeholder="e.g. Update labels of sunscreen range; QA to review the new limits" /></Field>
