@@ -1,0 +1,32 @@
+# Reads the BIS draft standards open for comments once a day, in a real browser (like a visitor), and sends them to the Velite Hub.
+# One-time setup: add the repository secret REG_INGEST_KEY (Settings > Secrets and variables > Actions). See worker/bis/README.md.
+name: BIS watch
+on:
+  schedule:
+    - cron: "0 2 * * *"      # 07:30 AM India time, every day
+  workflow_dispatch: {}       # also runnable by hand from the Actions tab
+permissions:
+  contents: read
+concurrency:
+  group: bis-watch
+  cancel-in-progress: false
+jobs:
+  bis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install
+        working-directory: worker/bis
+        run: npm ci --no-audit --no-fund
+      - name: Install the browser
+        working-directory: worker/bis
+        run: npx playwright install --with-deps chromium
+      - name: Read BIS and send to the Hub
+        working-directory: worker/bis
+        env:
+          REG_INGEST_KEY: ${{ secrets.REG_INGEST_KEY }}
+        run: node scrape.mjs

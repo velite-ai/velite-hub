@@ -1,6 +1,6 @@
 // Run with: node tests/reg-watch.test.mjs
 import assert from "node:assert/strict";
-import { cdscoDate, parseCdscoTable, parseDgftTable, dgftDate, classify, docNumber, docType, fingerprint } from "../supabase/functions/reg-watch/parsers.js";
+import { cdscoDate, parseCdscoTable, parseDgftTable, dgftDate, classify, classifyBis, docNumber, docType, fingerprint } from "../supabase/functions/reg-watch/parsers.js";
 
 assert.equal(cdscoDate("2026-Nov-11"), "2026-11-11"); assert.equal(cdscoDate("2026-Dec-5"), "2026-12-05"); assert.equal(cdscoDate("garbage"), null);
 
@@ -54,4 +54,11 @@ assert.ok(classify(dgi[1].title, trade).tags.includes("Export schemes / trade po
 assert.equal(classify(dgi[2].title, trade).relevance, "high");                       // cosmetics / pharma trade codes
 assert.equal(classify("Export policy of lithium battery waste", trade).relevance, "none");
 assert.notEqual(fingerprint("dgft_notifications", dgi[0]), fingerprint("dgft_notifications", dgi[1]));
+
+// BIS draft standards
+assert.equal(classifyBis("Liquid Toilet Cleaner Hydrochloric Acid Based Specification Second Revision Amendment -1", "CHD 25 - Soaps, Detergents And Surface Active Agents").relevance, "high");
+assert.ok(classifyBis("Cosmetics Methods of test for sunscreen products", "CHD 21").tags.includes("Personal care / cosmetics standard"));
+assert.equal(classifyBis("Methods of measurement of air pollution Part 13 total fluorides in ambient air (First Revision)", "CHD 35 - Air Quality").relevance, "none");
+assert.ok(["medium", "high"].includes(classifyBis("Plastic bottles for packaging of liquid products", "PCD 12").relevance));
+assert.equal(classifyBis("Stone aggregates for road construction", "CED 06 - Stones").relevance, "none");
 console.log("reg-watch tests passed");

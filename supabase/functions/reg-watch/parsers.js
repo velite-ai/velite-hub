@@ -99,6 +99,21 @@ export function classify(title, opts = {}) {
   return { relevance, score, tags: [...tags], firms: [...firms].sort(), docType: docType(t), docNo: docNumber(t) };
 }
 
+// BIS draft standards: the title says what the standard is about; the committee name helps. Same scoring as classify(), with rules for standards.
+const BIS_RULES = [
+  [/soap|detergent|surface[- ]active|shampoo|\bhair\b|\bskin\b|toothpaste|perfum|fragrance|essential oil|\btalc|petroleum jelly|emollient|glycerol|glycerin|cosmetic|sunscreen|\blip\b|\bnail\b/i, 3, "Personal care / cosmetics standard", ["VH"]],
+  [/packag|container|bottle|\btube\b|closure|laminate/i, 1.5, "Packaging", ["VP", "VH"]],
+  [/ayurved|unani|siddha|homoeopath|herbal|botanical|ayush/i, 1.5, "AYUSH / herbal", ["VH", "VP"]],
+  [/pharmaceutical|\bdrugs?\b|medicine|medical device|sterile|steriliz/i, 1.5, "Pharma / medical", ["VP"]],
+];
+export function classifyBis(title, committee = "") {
+  const base = classify(title, { skipTags: ["Export / import"] }); const text = `${title} ${committee}`;
+  let score = base.score; const tags = new Set(base.tags); const firms = new Set(base.firms);
+  for (const [re, w, tag, fs] of BIS_RULES) if (re.test(text) && !tags.has(tag)) { score += w; tags.add(tag); fs.forEach((f) => firms.add(f)); }
+  const relevance = score >= 3 ? "high" : score >= 1.5 ? "medium" : score > 0 ? "low" : "none";
+  return { relevance, score, tags: [...tags], firms: [...firms].sort() };
+}
+
 // Same notice read twice must give the same key
 export function fingerprint(sourceId, item) {
   const norm = String(item.title || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 160);
