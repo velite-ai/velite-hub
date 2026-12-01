@@ -93,8 +93,20 @@ export function Dashboard({ openMark, openNotice, go }) {
             <div className="ipanel-head"><div><h3>Urgent Actions</h3><p>Next legal or management tasks.</p></div></div>
             <div className="timeline">
               {urgent.length === 0 && <Empty>Nothing urgent.</Empty>}
-              {urgent.map((t) => <Todo key={t.id} color={t.risk === "Red" ? "#dc2626" : "#d97706"} title={`${t.mark}: ${t.status}`}
-                sub={`${t.company} | ${t.category} | Due ${t.deadline ? fmtDate(t.deadline) : "not set"}`} badge={t.risk} action={edit(t)} />)}
+              {urgent.map((t) => {
+                // The badge used to show the manually-set risk field, so a renewal could
+                // sit here eighteen months overdue still reading "Green". A date that has
+                // passed is a fact; risk is somebody's opinion recorded at some point in
+                // the past. When they disagree, the fact wins.
+                const n = days(t.deadline);
+                const overdue = Boolean(t.deadline) && n < 0;
+                return <Todo key={t.id} color={overdue || t.risk === "Red" ? "#dc2626" : "#d97706"}
+                  title={`${t.mark}: ${t.status}`}
+                  sub={`${t.company} | ${t.category} | Due ${t.deadline ? fmtDate(t.deadline) : "not set"}`}
+                  badge={overdue ? `Overdue ${-n}d` : t.risk}
+                  badgeTone={overdue ? "red" : undefined}
+                  action={edit(t)} />;
+              })}
             </div>
           </div>
           {undated.length > 0 && (
