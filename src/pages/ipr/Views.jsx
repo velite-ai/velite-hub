@@ -1,7 +1,7 @@
 import { useData } from "../../lib/data";
 import { fmtDate } from "../../lib/dates";
 import { Empty } from "../../components/ui";
-import { FIRMS, GAP_STATUSES, Pill, statusClass, days } from "./shared";
+import { FIRMS, GAP_STATUSES, Pill, statusClass, days, needsDeadline } from "./shared";
 
 function Todo({ color, title, sub, badge, badgeTone, action }) {
   return (
@@ -41,6 +41,8 @@ export function Dashboard({ openMark, openNotice, go }) {
     ["Registered", tms.filter((t) => t.status === "Registered").length, "Protected product or brand marks", "rgba(22,163,74,.18)"],
     ["Third-party", third.length, "Client brand responsibility records", "rgba(8,145,178,.18)"],
     ["IPR Notices", notices.length, "Personal Care reference items", "rgba(124,58,237,.18)"],
+    ["Deadline Missing", tms.filter(needsDeadline).length, "Live marks nothing is watching",
+      tms.some(needsDeadline) ? "rgba(217,119,6,.22)" : "rgba(22,163,74,.18)"],
   ];
   // Category & company coverage (as in the old app: first 6 categories)
   const cats = Array.from(new Set(tms.map((t) => t.category))).slice(0, 6);
@@ -59,6 +61,7 @@ export function Dashboard({ openMark, openNotice, go }) {
   };
   const urgent = tms.filter((t) => t.risk !== "Green" || days(t.deadline) <= 60).sort((a, b) => days(a.deadline) - days(b.deadline)).slice(0, 5);
   const gaps = tms.filter((t) => GAP_STATUSES.includes(t.status));
+  const undated = tms.filter(needsDeadline);
   const latest = [...notices].sort((a, b) => (b.notice_date || "").localeCompare(a.notice_date || "")).slice(0, 3);
   const edit = (t) => <button className="action-btn" onClick={() => openMark(t)}>Edit</button>;
 
@@ -94,6 +97,17 @@ export function Dashboard({ openMark, openNotice, go }) {
                 sub={`${t.company} | ${t.category} | Due ${t.deadline ? fmtDate(t.deadline) : "not set"}`} badge={t.risk} action={edit(t)} />)}
             </div>
           </div>
+          {undated.length > 0 && (
+            <div className="ipanel">
+              <div className="ipanel-head"><div><h3>Deadline Missing</h3>
+                <p>Still live, but no date recorded — so no reminder will ever fire for these.</p></div></div>
+              <div className="timeline">
+                {undated.map((t) => <Todo key={t.id} color="#d97706" title={`${t.mark}: ${t.status}`}
+                  sub={`${t.company} | ${t.category} | ${t.attorney || "No attorney"}`}
+                  badge="No date" badgeTone="amber" action={edit(t)} />)}
+              </div>
+            </div>
+          )}
           <div className="ipanel">
             <div className="ipanel-head"><div><h3>Filing Gaps</h3><p>Products or categories needing attention.</p></div></div>
             <div className="timeline">
@@ -148,7 +162,10 @@ export function Products({ openMark }) {
 
 export function Actions({ openMark, openMatter, canEdit }) {
   const { trademarks, iprMatters } = useData();
-  const items = trademarks.rows.filter((t) => !t.deleted_at).sort((a, b) => days(a.deadline) - days(b.deadline));
+  // Undated live marks sort to the top, not the bottom. days() reports them as 9999,
+  // which otherwise buries the ones carrying the most risk under everything else.
+  const items = trademarks.rows.filter((t) => !t.deleted_at)
+    .sort((a, b) => (needsDeadline(a) !== needsDeadline(b) ? (needsDeadline(a) ? -1 : 1) : days(a.deadline) - days(b.deadline)));
   const matters = iprMatters.rows.filter((m) => !m.deleted_at).sort((a, b) => (a.status === b.status ? days(a.due) - days(b.due) : a.status === "Open" ? -1 : 1));
   return (
     <div className="isplit">
@@ -158,9 +175,13 @@ export function Actions({ openMark, openMatter, canEdit }) {
           {items.length === 0 && <Empty>No deadlines added yet.</Empty>}
           {items.map((t) => {
             const n = days(t.deadline);
-            const color = n <= 15 || t.risk === "Red" ? "#dc2626" : n <= 60 ? "#d97706" : "#16a34a";
+            const missing = needsDeadline(t);
+            // Without this, a missing deadline scored 9999 and came out green -- the app
+            // reported "safe" for the one case where nothing is being watched at all.
+            const color = missing ? "#d97706" : n <= 15 || t.risk === "Red" ? "#dc2626" : n <= 60 ? "#d97706" : "#16a34a";
             return <Todo key={t.id} color={color} title={`${t.mark}: ${t.status}`} sub={`${t.category} | ${t.attorney} | ${t.deadline ? fmtDate(t.deadline) : "No deadline"}`}
-              badge={!t.deadline ? "No date" : n < 0 ? "Late" : `${n} days`} badgeTone={n < 0 ? "red" : n <= 60 ? "amber" : "green"}
+              badge={!t.deadline ? "No date" : n < 0 ? "Late" : `${n} days`}
+              badgeTone={missing ? "amber" : !t.deadline ? "" : n < 0 ? "red" : n <= 60 ? "amber" : "green"}
               action={<button className="action-btn" onClick={() => openMark(t)}>Edit</button>} />;
           })}
         </div>
