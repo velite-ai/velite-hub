@@ -25,6 +25,15 @@ export const riskClass = (r) => (r === "Red" ? "red" : r === "Amber" ? "amber" :
 export const prioClass = (p) => (p === "Urgent" ? "red" : p === "Important" ? "amber" : "green");
 
 export function days(d) { return d ? daysUntil(d) : 9999; }
+
+// A live mark with no deadline is invisible to every reminder in this app: days()
+// reports it as 9999 days away, so it sorts last, trips no urgency filter and never
+// reaches My Day. It looks safe precisely because nothing is watching it.
+//
+// Abandoned and Withdrawn marks are excluded deliberately. 16 of the 20 undated marks
+// are closed and correctly have no date; flagging those too would bury the handful
+// that matter and train people to ignore the warning.
+export const needsDeadline = (t) => !t.deadline && !CLOSED.includes(t.status);
 export function dueText(d) {
   if (!d) return "Not set";
   const n = daysUntil(d);

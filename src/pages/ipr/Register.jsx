@@ -11,7 +11,7 @@ async function softDeleteMark(t, ask, reload) {
   if (r.ok) reload();
   return r.ok;
 }
-import { FIRMS, RISKS, Pill, statusClass, riskClass, dueText, useIprOptions, mergeOptions, cleanOption, splitList, downloadDataUrl } from "./shared";
+import { FIRMS, RISKS, Pill, statusClass, riskClass, dueText, needsDeadline, useIprOptions, mergeOptions, cleanOption, splitList, downloadDataUrl } from "./shared";
 
 const CHIP = [["#2563eb", "#06b6d4"], ["#7c3aed", "#ec4899"], ["#16a34a", "#84cc16"], ["#f59e0b", "#ef4444"], ["#0891b2", "#6366f1"]];
 
@@ -67,7 +67,9 @@ export default function Register({ canEdit, openMark }) {
                     <td><Pill tone="blue">Class {t.class_no}</Pill></td>
                     <td><Pill tone={statusClass(t.status)}>{t.status}</Pill></td>
                     <td className="nowrap">{t.use_since ? fmtDate(t.use_since) : "Not set"}</td>
-                    <td className="nowrap">{dueText(t.deadline)}</td>
+                    <td className="nowrap">{needsDeadline(t)
+                      ? <Pill tone="amber" title="This mark is still live but has no deadline, so no reminder will ever fire for it.">Not set</Pill>
+                      : dueText(t.deadline)}</td>
                     <td><Pill tone={riskClass(t.risk)}>{t.risk}</Pill></td>
                     <td>{t.attorney}</td>
                     <td><div className="action-stack">
