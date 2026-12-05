@@ -72,7 +72,7 @@ export default function Shipments() {
   );
 }
 
-const blankLine = () => ({ key: newKey(), product_id: null, name: "", hsn: "", product_hsn: "", brand_owner: "", batch_id: null, batch_no: "", mfg: "", exp: "", qty: "", rate: "", pcs_per_carton: "", net_kg: "", gross_kg: "", partial_net: "", partial_gross: "", manual: false });
+const blankLine = () => ({ key: newKey(), product_id: null, name: "", hsn: "", product_hsn: "", brand_owner: "", batch_id: null, batch_no: "", mfg: "", exp: "", qty: "", rate: "", pcs_per_carton: "", net_kg: "", gross_kg: "", partial_net: "", partial_gross: "", shares_box: false, manual: false });
 
 export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, onPapers }) {
   const { isOwner } = useData(); const [ask, dialog] = useConfirm();
@@ -145,7 +145,7 @@ export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, on
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i]; if (!l.name.trim()) continue;
       const lb = { shipment_id: id, position: i + 1, product_id: l.product_id || null, name: l.name.trim(), hsn: txt(l.hsn), batch_id: l.batch_id || null, batch_no: txt(l.batch_no), mfg: l.mfg || null, exp: l.exp || null, qty: Math.round(nm(l.qty) || 0), rate: nm(l.rate),
-        pcs_per_carton: nm(l.pcs_per_carton) != null ? Math.round(nm(l.pcs_per_carton)) : null, net_kg: nm(l.net_kg), gross_kg: nm(l.gross_kg), partial_net: nm(l.partial_net), partial_gross: nm(l.partial_gross) };
+        pcs_per_carton: nm(l.pcs_per_carton) != null ? Math.round(nm(l.pcs_per_carton)) : null, net_kg: nm(l.net_kg), gross_kg: nm(l.gross_kg), partial_net: nm(l.partial_net), partial_gross: nm(l.partial_gross), shares_box: !!l.shares_box && i > 0 };
       const w = l.id ? await run(supabase.from("exp_shipment_lines").update(lb).eq("id", l.id)) : await run(supabase.from("exp_shipment_lines").insert(lb));
       if (!w.ok) { setBusy(false); return; }
     }
@@ -231,6 +231,7 @@ export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, on
                 <input className="form-inp" list="ex-prodnames" value={l.name} onChange={(e) => chooseProduct(i, e.target.value)} placeholder="Type or choose the product" />
                 <button className="btn-ghost sm" onClick={() => setLines((x) => x.filter((_, j) => j !== i))} title="Remove this line">✕</button>
               </div>
+              {!isPI && i > 0 && <label className="chk" style={{ margin: "2px 0 6px" }}><input type="checkbox" checked={!!l.shares_box} onChange={(e) => setLine(i, { shares_box: e.target.checked })} /> Packed in the same box as the line above (for example two batches of one product filling one carton)</label>}
               {l.name && !l.product_id && <div className="rg-note amber">This name is not in the Products list. Pick an existing product, or add it under Products first.</div>}
               <div className="ex-line-grid" style={isPI ? { gridTemplateColumns: "repeat(3,1fr)" } : undefined}>
                 <label>Quantity (pcs)<input className="form-inp" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} inputMode="numeric" /></label>
@@ -268,7 +269,7 @@ export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, on
         {pk.rows.length === 0 ? <div className="small-muted">Add quantities to see the cartons.</div> : (
           <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Boxes</th><th>Product</th><th>Pcs / box</th><th>Qty</th><th>Net kg / box</th><th>Gross kg / box</th><th>Net kg</th><th>Gross kg</th></tr></thead>
             <tbody>{pk.rows.map((r, i) => r.unknown ? <tr key={i}><td colSpan={8} style={{ color: "#b45309" }}>Line {r.line + 1}: pieces per carton is missing, so cartons cannot be worked out.</td></tr> : (
-              <tr key={i}><td>{r.from === r.to ? r.from : `${r.from}-${r.to}`}</td><td>{lines[r.line].name}{r.part ? " (part carton)" : ""}</td><td>{r.perBox}</td><td>{r.qty}</td>
+              <tr key={i}><td>{r.from === r.to ? r.from : `${r.from}-${r.to}`}</td><td>{lines[r.line].name}{r.shared ? " (same box as the line above)" : r.part ? " (part carton)" : ""}{lines[r.line].batch_no ? ` · batch ${lines[r.line].batch_no}` : ""}</td><td>{r.perBox}</td><td>{r.qty}</td>
                 <td>{r.part ? <input className="form-inp ex-mini" value={lines[r.line].partial_net} placeholder={String(r.netPerBox)} onChange={(e) => setLine(r.line, { partial_net: e.target.value })} /> : r.netPerBox}</td>
                 <td>{r.part ? <input className="form-inp ex-mini" value={lines[r.line].partial_gross} placeholder={String(r.grossPerBox)} onChange={(e) => setLine(r.line, { partial_gross: e.target.value })} /> : r.grossPerBox}</td><td>{r.net}</td><td>{r.gross}</td></tr>))}
               <tr style={{ fontWeight: 700 }}><td colSpan={3}>Total</td><td>{tot.qty}</td><td></td><td></td><td>{pk.net}</td><td>{pk.gross}</td></tr></tbody></table></div>)}

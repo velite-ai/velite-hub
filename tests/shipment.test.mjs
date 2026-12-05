@@ -1,6 +1,6 @@
 // Run with: node tests/shipment.test.mjs
 import assert from "node:assert/strict";
-import { packLines, totals, preflight } from "../src/lib/shipment.js";
+import { packLines, boxGroups, totals, preflight } from "../src/lib/shipment.js";
 
 // Real shipment EX65 (Nuderma, Oct 2026): 1000 pcs, 72 per carton, 2.2 / 8.9 kg, part carton typed as 2.0 / 8.0
 const ex65 = packLines([{ qty: 1000, pcs_per_carton: 72, net_kg: 2.2, gross_kg: 8.9, partial_net: 2.0, partial_gross: 8.0 }]);
@@ -15,6 +15,27 @@ assert.deepEqual(two.rows.map((r) => [r.from, r.to]), [[1, 2], [3, 3]]); assert.
 // no carton size -> flagged, not guessed
 assert.equal(packLines([{ qty: 10 }]).rows[0].unknown, true);
 assert.deepEqual(totals([{ qty: 1000, rate: 145 }]), { qty: 1000, amount: 145000 });
+
+// The EX157-style case: 2400 soaps in 20 cartons of 120, then two batches (60 + 40) that fill ONE carton together
+const soap = { net_kg: 9, gross_kg: 10.88, pcs_per_carton: 120 };
+const sh = packLines([{ ...soap, qty: 2400 }, { ...soap, qty: 60 }, { ...soap, qty: 40, shares_box: true }]);
+assert.equal(sh.boxes, 21);                                              // 20 full + 1 shared carton, not 22
+assert.deepEqual(sh.rows.map((r) => [r.from, r.to]), [[1, 20], [21, 21], [21, 21]]);
+assert.equal(sh.rows[2].shared, true); assert.equal(sh.rows[2].boxes, 0);
+assert.equal(sh.net, r1(180 + 4.5 + 3)); assert.equal(sh.gross, r1(217.6 + 5.4 + 3.6));  // each batch carries its own part weight
+const g = boxGroups(sh);
+assert.equal(g.length, 2); assert.equal(g[1].qty, 100); assert.equal(g[1].perBox, 100); assert.equal(g[1].members.length, 2);
+assert.equal(g[1].net, 7.5); assert.equal(g[1].gross, 9);
+// typed weights for a part win; weights of the shared part can be typed too
+const t = packLines([{ ...soap, qty: 60, partial_net: 4.4, partial_gross: 5.3 }, { ...soap, qty: 40, shares_box: true, partial_net: 3.1, partial_gross: 3.7 }]);
+assert.equal(t.boxes, 1); assert.equal(t.net, 7.5); assert.equal(t.gross, 9);
+// the first line cannot share (nothing above it), and a line without the flag still makes its own box
+assert.equal(packLines([{ ...soap, qty: 60, shares_box: true }]).boxes, 1);
+assert.equal(packLines([{ ...soap, qty: 60 }, { ...soap, qty: 40 }]).boxes, 2);
+// a box asked to hold more than a carton takes is warned about
+const over = preflight({ ...{}, firm_id: "VH" }, [{ ...soap, name: "A", hsn: "3401", rate: 1, qty: 100 }, { ...soap, name: "A", hsn: "3401", rate: 1, qty: 100, shares_box: true }], { firm: null, party: null, country: null, today: "2026-12-05", others: [] });
+assert.ok(over.some((x) => x.text.includes("Box 1 holds 200 pieces")));
+function r1(n) { return Math.round(n * 10 + 1e-9) / 10; }
 
 const firm = { id: "VH", name: "VH", iec: "1", gstin: "g", signatory_name: "S", bank: { account: "1", ifsc: "X" }, lut: { no: "L" } };
 const party = { name: "P", address: "a", ids: { PAN: "1" }, usual_firm: "VH" };

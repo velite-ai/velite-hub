@@ -1,7 +1,7 @@
 // Export papers built from a shipment: proforma invoice, export invoice, packing list, certificate of origin, declaration.
 // Each paper is a list of simple blocks, so the same content is shown on screen, printed, saved and turned into Word.
 // No signatures or stamps are ever added: the signatory's name is printed and the person signs and stamps the printout.
-import { packLines, totals, lineAmount } from "./shipment.js";
+import { packLines, boxGroups, totals, lineAmount } from "./shipment.js";
 
 const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
 const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
@@ -114,7 +114,7 @@ export function buildPaper(kind, c) {
     { t: "row", items: [{ label: "Consignee", lines: partyLines(p) }, { label: "Buyer (if other than consignee)", lines: to ? partyLines(to) : ["Same as consignee"] }, { label: "Invoice", lines: [`Invoice No.: ${s.invoice_no || ""}`, `Date: ${dmy(s.invoice_date)}`, `Exporter's Ref: IEC NO - ${f.iec || ""}`] }] },
     { t: "para", text: [`Country of origin of goods: INDIA`, `Country of final destination: ${up(s.country)}`, `Pre-carriage by: ${MODE[s.transport_mode] || ""}`, `Place of receipt by pre-carrier: ${s.port_loading || "LUDHIANA, PUNJAB, INDIA"}`, ...route, s.final_destination && `FINAL DESTINATION: ${s.final_destination}`, [s.payment_terms && `PAYMENT TERM: ${s.payment_terms}`, s.delivery_terms && `DELIVERY TERM: ${s.delivery_terms}`].filter(Boolean).join("   ")].filter(Boolean).join("\n"), small: true },
     { t: "table", head: ["Marks & No", "No. of pcs per box", "HSN", "Description of goods - cosmetics", "Total quantity (pcs)", "Net wt per box (kg)", "Gross wt per box (kg)", "Total net wt (kg)", "Total gross wt (kg)"], widths: [9, 8, 9, 31, 9, 8, 8, 9, 9], align: "cccl" + "rrrrr",
-      rows: pk.rows.filter((r) => !r.unknown).map((r) => [`BOX# ${r.from === r.to ? r.from : `${r.from}-${r.to}`}`, String(r.perBox), lines[r.line].hsn || "", descr(lines[r.line]), String(r.qty), num(r.netPerBox), num(r.grossPerBox), num(r.net), num(r.gross)]),
+      rows: boxGroups(pk).map((g) => [`BOX# ${g.from === g.to ? g.from : `${g.from}-${g.to}`}`, String(g.perBox), [...new Set(g.members.map((r) => lines[r.line].hsn || ""))].filter(Boolean).join(", "), g.members.map((r) => descr(lines[r.line])).join("\n"), String(g.qty), num(g.netPerBox), num(g.grossPerBox), num(g.net), num(g.gross)]),
       foot: [["TOTAL BOXES", String(pk.boxes), "", "", String(tot.qty), "", "", String(pk.net), String(pk.gross)]] },
     { t: "para", text: `TOTAL BOXES: ${pk.boxes}     TOTAL NET WEIGHT (KG): ${pk.net}     TOTAL GROSS WEIGHT (KG): ${pk.gross}`, bold: true },
     sign(f)] };
@@ -162,12 +162,12 @@ export function buildPaper(kind, c) {
   if (kind === "carton") {
     const n = pk.boxes; const cr = c.country; const bo = c.brandOwner;
     const labels = [];
-    pk.rows.filter((r) => !r.unknown).forEach((r) => { const l = lines[r.line]; for (let k = r.from; k <= r.to; k++) labels.push({ k, r, l }); });
-    const item = ({ k, r, l }) => ({ label: `Carton ${k} of ${n}`, lines: [
+    boxGroups(pk).forEach((g) => { for (let k = g.from; k <= g.to; k++) labels.push({ k, g }); });
+    const item = ({ k, g }) => ({ label: `Carton ${k} of ${n}`, lines: [
       bo && `MANUFACTURED FOR: ${bo.name}${bo.address ? `, ${bo.address}` : ""}`, bo && `DISTRIBUTED BY: ${bo.name}${bo.address ? `, ${bo.address}` : ""}`,
       `MANUFACTURED BY: ${up(f.name)}, ${f.address || ""}${f.dl_no ? `. Mfg. Lic. No. ${f.dl_no}` : ""}`,
-      `PRODUCT: ${l.name}`, `BATCH: ${l.batch_no || ""}   MFG: ${mmyy(l.mfg)}   EXP: ${mmyy(l.exp)}`,
-      `QUANTITY: ${r.perBox} pcs   NET: ${num(r.netPerBox)} kg   GROSS: ${num(r.grossPerBox)} kg`,
+      ...g.members.flatMap((m) => { const l = lines[m.line]; return [`PRODUCT: ${l.name}${g.members.length > 1 ? ` (${m.qty} pcs)` : ""}`, `BATCH: ${l.batch_no || ""}   MFG: ${mmyy(l.mfg)}   EXP: ${mmyy(l.exp)}`]; }),
+      `QUANTITY: ${g.perBox} pcs   NET: ${num(g.netPerBox)} kg   GROSS: ${num(g.grossPerBox)} kg`,
       `COUNTRY OF ORIGIN: INDIA   DESTINATION: ${up(s.country)}`, cr?.label_rule].filter(Boolean) });
     const blocks = [head(f, c.plain), { t: "title", text: "CARTON TEXT", sub: `Invoice ${s.invoice_no || ""} · ${n} cartons` }, { t: "para", text: "Print and stick one label on each carton (brand owner lines follow the importing side's annexure: Manufactured For and Distributed by; check them against its requirements).", small: true }];
     for (let i = 0; i < labels.length; i += 2) blocks.push({ t: "row", items: labels.slice(i, i + 2).map(item) });
