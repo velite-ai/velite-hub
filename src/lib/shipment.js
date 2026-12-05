@@ -6,11 +6,21 @@ export const MIN_SHELF_MONTHS = 12;
 
 // Boxes are numbered in line order. A line makes full cartons and, if the quantity does not divide evenly, one part carton.
 // The part carton's weights default to the full carton's weights in proportion (typed values win).
+// A line marked shares_box ("packed in the same box as the line above", for example two batches of one product filling one carton) puts all its pieces
+// into the last box the lines above made: no new box is counted, and its pieces carry their own weight (typed, else in proportion to a full carton).
 export function packLines(lines) {
   let next = 1; const rows = []; let boxes = 0, net = 0, gross = 0;
   lines.forEach((l, i) => {
     const q = Number(l.qty) || 0, ppc = Number(l.pcs_per_carton) || 0;
     if (!q) return;
+    const prev = [...rows].reverse().find((r) => !r.unknown && r.line !== i);
+    if (l.shares_box && prev) {
+      const n1 = Number(l.net_kg), g1 = Number(l.gross_kg);
+      const pn = l.partial_net !== "" && l.partial_net != null ? Number(l.partial_net) : n1 && ppc ? r1((n1 * q) / ppc) : 0;
+      const pg = l.partial_gross !== "" && l.partial_gross != null ? Number(l.partial_gross) : g1 && ppc ? r1((g1 * q) / ppc) : 0;
+      rows.push({ line: i, from: prev.to, to: prev.to, boxes: 0, perBox: q, qty: q, netPerBox: pn, grossPerBox: pg, net: pn, gross: pg, part: true, shared: true });
+      net += pn; gross += pg; return;
+    }
     if (!ppc) { rows.push({ line: i, unknown: true, qty: q }); return; }
     const full = Math.floor(q / ppc), rem = q % ppc;
     const n1 = Number(l.net_kg), g1 = Number(l.gross_kg);
@@ -28,6 +38,21 @@ export function packLines(lines) {
     }
   });
   return { rows, boxes, net: r1(net), gross: r1(gross) };
+}
+
+// The cartons as the papers show them: a line that shares a box is folded into the box of the line above, so one box is one row with all its products.
+export function boxGroups(pk) {
+  const out = [];
+  for (const r of pk.rows) {
+    if (r.unknown) continue;
+    const last = out[out.length - 1];
+    if (r.shared && last && last.from === last.to && last.to === r.to) {
+      last.members.push(r); last.perBox += r.qty; last.qty += r.qty;
+      last.net = r1(last.net + r.net); last.gross = r1(last.gross + r.gross); last.netPerBox = last.net; last.grossPerBox = last.gross; last.part = true; continue;
+    }
+    out.push({ ...r, members: [r] });
+  }
+  return out;
 }
 
 export const lineAmount = (l) => r2((Number(l.qty) || 0) * (Number(l.rate) || 0));
@@ -112,6 +137,8 @@ export function preflight(s, lines, ctx) {
     }
   });
   const pk = packLines(lines);
-  if (pk.rows.some((r) => r.part)) out.push({ level: "info", text: `${pk.rows.filter((r) => r.part).length} part carton(s) will be made. Check their weights below.` });
+  const held = {}; pk.rows.forEach((r) => { if (r.unknown || r.from !== r.to) return; const h = (held[r.from] ||= { qty: 0, cap: 0, lines: [] }); h.qty += r.qty; h.cap = Math.max(h.cap, Number(lines[r.line].pcs_per_carton) || 0); h.lines.push(r.line + 1); });
+  Object.entries(held).forEach(([box, h]) => { if (h.lines.length > 1 && h.cap && h.qty > h.cap) warn(`Box ${box} holds ${h.qty} pieces (lines ${h.lines.join(" and ")}) but a carton takes ${h.cap}. Check "Packed in the same box".`); });
+  if (pk.rows.some((r) => r.part && !r.shared)) out.push({ level: "info", text: `${pk.rows.filter((r) => r.part && !r.shared).length} part carton(s) will be made. Check their weights below.` });
   return out;
 }

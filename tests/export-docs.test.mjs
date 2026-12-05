@@ -21,6 +21,14 @@ assert.ok(text(pl).includes("BOX# 1-13") && text(pl).includes("BOX# 14") && text
 assert.ok(text(dec).includes("CASE# 1-14") && text(dec).includes("EX65 dated 24.10.2026"));
 assert.ok(text(coo).includes("TOTAL NO OF BOXES: 14") && text(coo).includes("Indian Origin"));
 assert.ok(text(pi).includes("PROFORMA INVOICE"));
+// two batches of one product sharing one carton: ONE box row in the packing list, both batches named, boxes counted once
+const soap = { name: "KEAVZ SOAP 75G", hsn: "34011110", rate: 36, pcs_per_carton: 120, net_kg: 9, gross_kg: 10.88 };
+const lines2 = [{ ...soap, qty: 2400, batch_no: "HS2100", mfg: "2026-06-01", exp: "2028-05-01" }, { ...soap, qty: 60, batch_no: "HS2117", mfg: "2026-07-01", exp: "2028-06-01" }, { ...soap, qty: 40, batch_no: "HS2206", mfg: "2026-11-01", exp: "2028-10-01", shares_box: true }];
+const c2 = paperContext(s, lines2, d, true); const pl2 = buildPaper("packing", c2), coo2 = buildPaper("coo", c2), car2 = buildPaper("carton", c2);
+assert.ok(text(pl2).includes("TOTAL BOXES: 21") && text(coo2).includes("TOTAL NO OF BOXES: 21"));
+assert.equal((text(pl2).match(/BOX# 21/g) || []).length, 1);                  // one row for box 21
+assert.ok(text(pl2).includes("HS2117") && text(pl2).includes("HS2206"));       // both batches on that row
+const lab = text(car2); assert.equal((lab.match(/Carton 21 of 21/g) || []).length, 1); assert.ok(lab.includes("HS2117") && lab.includes("HS2206") && !lab.includes("Carton 22"));
 // the signatory's name is printed, never a signature image
 for (const p of [inv, pl, dec, coo, pi]) assert.ok(text(p).includes("Sangeeta Verma") && !/\.(png|jpg|jpeg)/i.test(text(p)));
 // a letterhead print leaves a blank gap instead of the firm header
