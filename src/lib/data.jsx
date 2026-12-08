@@ -62,6 +62,17 @@ export function DataProvider({ me, children }) {
   const canReg = isStaff || !!me.reg_access;                // Regulatory: owners, managers and people ticked in Admin
   const regIngredients = useTable("reg_ingredients", { enabled: canReg, order: "name", ascending: true });
   const regProducts = useTable("reg_products", { enabled: canReg, order: "name", ascending: true });
+  const canNpd = isOwner || !!me.npd_access || !!me.npd_edit;     // NPD: owners and people ticked in Admin (view); editing: owners and people with the edit tick
+  const canNpdEdit = isOwner || !!me.npd_edit;
+  const npdProjects = useTable("npd_projects", { enabled: canNpd, order: "updated_at", ascending: false });
+  const npdBriefs = useTable("npd_briefs", { enabled: canNpd, order: "updated_at", ascending: false });
+  const npdFormulas = useTable("npd_formulas", { enabled: canNpd, order: "version_number", ascending: true });
+  const npdItems = useTable("npd_formula_items", { enabled: canNpd, order: "position", ascending: true });
+  const npdTrials = useTable("npd_trials", { enabled: canNpd, order: "trial_date", ascending: false });
+  const npdNotes = useTable("npd_notes", { enabled: canNpd, order: "created_at", ascending: false });
+  const npdIngredients = useTable("npd_ingredients", { enabled: canNpd, order: "inci_name", ascending: true });
+  const npdGates = useTable("npd_gates", { enabled: canNpd, order: "created_at", ascending: true });
+  const npdStability = useTable("npd_stability_plans", { enabled: canNpd, order: "created_at", ascending: true });
   const canTpo = isOwner || !!me.tpo_access;               // Third-party orders: owners and people ticked in Admin
   const tpoParties = useTable("tpo_parties", { enabled: canTpo, order: "name", ascending: true });
   const tpoProducts = useTable("tpo_products", { enabled: canTpo, order: "brand_name", ascending: true });
@@ -100,7 +111,7 @@ export function DataProvider({ me, children }) {
   const cmpDocs = useTable("hub_cmp_docs", { enabled: isStaff, order: "created_at", ascending: true });
   const chkHeads = useTable("hub_chk_heads", { enabled: isStaff, order: "dept", ascending: true });
 
-  const value = { canTpo, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
+  const value = { canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdNotes, npdIngredients, npdGates, npdStability, canTpo, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
     iprNotices, iprThird, iprDocs, iprMatters, iprOptions,
     cmpItems, cmpLib, cmpFirms, cmpAssign, cmpLic, chkPoints, chkAnswers, chkHeads, cmpDocs, notifs };
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;
