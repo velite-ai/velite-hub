@@ -44,6 +44,10 @@ function Users() {
     const r = await run(supabase.rpc("hub_admin_set_export", { p_user: p.id, p_on: !p.export_access }), "Export access updated");
     if (r.ok) profiles.reload();
   };
+  const setNpd = async (p, view, edit) => {
+    const r = await run(supabase.rpc("hub_admin_set_npd", { p_user: p.id, p_view: view, p_edit: edit }), "NPD access updated");
+    if (r.ok) profiles.reload();
+  };
   const setTpo = async (p) => {
     const r = await run(supabase.rpc("hub_admin_set_tpo", { p_user: p.id, p_on: !p.tpo_access }), "Third-party orders access updated");
     if (r.ok) profiles.reload();
@@ -85,6 +89,7 @@ function Users() {
         <div><b>QC Release:</b> tick <i>Allow QC Release</i> for QC staff. They see, add and edit QC records. They also see Batch Detail, but only to look.</div>
         <div><b>Trademarks:</b> tick <i>Allow Trademarks</i> for the people who look after trademark filings, notices and brand undertakings. They can see, add and change records. Owners and managers always have it.</div>
         <div><b>Export:</b> tick <i>Allow Export</i> only for the person who prepares export papers. It shows buyers, prices and shipments. Managers do not get it automatically.</div>
+        <div><b>NPD:</b> tick <i>View</i> for people who may look at new-product projects and formulas, and <i>Edit</i> for those who may change them. Third-party projects are confidential: they show only to owners and to the people named on the project. Owners always have both.</div>
         <div><b>Third-party orders:</b> tick <i>Allow Third-party orders</i> for the people who handle orders of the third-party parties. It shows their parties, rates, approvals and orders. Owners always have it.</div>
         <div><b>Regulatory:</b> tick <i>Allow Regulatory</i> for the people who prepare MSDS. They see formulas, which are confidential, so tick it only where needed. Only owners can approve an MSDS.</div>
         <div><b>Batch Detail:</b> tick <i>Allow adding and editing</i> for production staff who enter batches. A person with no tick in QC Release or Batch Detail does not see the Batch Detail tab.</div>
@@ -93,7 +98,7 @@ function Users() {
       <div className="day-block-title" style={{ marginTop: 18 }}>Team</div>
       <div className="table-wrap">
         <table className="tbl">
-          <thead><tr><th>Name</th><th>Email / mobile</th><th>Role</th><th>Materials<small className="ac-th">tick the lists they may open</small></th><th>QC Release<small className="ac-th">test results of materials, bulk and products</small></th><th>Batch Detail<small className="ac-th">production batches</small></th><th>Regulatory<small className="ac-th">MSDS, ingredients, formulas</small></th><th>Trademarks<small className="ac-th">marks, notices, undertakings</small></th><th>Export<small className="ac-th">parties, prices, export papers</small></th><th>Third-party orders<small className="ac-th">parties, rates, orders</small></th><th>Status</th><th>Approved</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Email / mobile</th><th>Role</th><th>Materials<small className="ac-th">tick the lists they may open</small></th><th>QC Release<small className="ac-th">test results of materials, bulk and products</small></th><th>Batch Detail<small className="ac-th">production batches</small></th><th>Regulatory<small className="ac-th">MSDS, ingredients, formulas</small></th><th>Trademarks<small className="ac-th">marks, notices, undertakings</small></th><th>Export<small className="ac-th">parties, prices, export papers</small></th><th>NPD<small className="ac-th">projects, formulas, trials</small></th><th>Third-party orders<small className="ac-th">parties, rates, orders</small></th><th>Status</th><th>Approved</th><th></th></tr></thead>
           <tbody>
             {others.map((p) => (
               <tr key={p.id} className={p.status === "disabled" ? "row-off" : ""}>
@@ -157,6 +162,18 @@ function Users() {
                       {p.export_access ? <span className="ac-chip ac-on">Can see and edit</span> : <span className="ac-chip ac-off">Cannot open</span>}
                       <label style={{ fontSize: 13, display: "block" }} title="Export shows buyers, prices and export papers. Even managers need this tick.">
                         <input type="checkbox" checked={!!p.export_access} onChange={() => setExport(p)} /> Allow Export
+                      </label>
+                    </>)}
+                </td>
+                <td>
+                  {p.role === "owner" ? <span className="ac-chip ac-all">Opens and edits everything</span> : (
+                    <>
+                      {p.npd_edit ? <span className="ac-chip ac-on">Can view and edit</span> : p.npd_access ? <span className="ac-chip ac-view">View only</span> : <span className="ac-chip ac-off">Cannot open</span>}
+                      <label style={{ fontSize: 13, display: "block" }} title="May look at NPD projects and formulas (not third-party projects unless named on them).">
+                        <input type="checkbox" checked={!!p.npd_access} onChange={() => setNpd(p, !p.npd_access, false)} /> View NPD
+                      </label>
+                      <label style={{ fontSize: 13, display: "block" }} title="May change NPD projects, formulas and trials.">
+                        <input type="checkbox" checked={!!p.npd_edit} onChange={() => setNpd(p, true, !p.npd_edit)} /> Edit NPD
                       </label>
                     </>)}
                 </td>
