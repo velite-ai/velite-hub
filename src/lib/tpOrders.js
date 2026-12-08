@@ -69,3 +69,29 @@ export function rateCheck(order, c) {
   const near = (x) => Math.abs(v - x) <= Math.abs(x) * 0.01;
   return { state: near(a.valueExGst) || near(a.valueInclGst) ? "ok" : "differs", agreed: a };
 }
+
+// ---- insights for the dashboard ----
+export const daysBetween = (a, b) => Math.round((Date.parse(`${String(b).slice(0, 10)}T00:00:00Z`) - Date.parse(`${String(a).slice(0, 10)}T00:00:00Z`)) / 86400000);
+// age of an order in days since the day it counts from (advance received, else order date)
+export const ageDays = (o, today) => { const d = o.actual_order_date || o.order_date; return d ? Math.max(0, daysBetween(d, today)) : null; };
+export const AGE_BUCKETS = [["0-30 days", 0, 30, "#16a34a"], ["31-60 days", 31, 60, "#ca8a04"], ["61-90 days", 61, 90, "#ea580c"], ["Over 90 days", 91, 99999, "#dc2626"]];
+const blank = (v) => v == null || String(v).trim() === "";
+// what is missing on an open order (the things that make the dashboard and follow-up unreliable)
+export const MISSING = {
+  dispatch: ["No dispatch date", (o) => blank(o.expected_dispatch_date)],
+  value: ["No order value", (o) => !(Number(o.order_value) > 0)],
+  advance: ["No advance date", (o) => blank(o.advance_received_date)],
+  approval: ["No approval number", (o) => blank(o.retention_approval_number)],
+};
+export function insightsOf(orders, today) {
+  const open = orders.filter(isOpen);
+  const sum = (a) => a.reduce((s, o) => s + (Number(o.order_value) || 0), 0);
+  const byBatch = BATCH_STATUSES.map(([k, c]) => ({ k, c, n: open.filter((o) => o.batch_status === k).length })).filter((x) => x.k !== "Order Closed");
+  const ageing = AGE_BUCKETS.map(([label, lo, hi, color]) => ({ label, color, lo, n: open.filter((o) => { const a = ageDays(o, today); return a != null && a >= lo && a <= hi; }).length }));
+  const parties = {};
+  open.forEach((o) => { const k = o.company_name || "—"; (parties[k] ||= { name: k, n: 0, value: 0 }); parties[k].n += 1; parties[k].value += Number(o.order_value) || 0; });
+  const topParties = Object.values(parties).sort((a, b) => b.value - a.value || b.n - a.n).slice(0, 6);
+  const missing = Object.fromEntries(Object.entries(MISSING).map(([k, [label, fn]]) => [k, { label, rows: open.filter(fn) }]));
+  const oldest = open.filter((o) => ageDays(o, today) != null).sort((a, b) => ageDays(b, today) - ageDays(a, today)).slice(0, 8);
+  return { open, value: sum(open), byBatch, ageing, topParties, missing, oldest, over60: open.filter((o) => (ageDays(o, today) ?? 0) > 60) };
+}
