@@ -1138,3 +1138,5 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield;}
 .nx-orow td:first-child{box-shadow:inset 4px 0 0 var(--c)}
 .nx-age{display:inline-block;font-size:12px;font-weight:700;padding:1px 9px;border-radius:999px}.nx-age.g{background:#dcfce7;color:#15803d}.nx-age.y{background:#fef9c3;color:#a16207}.nx-age.o{background:#ffedd5;color:#c2410c}.nx-age.r{background:#fee2e2;color:#b91c1c}
 @media(max-width:1500px){.nx-stats6{grid-template-columns:repeat(3,1fr)}}
+.nx-bulk{display:flex;gap:10px;align-items:center;background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:8px 12px;margin-bottom:8px;color:#3730a3}
+.nx-type{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 9px;border-radius:999px;background:#ede9fe;color:#6d28d9}.nx-type.t-drugs{background:#fee2e2;color:#b91c1c}.nx-type.t-cosmetics{background:#f3e8ff;color:#7e22ce}.nx-type.t-export{background:#dbeafe;color:#1d4ed8}
