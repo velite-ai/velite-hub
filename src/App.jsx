@@ -160,7 +160,7 @@ function Shell({ onSignOut, reloadMe }) {
           ))}
         </div>
       </div>
-      <div className={`page${tab === "npd" ? " page-wide" : ""}`}>
+      <div className={`page${(tab === "npd" || tab === "tpo") ? " page-wide" : ""}`}>
         {tab === "myday" && <MyDay go={go} />}
         {tab === "materials" && matLists.length > 0 && <Materials />}
         {tab === "qc" && canQc && <QcRelease go={go} />}

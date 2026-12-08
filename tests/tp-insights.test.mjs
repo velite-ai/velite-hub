@@ -1,0 +1,12 @@
+import assert from "node:assert";
+import { insightsOf, ageDays, MISSING } from "../src/lib/tpOrders.js";
+const today = "2026-12-10";
+const o = (id, extra) => ({ id, company_name: "A", batch_status: "No Status", order_status: "New", order_date: "2026-12-01", order_value: 1000, ...extra });
+const rows = [o(1), o(2, { actual_order_date: "2026-09-01", company_name: "B", order_value: 5000 }), o(3, { order_status: "Closed" }), o(4, { batch_status: "Under Printing", expected_dispatch_date: "2026-12-20", order_value: 0 })];
+const r = insightsOf(rows, today);
+assert.equal(r.open.length, 3); assert.equal(r.value, 6000);
+assert.equal(ageDays(rows[1], today), 100); assert.equal(r.over60.length, 1);
+assert.equal(r.ageing.find((x) => x.label === "Over 90 days").n, 1); assert.equal(r.ageing.find((x) => x.label === "0-30 days").n, 2);
+assert.equal(r.topParties[0].name, "B"); assert.equal(r.missing.dispatch.rows.length, 2); assert.equal(r.missing.value.rows.length, 1);
+assert.equal(r.oldest[0].id, 2); assert.equal(r.byBatch.find((x) => x.k === "Under Printing").n, 1);
+console.log("tp insights ok");

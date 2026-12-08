@@ -5,7 +5,7 @@ import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import {
   ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability,
-  isOpen, dashboardOf, repeatedOrder, rateCheck,
+  isOpen, dashboardOf, repeatedOrder, rateCheck, insightsOf, ageDays, MISSING,
 } from "../lib/tpOrders";
 
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
@@ -17,31 +17,46 @@ const Chip = ({ text, color }) => <span className="tp-chip" style={{ background:
 export function Dashboard({ openOrder, goOrders }) {
   const { tpoOrders } = useData();
   const today = todayISO();
-  const d = useMemo(() => dashboardOf(tpoOrders.rows, today), [tpoOrders.rows, today]);
-  const card = (label, n, tone, filter) => (
-    <button className="tp-stat" style={{ borderTopColor: tone }} onClick={() => goOrders(filter)}><b>{n}</b><span>{label}</span></button>);
-  const list = (title, rows, empty) => (
-    <div className="ipanel tp-list">
-      <div className="ipanel-head"><div><h3>{title} <span className="section-count">{rows.length}</span></h3></div></div>
-      {rows.length === 0 ? <Empty>{empty}</Empty> : rows.slice(0, 12).map((o) => (
-        <div key={o.id} className="qc-row" style={{ cursor: "pointer" }} onClick={() => openOrder(o)}>
-          <span className="qc-row-main"><b>{o.company_name || "—"}</b><small>{o.brand_name} {o.pack_size ? `· ${o.pack_size}` : ""} · {o.order_qty || "?"} pcs{o.expected_dispatch_date ? ` · dispatch ${fmtDate(o.expected_dispatch_date)}` : ""}</small></span>
-          <Chip text={o.batch_status} color={BATCH_COLOR[o.batch_status]} />
-        </div>))}
-      {rows.length > 12 && <div className="small-muted" style={{ padding: "6px 10px" }}>+{rows.length - 12} more. Press the card above to see them all.</div>}
-    </div>);
+  const [fl, setFl] = useState({ type: "", cls: "", brand: "" });
+  const all = tpoOrders.rows.filter((o) => !o.deleted_at);
+  const classes = useMemo(() => [...new Set(all.map((o) => o.classification).filter(Boolean))].sort(), [all.length]); // eslint-disable-line
+  const rows = useMemo(() => all.filter((o) => (!fl.type || o.order_type === fl.type) && (!fl.cls || o.classification === fl.cls) && (!fl.brand.trim() || String(o.brand_name || "").toLowerCase().includes(fl.brand.trim().toLowerCase()))), [tpoOrders.rows, fl]); // eslint-disable-line
+  const d = useMemo(() => dashboardOf(rows, today), [rows, today]);
+  const ins = useMemo(() => insightsOf(rows, today), [rows, today]);
+  const card = (label, n, sub, ic, c, bg, filter) => (
+    <button className="nx-stat nx-click" style={{ "--c": c }} onClick={() => goOrders(filter)}><div><small>{label}</small><b>{n}</b>{sub && <em>{sub}</em>}</div><span style={{ background: bg }}>{ic}</span></button>);
+  const maxB = Math.max(1, ...ins.byBatch.map((x) => x.n)), maxA = Math.max(1, ...ins.ageing.map((x) => x.n)), maxP = Math.max(1, ...ins.topParties.map((x) => x.value || x.n));
+  const attention = [["packing", `${d.packingIssues.length} orders waiting for packing material`, d.packingIssues.length, { packing: "issue" }, "📦"], ...Object.entries(ins.missing).map(([k, m]) => [k, `${m.rows.length} open orders: ${m.label.toLowerCase()}`, m.rows.length, { missing: k }, k === "dispatch" ? "📅" : k === "value" ? "💰" : k === "advance" ? "🏦" : "📑"]), ["old", `${ins.over60.length} open orders older than 60 days`, ins.over60.length, { ageMin: 60 }, "⏳"]].filter((x) => x[2] > 0);
   return (
     <>
-      <div className="tp-stats">
-        {card("Open orders", d.open.length, "#2563eb", {})}
-        {card("Due in 7 days", d.due.length, "#ca8a04", { due: true })}
-        {card("Delayed", d.delayed.length, "#dc2626", { delayed: true })}
-        {card("Packing issues", d.packingIssues.length, "#db2777", { packing: "issue" })}
-        {card("Under production", d.underProduction.length, "#7c3aed", { batch: "Under Production" })}
+      <div className="nx-bar">
+        <select className="inp inp-filter" value={fl.type} onChange={(e) => setFl({ ...fl, type: e.target.value })}><option value="">All types</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select>
+        <select className="inp inp-filter" value={fl.cls} onChange={(e) => setFl({ ...fl, cls: e.target.value })}><option value="">All categories</option>{classes.map((v) => <option key={v}>{v}</option>)}</select>
+        <input className="inp inp-filter" style={{ minWidth: 170 }} placeholder="Brand name" value={fl.brand} onChange={(e) => setFl({ ...fl, brand: e.target.value })} />
+        {(fl.type || fl.cls || fl.brand) && <button className="btn-ghost sm" onClick={() => setFl({ type: "", cls: "", brand: "" })}>Clear</button>}
       </div>
-      {list("Delayed", d.delayed, "Nothing is delayed. 👍")}
-      {list("Due in the next 7 days", d.due, "Nothing is due in the next 7 days.")}
-      {list("Packing material problems", d.packingIssues, "No packing problems.")}
+      <div className="nx-stats nx-stats6">
+        {card("Open orders", ins.open.length, `${inr(ins.value)} in value`, "📋", "#4f46e5", "#e0e7ff", {})}
+        {card("Packing problems", d.packingIssues.length, "material not ready", "📦", "#db2777", "#fce7f3", { packing: "issue" })}
+        {card("Waiting over 60 days", ins.over60.length, "since order / advance", "⏳", "#dc2626", "#fee2e2", { ageMin: 60 })}
+        {card("Under production", d.underProduction.length, "being made now", "🏭", "#7c3aed", "#ede9fe", { batch: "Under Production" })}
+        {card("Due in 7 days", d.due.length, "by dispatch date", "📅", "#ca8a04", "#fef3c7", { due: true })}
+        {card("Delayed", d.delayed.length, "past dispatch date", "🚨", "#ea580c", "#ffedd5", { delayed: true })}
+      </div>
+      {attention.length > 0 && <div className="nx-panel nx-attn"><h3>Needs attention <small>click to see the orders</small></h3><div className="nx-attn-grid">{attention.map(([k, text, , filter, ic]) => <button key={k} onClick={() => goOrders(filter)}><span>{ic}</span>{text}<i>→</i></button>)}</div>
+        {ins.missing.dispatch.rows.length === ins.open.length && ins.open.length > 0 && <div className="rg-note amber" style={{ marginTop: 8 }}>No open order has a dispatch date, so "Due in 7 days" and "Delayed" cannot work. Add the expected dispatch date in each order, or use the ageing view below.</div>}</div>}
+      <div className="nx-two">
+        <div className="nx-panel"><h3>Where the open orders are <small>batch status</small></h3>
+          {ins.byBatch.map((x) => <button key={x.k} className="nx-bar-row nx-bar-btn" onClick={() => goOrders({ batch: x.k })}><span>{x.k}</span><div><i style={{ width: `${(x.n / maxB) * 100}%`, background: x.c }} /></div><b>{x.n}</b></button>)}</div>
+        <div className="nx-panel"><h3>How old are they <small>days since order / advance</small></h3>
+          {ins.ageing.map((x) => <button key={x.label} className="nx-bar-row nx-bar-btn" onClick={() => goOrders({ ageMin: x.lo - 1, ageMax: x.label === "Over 90 days" ? null : x.label === "0-30 days" ? 30 : x.label === "31-60 days" ? 60 : 90 })}><span>{x.label}</span><div><i style={{ width: `${(x.n / maxA) * 100}%`, background: x.color }} /></div><b>{x.n}</b></button>)}
+          <h3 style={{ marginTop: 16 }}>Biggest parties <small>open order value</small></h3>
+          {ins.topParties.map((x) => <button key={x.name} className="nx-bar-row nx-bar-btn" onClick={() => goOrders({ party: x.name })}><span title={x.name}>{x.name}</span><div><i style={{ width: `${((x.value || x.n) / maxP) * 100}%`, background: "#6366f1" }} /></div><b>{x.value ? inr(x.value) : `${x.n}`}</b></button>)}
+        </div>
+      </div>
+      <div className="nx-panel"><h3>Oldest open orders</h3>
+        {ins.oldest.length === 0 ? <Empty>No open orders.</Empty> : ins.oldest.map((o) => <button key={o.id} className="nx-li" onClick={() => openOrder(o)}><span><b>{o.company_name || "—"}</b><small>{o.brand_name} {o.pack_size ? `· ${o.pack_size}` : ""} · {o.order_qty || "?"} pcs{o.order_value ? ` · ${inr(o.order_value)}` : ""}</small></span><span><Chip text={o.batch_status} color={BATCH_COLOR[o.batch_status]} /><Chip text={`Packing: ${o.packing_overall_status}`} color={PACK_COLOR[o.packing_overall_status]} /><em className="npd-red">{ageDays(o, today)} days</em></span></button>)}
+      </div>
     </>
   );
 }
@@ -63,7 +78,8 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
       && (!s || [o.company_name, o.brand_name, o.order_qty, o.retention_approval_number].join(" ").toLowerCase().includes(s))
       && (!bs || o.batch_status === bs) && (!type || o.order_type === type)
       && (!pk || (pk === "issue" ? ["Not Available", "Partial"].includes(o.packing_overall_status) : o.packing_overall_status === pk))
-      && (!dueIds || dueIds.has(o.id)) && (!lateIds || lateIds.has(o.id)))
+      && (!dueIds || dueIds.has(o.id)) && (!lateIds || lateIds.has(o.id))
+      && (!f.missing || MISSING[f.missing][1](o)) && (f.ageMin == null || (ageDays(o, today) ?? -1) > f.ageMin) && (f.ageMax == null || (ageDays(o, today) ?? 0) <= f.ageMax) && (!f.party || o.company_name === f.party))
       .sort((a, b) => ((a.actual_order_date || "") < (b.actual_order_date || "") ? -1 : 1) * (sort === "oldest" ? 1 : -1));
   }, [tpoOrders.rows, q, show, batch, type, pack, sort, preset, today]); // eslint-disable-line
   const setBatchStatus = async (o, v) => { const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Batch status updated"); if (r.ok) tpoOrders.reload(); };
@@ -78,17 +94,18 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
         <select className="inp inp-filter" value={pack} onChange={(e) => { setPack(e.target.value); clear(); }}><option value="">Any packing status</option><option value="issue">Packing problems</option>{["Available", "Partial", "Not Available", "Not Added"].map((v) => <option key={v}>{v}</option>)}</select>
         <select className="inp inp-filter" value={type} onChange={(e) => setType(e.target.value)}><option value="">Any type</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select>
         <select className="inp inp-filter" value={sort} onChange={(e) => setSort(e.target.value)}><option value="oldest">Oldest first</option><option value="newest">Newest first</option></select>
-        <button className="btn-primary sm" onClick={() => setOpenId("new")}>＋ New order</button>
+        <button className="nx-new" onClick={() => setOpenId("new")}>＋ New order</button>
       </div>
-      {preset && Object.keys(preset).length > 0 && <div className="rg-note grey" style={{ marginBottom: 8 }}>Showing the orders from the dashboard card. <button className="btn-ghost sm" onClick={clear}>Show all open orders</button></div>}
+      <div className="nx-chips">{BATCH_STATUSES.filter(([v]) => show === "open" ? v !== "Order Closed" : true).map(([v, c]) => { const n = tpoOrders.rows.filter((o) => !o.deleted_at && (show === "all" || (show === "open" ? isOpen(o) : !isOpen(o))) && o.batch_status === v).length; if (!n && batch !== v) return null; return <button key={v} className={batch === v ? "on" : ""} style={{ "--c": c }} onClick={() => { setBatch(batch === v ? "" : v); clear(); }}><i />{v}<b>{n}</b></button>; })}</div>
+      {preset && Object.keys(preset).length > 0 && <div className="rg-note grey" style={{ marginBottom: 8 }}>Showing the orders you picked on the dashboard{preset.missing ? `: ${MISSING[preset.missing][0].toLowerCase()}` : preset.party ? `: ${preset.party}` : preset.ageMin != null ? ": older orders" : ""}. <button className="btn-ghost sm" onClick={clear}>Show all open orders</button></div>}
       <div className="small-muted" style={{ marginBottom: 6 }}>{rows.length} order{rows.length === 1 ? "" : "s"}</div>
       {tpoOrders.loading ? <div className="loading">Loading…</div> : rows.length === 0 ? <Empty>No order matches.</Empty> : (
-        <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Order date</th><th>Party</th><th>Brand</th><th>Pack</th><th>Qty</th><th>Value</th><th>Dispatch</th><th>Batch status</th><th>Packing</th><th>Approval</th></tr></thead>
+        <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Order date</th><th>Age</th><th>Party</th><th>Brand</th><th>Pack</th><th>Qty</th><th>Value</th><th>Dispatch</th><th>Batch status</th><th>Packing</th><th>Approval</th></tr></thead>
           <tbody>{rows.slice(0, limit).map((o) => {
             const late = isOpen(o) && o.expected_dispatch_date && o.expected_dispatch_date < today && o.order_status !== "Dispatched";
             return (
-              <tr key={o.id} style={{ cursor: "pointer" }} onClick={() => setOpenId(o.id)}>
-                <td>{fmtDate(o.actual_order_date)}</td><td><b>{o.company_name}</b>{o.order_status !== "New" && <small className="small-muted"> · {o.order_status}</small>}</td>
+              <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8" }} onClick={() => setOpenId(o.id)}>
+                <td>{fmtDate(o.actual_order_date)}</td><td>{isOpen(o) && ageDays(o, today) != null ? <span className={`nx-age ${ageDays(o, today) > 90 ? "r" : ageDays(o, today) > 60 ? "o" : ageDays(o, today) > 30 ? "y" : "g"}`}>{ageDays(o, today)}d</span> : "—"}</td><td><b>{o.company_name}</b>{o.order_status !== "New" && <small className="small-muted"> · {o.order_status}</small>}</td>
                 <td>{o.brand_name}{o.order_type ? <small className="small-muted"> · {o.order_type}</small> : ""}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.order_value ? inr(o.order_value) : "—"}</td>
                 <td style={late ? { color: "#b91c1c", fontWeight: 700 } : undefined}>{o.expected_dispatch_date ? fmtDate(o.expected_dispatch_date) : "—"}{late ? " ⚠" : ""}</td>
                 <td onClick={(e) => e.stopPropagation()}>
