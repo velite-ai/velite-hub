@@ -7,8 +7,24 @@ export const STAGES = [
   { k: "launch", label: "Launch ready", hint: "Approved and ready" },
 ];
 export const STAGE_LABEL = Object.fromEntries(STAGES.map((s) => [s.k, s.label]));
-export const STAGE_FROM_OLD = { idea_intake: "idea", feasibility: "idea", formulation: "formulating", formula_development: "formulating", validation: "checks", packaging_development: "checks", launch_readiness: "launch" };
+export const STAGE_FROM_OLD = { launched: "launch", idea_intake: "idea", feasibility: "idea", formulation: "formulating", formula_development: "formulating", validation: "checks", packaging_development: "checks", launch_readiness: "launch" };
 export const stageOfOld = (s) => STAGE_FROM_OLD[s] || "idea";
+// The eight stages as in the old NPD app (projects keep their old stage in legacy_stage). Each has its own colour.
+export const STAGES8 = [
+  { k: "idea_intake", label: "Idea Intake", color: "#8b5cf6", soft: "#f3effe", hint: "New ideas and requests" },
+  { k: "feasibility", label: "Feasibility", color: "#3b82f6", soft: "#e8f1fe", hint: "Can we make it?" },
+  { k: "formulation", label: "Formulation", color: "#0ea5e9", soft: "#e4f5fd", hint: "Working on the formula" },
+  { k: "formula_development", label: "Formula Development", color: "#14b8a6", soft: "#e2f7f4", hint: "Trials and changes" },
+  { k: "packaging_development", label: "Packaging Development", color: "#f59e0b", soft: "#fef4dc", hint: "Pack, label and artwork" },
+  { k: "validation", label: "Validation", color: "#f97316", soft: "#ffeedf", hint: "Stability and checks" },
+  { k: "launch_readiness", label: "Launch Readiness", color: "#ec4899", soft: "#fde8f3", hint: "Approved, getting ready" },
+  { k: "launched", label: "Launched", color: "#10b981", soft: "#dcf7ea", hint: "On the market" },
+];
+export const STAGE8_LABEL = Object.fromEntries(STAGES8.map((s) => [s.k, s.label]));
+export const STAGE8_BY_KEY = Object.fromEntries(STAGES8.map((s) => [s.k, s]));
+const FIRST_OF = { idea: "idea_intake", formulating: "formulation", trials: "formula_development", checks: "validation", launch: "launch_readiness" };
+export const stageKey = (p) => (STAGE8_BY_KEY[p.legacy_stage] ? p.legacy_stage : FIRST_OF[p.stage] || "idea_intake");
+export const stagePatch = (k) => ({ legacy_stage: k, stage: stageOfOld(k) });
 export const OPEN_STATUSES = ["active", "proposed", "on_hold", ""];
 export const isLive = (p) => !p.deleted_at && OPEN_STATUSES.includes(p.status || "");
 export const TYPE_LABEL = { third_party: "Third-party", internal: "Internal", new_product: "New product" };
@@ -46,3 +62,6 @@ export function trialState(t) {
   if (d.includes("modif") || d.includes("change") || d.includes("revise")) return { key: "change", label: "Change formula" };
   return { key: "open", label: "Waiting for result" };
 }
+
+export const CATS = [["skin_care", "Skin care"], ["sun_care", "Sun care"], ["hair_care", "Hair care"], ["lip_care", "Lip care"], ["body_care", "Body care"], ["face_wash", "Face wash"]];
+export const catLabel = (c) => (CATS.find((x) => x[0] === c)?.[1]) || (c ? String(c).replace(/_/g, " ") : "");
