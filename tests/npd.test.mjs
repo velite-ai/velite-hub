@@ -23,3 +23,14 @@ assert.deepEqual(batchSheet([{ percentage: 78 }, { percentage: 0.1 }], 5).map((l
 assert.equal(nextVersion([]), 1); assert.equal(nextVersion([{ version_number: 1 }, { version_number: 3 }]), 4); assert.equal(latestFormula([{ version_number: 1, id: "a" }, { version_number: 3, id: "b" }]).id, "b"); assert.equal(latestFormula([]), null);
 assert.equal(trialState({ trial_status: "open", decision: null }).key, "open"); assert.equal(trialState({ trial_status: "open", decision: "rejected" }).key, "rejected"); assert.equal(trialState({ decision: "pass" }).key, "pass"); assert.equal(trialState({ decision: "modify_formula" }).key, "change");
 console.log("npd tests passed");
+
+// eight old-app stages
+{
+  const m = await import("../src/lib/npd.js");
+  const eq = (await import("node:assert")).strictEqual;
+  eq(m.STAGES8.length, 8);
+  eq(m.stageKey({ legacy_stage: "formulation", stage: "formulating" }), "formulation");
+  eq(m.stageKey({ legacy_stage: null, stage: "checks" }), "validation");
+  eq(JSON.stringify(m.stagePatch("launched")), JSON.stringify({ legacy_stage: "launched", stage: "launch" }));
+  console.log("npd stages ok");
+}
