@@ -4,6 +4,21 @@ const r1 = (n) => Math.round(n * 10 + 1e-9) / 10;
 const r2 = (n) => Math.round(n * 100 + 1e-9) / 100;
 export const MIN_SHELF_MONTHS = 12;
 
+// Two lines of the same product and batch. "identical" (same quantity and rate too) is almost always a line copied by mistake: it doubles the quantity,
+// the cartons and the invoice value (EX163: the part carton of 19 pieces came out as a second 3019-piece line, 159 extra boxes and about Rs 1.58 lakh extra).
+export function repeatedLines(lines) {
+  const seen = new Map(), out = [];
+  lines.forEach((l, i) => {
+    if (!String(l.name || "").trim() || !Number(l.qty)) return;
+    const k = `${String(l.name).trim().toLowerCase()}|${String(l.batch_no || "").trim().toLowerCase()}`;
+    if (!seen.has(k)) { seen.set(k, i); return; }
+    const a = lines[seen.get(k)];
+    out.push({ first: seen.get(k), second: i, identical: Number(a.qty) === Number(l.qty) && Number(a.rate) === Number(l.rate), shared: !!l.shares_box });
+  });
+  return out;
+}
+const repeatMsg = (r, lines) => { const l = lines[r.second]; return `Lines ${r.first + 1} and ${r.second + 1} are the same product${l.batch_no ? ` and batch (${l.name}, batch ${l.batch_no})` : ` (${l.name})`}${r.identical ? ` with the same quantity (${l.qty} pcs) and rate. This looks like a copied line: remove one. The app makes the part carton by itself, so it does not need a line of its own.` : `. If it is one lot, use a single line; if it is two lots or two pack sizes, check the quantities.`}`; };
+
 // Boxes are numbered in line order. A line makes full cartons and, if the quantity does not divide evenly, one part carton.
 // The part carton's weights default to the full carton's weights in proportion (typed values win).
 // A line marked shares_box ("packed in the same box as the line above", for example two batches of one product filling one carton) puts all its pieces
@@ -80,6 +95,7 @@ export function preflightProforma(s, lines, ctx) {
   if (!s.payment_terms) warn("Payment terms are empty."); if (!s.delivery_terms) warn("Delivery terms are empty.");
   if (!s.final_destination && !s.entry_point) warn("Route is empty: enter the entry point or port and the final destination.");
   if (!lines.length || lines.every((l) => !Number(l.qty))) err("Add at least one product with a quantity.");
+  repeatedLines(lines).filter((r) => r.identical).forEach((r) => err(repeatMsg(r, lines)));
   lines.forEach((l, i) => {
     const n = `Line ${i + 1} ${l.name || ""}`.trim();
     if (!l.name) { err(`Line ${i + 1}: choose the product.`); return; }
@@ -113,6 +129,7 @@ export function preflight(s, lines, ctx) {
   const pr = ctx.party?.roles || [];
   if (lines.some((l) => l.brand_owner) && !s.brand_owner_id) warn("A product belongs to another company's brand but no brand owner is chosen.");
   if (!lines.length || lines.every((l) => !Number(l.qty))) err("Add at least one product with a quantity.");
+  repeatedLines(lines).forEach((r) => { if (r.identical) err(repeatMsg(r, lines)); else if (!r.shared) warn(repeatMsg(r, lines)); });
   const seen = new Set();
   lines.forEach((l, i) => {
     const n = `Line ${i + 1} ${l.name || ""}`.trim();

@@ -1,6 +1,6 @@
 // Run with: node tests/shipment.test.mjs
 import assert from "node:assert/strict";
-import { packLines, boxGroups, totals, preflight } from "../src/lib/shipment.js";
+import { packLines, boxGroups, totals, preflight, repeatedLines } from "../src/lib/shipment.js";
 
 // Real shipment EX65 (Nuderma, Oct 2026): 1000 pcs, 72 per carton, 2.2 / 8.9 kg, part carton typed as 2.0 / 8.0
 const ex65 = packLines([{ qty: 1000, pcs_per_carton: 72, net_kg: 2.2, gross_kg: 8.9, partial_net: 2.0, partial_gross: 8.0 }]);
@@ -49,4 +49,17 @@ assert.ok(preflight(s, [{ ...good, exp: "2027-03-01" }], ctx({ country: { party_
 assert.ok(preflight(s, [{ ...good, exp: "2026-10-01" }], ctx({ country: { party_ids: [] } })).some((x) => x.text.includes("expired")));
 assert.ok(preflight({ ...s, currency: "USD" }, [good], ctx({ country: { party_ids: [] } })).some((x) => x.text.includes("exchange rate")));
 assert.ok(preflight(s, [good], ctx({ country: { party_ids: [] }, others: [{ firm_id: "VH", invoice_no: "ex70" }] })).some((x) => x.text.includes("already used")));
+// EX163: the 19-piece part carton came out as a second line of the same 3019 pieces: 264 boxes instead of 105, invoice overstated
+const ac = { name: "ACNEMIST GEL 100G", hsn: "33049930", batch_no: "571", rate: 52.5 };
+const dup = [{ ...ac, qty: 3019, pcs_per_carton: 40, net_kg: 4, gross_kg: 7 }, { ...ac, qty: 3019, pcs_per_carton: 19, net_kg: 1.9, gross_kg: 3.3 }];
+assert.equal(packLines(dup).boxes, 75 + 1 + 158 + 1);
+assert.equal(packLines([dup[0]]).boxes, 76);                                  // one line already makes 75 full boxes + the 19-piece part carton
+const pre = preflight(s, dup, ctx());
+assert.ok(pre.some((x) => x.level === "error" && x.text.includes("Lines 1 and 2") && x.text.includes("copied line")));
+assert.ok(!preflight(s, [dup[0]], ctx()).some((x) => x.text.includes("copied line")));
+assert.deepEqual(repeatedLines(dup).map((r) => [r.first, r.second, r.identical]), [[0, 1, true]]);
+// same product and batch but a different quantity: a warning, not an error; a different batch: nothing
+const warnOnly = preflight(s, [dup[0], { ...dup[1], qty: 19 }], ctx());
+assert.ok(warnOnly.some((x) => x.level === "warn" && x.text.includes("Lines 1 and 2")) && !warnOnly.some((x) => x.text.includes("copied line")));
+assert.ok(!preflight(s, [dup[0], { ...dup[1], batch_no: "572" }], ctx()).some((x) => x.text.includes("Lines 1 and 2")));
 console.log("shipment tests passed");
