@@ -9,6 +9,7 @@ import BatchDetail from "./pages/BatchDetail";
 import DailyReport from "./pages/DailyReport";
 import Regulatory from "./pages/Regulatory";
 import Export from "./pages/Export";
+import ThirdParty from "./pages/ThirdParty";
 import Tasks from "./pages/Tasks";
 import Compass from "./pages/Compass";
 import Trademarks from "./pages/Trademarks";
@@ -111,6 +112,7 @@ const TABS = [
   { k: "daily", label: "📝 Daily Report" },
   { k: "regulatory", label: "📋 Regulatory", regTab: true },
   { k: "export", label: "🚢 Export", expTab: true },
+  { k: "tpo", label: "🤝 Third-Party Orders", tpoTab: true },
   { k: "compliance", label: "🛡️ Compliance", staff: true },
   { k: "ipr", label: "⚖️ Trademarks", iprTab: true },
   { k: "compass", label: "🧭 Business Compass", owner: true },
@@ -126,9 +128,9 @@ function useHashTab(allowed) {
 }
 
 function Shell({ onSignOut, reloadMe }) {
-  const { me, isOwner, isStaff, matLists, canQc, canBatch, canReg, canIpr, canExport, tasks, profiles, cmpItems } = useData();
+  const { me, isOwner, isStaff, matLists, canQc, canBatch, canReg, canIpr, canExport, canTpo, tasks, profiles, cmpItems } = useData();
   const hasMyCmp = cmpItems.rows.some((i) => !i.deleted_at && (i.owner_id === me.id || i.checker_id === me.id)); // employees see Compliance only when items are assigned to them
-  const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport));
+  const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport) && (!t.tpoTab || canTpo));
   const [tab, go] = useHashTab(tabs.map((t) => t.k));
   const [acct, setAcct] = useState(false);
   const alerts = myAlerts(tasks, me) + cmpAlerts(cmpItems, me);
@@ -164,6 +166,7 @@ function Shell({ onSignOut, reloadMe }) {
         {tab === "daily" && <DailyReport />}
         {tab === "regulatory" && canReg && <Regulatory />}
         {tab === "export" && canExport && <Export />}
+        {tab === "tpo" && canTpo && <ThirdParty />}
         {tab === "tasks" && <Tasks />}
         {tab === "compliance" && (isStaff || hasMyCmp) && <Compliance />}
         {tab === "ipr" && canIpr && <Trademarks />}

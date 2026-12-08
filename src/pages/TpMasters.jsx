@@ -1,0 +1,116 @@
+import { useMemo, useState } from "react";
+import { supabase } from "../supabase";
+import { useData, run, toast } from "../lib/data";
+import { Empty, Field, Modal, SearchBox } from "../components/ui";
+
+// Third-party orders: the master lists (parties, products, agreed commercials, approvals). One small editor serves all four.
+const txt = (v) => { const s = String(v ?? "").trim(); return s || null; };
+const nm = (v) => { const s = String(v ?? "").replace(/,/g, "").trim(); if (!s) return null; const n = Number(s); return Number.isFinite(n) ? n : null; };
+const norm = (s) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+// fields: [key, label, kind]  kind: "text" (default) | "area" | "num" | "bool" | ["select", options]
+function Editor({ title, table, row, fields, defaults, onClose, onSaved, extraBody, children, validate }) {
+  const [f, setF] = useState(() => Object.fromEntries(fields.map(([k, , kind]) => [k, row ? (row[k] ?? (kind === "bool" ? true : "")) : (defaults?.[k] ?? (kind === "bool" ? true : ""))])));
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
+  const save = async () => {
+    const bad = validate?.(f); if (bad) { toast(bad, "err"); return; }
+    setBusy(true);
+    const body = { ...Object.fromEntries(fields.map(([k, , kind]) => [k, kind === "bool" ? !!f[k] : kind === "num" ? nm(f[k]) : txt(f[k])])), ...(extraBody?.(f) || {}) };
+    const r = row ? await supabase.from(table).update(body).eq("id", row.id) : await supabase.from(table).insert(body);
+    setBusy(false);
+    if (r.error) { toast(r.error.code === "23505" ? "That one already exists." : r.error.message, "err"); return; }
+    toast("Saved"); onSaved(); onClose();
+  };
+  return (
+    <Modal wide title={title} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
+      {children?.(f, setF)}
+      <div className="form-grid">{fields.map(([k, label, kind]) => (kind === "bool"
+        ? <label key={k} className="chk" style={{ alignSelf: "end", marginBottom: 10 }}><input type="checkbox" checked={!!f[k]} onChange={set(k)} /> {label}</label>
+        : <Field key={k} label={label}>{kind === "area" ? <textarea className="form-inp" rows={3} value={f[k]} onChange={set(k)} />
+          : Array.isArray(kind) ? <select className="form-inp" value={f[k]} onChange={set(k)}><option value="">—</option>{kind[1].map((o) => <option key={o}>{o}</option>)}</select>
+          : <input className="form-inp" value={f[k]} onChange={set(k)} inputMode={kind === "num" ? "decimal" : undefined} />}</Field>))}</div>
+    </Modal>
+  );
+}
+
+function List({ heading, rows, cols, search, onEdit, onAdd, total, extraFilters, note }) {
+  const [q, setQ] = useState(""); const [limit, setLimit] = useState(150); const [showOff, setShowOff] = useState(false);
+  const s = q.trim().toLowerCase();
+  const list = rows.filter((r) => (showOff || r.is_active !== false) && (!s || search(r).toLowerCase().includes(s)) && (!extraFilters || extraFilters.test(r)));
+  return (
+    <>
+      <div className="qc-filters" style={{ marginBottom: 8, flexWrap: "wrap" }}>
+        <div className="rg-search" style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder={`🔎 Search ${heading.toLowerCase()}`} /></div>
+        {extraFilters?.ui}
+        <label className="chk"><input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} /> Show switched-off</label>
+        <button className="btn-primary sm" onClick={onAdd}>＋ Add</button>
+      </div>
+      {note && <div className="small-muted" style={{ marginBottom: 6 }}>{note}</div>}
+      <div className="small-muted" style={{ marginBottom: 6 }}>{list.length} of {total}</div>
+      {list.length === 0 ? <Empty>Nothing matches.</Empty> : (
+        <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr>{cols.map((c) => <th key={c[0]}>{c[0]}</th>)}</tr></thead>
+          <tbody>{list.slice(0, limit).map((r) => <tr key={r.id} style={{ cursor: "pointer", opacity: r.is_active === false ? 0.5 : 1 }} onClick={() => onEdit(r)}>{cols.map((c) => <td key={c[0]}>{c[1](r)}</td>)}</tr>)}</tbody></table>
+          {list.length > limit && <div style={{ padding: 8 }}><button className="btn-ghost" onClick={() => setLimit(limit + 300)}>Show more ({list.length - limit} left)</button></div>}</div>)}
+    </>
+  );
+}
+
+export function Parties() {
+  const { tpoParties, tpoOrders } = useData(); const [edit, setEdit] = useState(null);
+  const count = useMemo(() => { const m = {}; tpoOrders.rows.forEach((o) => { if (o.party_id && !o.deleted_at) m[o.party_id] = (m[o.party_id] || 0) + 1; }); return m; }, [tpoOrders.rows]);
+  const F = [["name", "Party name"], ["location", "Location"], ["state", "State"], ["region", "Region"], ["email", "Email"], ["phone", "Contact no."], ["gst_no", "GST no."], ["delivery_type", "Delivery type"], ["dispatch_through", "Dispatch through"],
+    ["customer_care_no", "Customer care no."], ["customer_care_email", "Customer care email"], ["billing_address", "Billing address", "area"], ["delivery_address", "Delivery address", "area"], ["notes", "Notes", "area"], ["is_active", "Active", "bool"]];
+  return (<>
+    <List heading="parties" rows={tpoParties.rows} total={tpoParties.rows.length} search={(r) => `${r.name} ${r.location} ${r.state} ${r.gst_no}`} onAdd={() => setEdit({})} onEdit={setEdit}
+      cols={[["Party", (r) => <b>{r.name}</b>], ["Location", (r) => [r.location, r.state].filter(Boolean).join(", ")], ["Contact", (r) => r.phone || r.email || "—"], ["GST", (r) => r.gst_no || "—"], ["Orders", (r) => count[r.id] || 0]]} />
+    {edit && <Editor title={edit.id ? edit.name : "New party"} table="tpo_parties" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoParties.reload}
+      validate={(f) => (!String(f.name).trim() ? "Enter the party name." : null)} extraBody={(f) => ({ name_norm: norm(f.name) })} />}
+  </>);
+}
+
+export function Products() {
+  const { tpoProducts, tpoOrders } = useData(); const [edit, setEdit] = useState(null);
+  const count = useMemo(() => { const m = {}; tpoOrders.rows.forEach((o) => { if (o.product_id && !o.deleted_at) m[o.product_id] = (m[o.product_id] || 0) + 1; }); return m; }, [tpoOrders.rows]);
+  const F = [["brand_name", "Brand"], ["pack_size", "Pack size"], ["classification", "Classification"], ["approval_number", "Approval number"], ["mrp", "MRP"], ["comparative_product_name", "Comparative (Velite) product"],
+    ["composition", "Composition", "area"], ["instruction", "Instruction", "area"], ["is_active", "Active", "bool"]];
+  return (<>
+    <List heading="products" rows={tpoProducts.rows} total={tpoProducts.rows.length} search={(r) => `${r.brand_name} ${r.pack_size} ${r.classification} ${r.approval_number}`} onAdd={() => setEdit({})} onEdit={setEdit}
+      cols={[["Brand", (r) => <b>{r.brand_name}</b>], ["Pack", (r) => r.pack_size || "—"], ["Classification", (r) => r.classification || "—"], ["Approval", (r) => r.approval_number || "—"], ["Orders", (r) => count[r.id] || 0]]} />
+    {edit && <Editor title={edit.id ? edit.brand_name : "New product"} table="tpo_products" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoProducts.reload}
+      validate={(f) => (!String(f.brand_name).trim() ? "Enter the brand." : null)} extraBody={(f) => ({ brand_norm: norm(f.brand_name) })} />}
+  </>);
+}
+
+export function Commercials() {
+  const { tpoCommercials, tpoParties, tpoProducts } = useData(); const [edit, setEdit] = useState(null); const [lst, setLst] = useState("");
+  const pn = useMemo(() => Object.fromEntries(tpoParties.rows.map((p) => [p.id, p.name])), [tpoParties.rows]);
+  const prn = useMemo(() => Object.fromEntries(tpoProducts.rows.map((p) => [p.id, `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}`])), [tpoProducts.rows]);
+  const lists = useMemo(() => [...new Set(tpoCommercials.rows.map((c) => c.source_list).filter(Boolean))].sort(), [tpoCommercials.rows]);
+  const F = [["source_list", "List"], ["parallel_velite_product", "Parallel Velite product"], ["shipper_with_box_name", "Shipper with box"], ["primary_pack", "Primary pack"], ["rate_per_unit_ex_gst", "Rate per unit ex GST (₹)", "num"], ["gst_percent", "GST %", "num"],
+    ["approval_no", "Approval no."], ["rate_notes", "Rate notes", "area"], ["notes", "Notes", "area"], ["is_active", "Active", "bool"]];
+  const filter = { test: (r) => !lst || r.source_list === lst, ui: <select className="inp inp-filter" value={lst} onChange={(e) => setLst(e.target.value)}><option value="">All lists</option>{lists.map((l) => <option key={l}>{l}</option>)}</select> };
+  return (<>
+    <List heading="commercials" rows={tpoCommercials.rows} total={tpoCommercials.rows.length} extraFilters={filter} search={(r) => `${pn[r.party_id]} ${prn[r.product_id]} ${r.parallel_velite_product} ${r.approval_no}`} onAdd={() => setEdit({})} onEdit={setEdit}
+      note="The agreed rate for each party and product. An order picks it up automatically when its party and brand are chosen from the lists."
+      cols={[["List", (r) => r.source_list || "—"], ["Party", (r) => <b>{pn[r.party_id] || "?"}</b>], ["Product", (r) => prn[r.product_id] || "?"], ["Rate ex GST", (r) => (r.rate_per_unit_ex_gst != null ? `₹${r.rate_per_unit_ex_gst}` : "—")], ["GST", (r) => `${r.gst_percent}%`], ["Pack", (r) => r.primary_pack || "—"], ["Approval", (r) => r.approval_no || "—"]]} />
+    {edit && <Editor title={edit.id ? `${pn[edit.party_id] || ""} · ${prn[edit.product_id] || ""}` : "New agreed rate"} table="tpo_commercials" row={edit.id ? edit : null} fields={F} defaults={{ gst_percent: 18 }} onClose={() => setEdit(null)} onSaved={tpoCommercials.reload}
+      validate={(f) => (!edit.id && (!f._party || !f._product) ? "Choose the party and the product." : null)}
+      extraBody={(f) => (edit.id ? {} : { party_id: tpoParties.rows.find((p) => p.name === f._party)?.id, product_id: tpoProducts.rows.find((p) => `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}` === f._product)?.id })}>
+      {(f, setF) => !edit.id && (<div className="form-grid">
+        <Field label="Party"><input className="form-inp" list="tp-c-parties" value={f._party || ""} onChange={(e) => setF((x) => ({ ...x, _party: e.target.value }))} /><datalist id="tp-c-parties">{tpoParties.rows.filter((p) => p.is_active).map((p) => <option key={p.id} value={p.name} />)}</datalist></Field>
+        <Field label="Product"><input className="form-inp" list="tp-c-products" value={f._product || ""} onChange={(e) => setF((x) => ({ ...x, _product: e.target.value }))} /><datalist id="tp-c-products">{tpoProducts.rows.filter((p) => p.is_active).map((p) => <option key={p.id} value={`${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}`} />)}</datalist></Field></div>)}
+    </Editor>}
+  </>);
+}
+
+export function Approvals() {
+  const { tpoApprovals } = useData(); const [edit, setEdit] = useState(null);
+  const F = [["approval_number", "Approval number"], ["category", "Category", ["select", ["cosmetics", "drugs"]]], ["cosmetic_name", "Cosmetic / drug name"], ["page_no", "Page no."], ["product_names", "Products", "area"], ["ingredients_list", "Ingredients", "area"], ["notes", "Notes", "area"], ["is_active", "Active", "bool"]];
+  return (<>
+    <List heading="approvals" rows={tpoApprovals.rows} total={tpoApprovals.rows.length} search={(r) => `${r.approval_number} ${r.cosmetic_name} ${r.product_names}`} onAdd={() => setEdit({})} onEdit={setEdit}
+      cols={[["Approval no.", (r) => <b>{r.approval_number}</b>], ["Category", (r) => r.category], ["Name", (r) => r.cosmetic_name || "—"], ["Products", (r) => (r.product_names || "—").slice(0, 80)], ["Ingredients", (r) => (r.ingredients_list ? "✓" : "—")]]} />
+    {edit && <Editor title={edit.id ? edit.approval_number : "New approval"} table="tpo_approvals" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoApprovals.reload}
+      validate={(f) => (!String(f.approval_number).trim() ? "Enter the approval number." : null)} />}
+  </>);
+}
