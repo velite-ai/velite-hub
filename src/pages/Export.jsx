@@ -134,10 +134,10 @@ function Products({ products, prices, parties, reloadAll }) {
 }
 
 function ProductForm({ row, prices, parties, onClose, onSaved }) {
-  const { isOwner, canReg, regProducts } = useData();
+  const { isOwner, canReg, regProducts, batches, products: bdProducts } = useData();
   const [ask, dialog] = useConfirm();
   const [f, setF] = useState(() => ({ firm_id: row?.firm_id || "VH", name: row?.name || "", hsn: row?.hsn || "", pcs_per_carton: row?.pcs_per_carton ?? "", net_kg: row?.net_kg ?? "", gross_kg: row?.gross_kg ?? "",
-    carton_size: row?.carton_size || "", shelf_life_months: row?.shelf_life_months ?? "", brand_owner: row?.brand_owner || "", reg_product_id: row?.reg_product_id || "", check_note: row?.check_note || "", notes: row?.notes || "" }));
+    carton_size: row?.carton_size || "", shelf_life_months: row?.shelf_life_months ?? "", brand_owner: row?.brand_owner || "", batch_product_name: row?.batch_product_name || "", reg_product_id: row?.reg_product_id || "", check_note: row?.check_note || "", notes: row?.notes || "" }));
   const [pr, setPr] = useState(() => prices.map((x) => ({ id: x.id, party_id: x.party_id || "", currency: x.currency, rate: x.rate, as_of: x.as_of || "", note: x.note || "" })));
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -148,7 +148,7 @@ function ProductForm({ row, prices, parties, onClose, onSaved }) {
     for (const x of pr) if (nm(x.rate) == null) { toast("Every price line needs a rate", "err"); return; }
     setBusy(true);
     const body = { firm_id: f.firm_id, name: f.name.trim(), hsn: txt(f.hsn)?.replace(/\D/g, "") || null, pcs_per_carton: nm(f.pcs_per_carton) != null ? Math.round(nm(f.pcs_per_carton)) : null, net_kg: nm(f.net_kg), gross_kg: nm(f.gross_kg),
-      carton_size: txt(f.carton_size), shelf_life_months: nm(f.shelf_life_months) != null ? Math.round(nm(f.shelf_life_months)) : null, brand_owner: txt(f.brand_owner), reg_product_id: f.reg_product_id || null, check_note: txt(f.check_note), notes: txt(f.notes) };
+      carton_size: txt(f.carton_size), shelf_life_months: nm(f.shelf_life_months) != null ? Math.round(nm(f.shelf_life_months)) : null, brand_owner: txt(f.brand_owner), batch_product_name: txt(f.batch_product_name), reg_product_id: f.reg_product_id || null, check_note: txt(f.check_note), notes: txt(f.notes) };
     let id = row?.id;
     const r = id ? await run(supabase.from("exp_products").update(body).eq("id", id)) : await run(supabase.from("exp_products").insert({ ...body, source: "manual" }).select("id").single());
     if (!r.ok) { setBusy(false); return; }
@@ -181,6 +181,9 @@ function ProductForm({ row, prices, parties, onClose, onSaved }) {
         <Field label="Carton size (inches)" hint="length x breadth x height"><input className="form-inp" value={f.carton_size} onChange={set("carton_size")} placeholder="16.2 x 12.2 x 11.2" /></Field>
         <Field label="Shelf life (months)"><input className="form-inp" value={f.shelf_life_months} onChange={set("shelf_life_months")} inputMode="numeric" /></Field>
         <Field label="Brand owner" hint="Only if the brand belongs to another company."><input className="form-inp" value={f.brand_owner} onChange={set("brand_owner")} /></Field>
+        <Field label="Batch Detail product" hint="Only when Batch Detail calls this product by another name. Its batches then appear in the shipment's batch list. Leave empty if the names are the same.">
+          <input className="form-inp" list="exp-bd-names" value={f.batch_product_name} onChange={set("batch_product_name")} placeholder="e.g. ACNEMIST GEL 100G" />
+          <datalist id="exp-bd-names">{[...new Set([...bdProducts.rows.map((x) => x.name), ...batches.rows.map((x) => x.product_name)].filter(Boolean))].sort().map((n) => <option key={n} value={n} />)}</datalist></Field>
         {regOptions.length > 0 && <Field label="Linked Regulatory product" hint="Gives the MSDS and formula later."><select className="form-inp" value={f.reg_product_id} onChange={set("reg_product_id")}><option value="">Not linked</option>{regOptions.sort((a, b) => a.name.localeCompare(b.name)).map((r) => <option key={r.id} value={r.id}>{r.name} ({r.firm_id})</option>)}</select></Field>}
       </div>
       <Field label="Please check note"><input className="form-inp" value={f.check_note} onChange={set("check_note")} placeholder="Leave empty once confirmed" /></Field>

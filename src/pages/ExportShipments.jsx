@@ -79,7 +79,14 @@ export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, on
   const [s, setS] = useState(() => ship ? { ...ship } : { firm_id: "VH", country: "", party_id: null, notify_id: null, brand_owner_id: null, invoice_no: "", invoice_date: "", proforma_no: "", proforma_date: todayISO(), po_no: "", po_date: "",
     currency: "INR", exchange_rate: "", transport_mode: "road", port_loading: "Ludhiana, Punjab, India", port_discharge: "", final_destination: "", entry_point: "", agent_id: null, transporter_id: null, eway_bill: "", gr_no: "", payment_terms: "", delivery_terms: "", status: "proforma", notes: "", proforma_date: todayISO() });
   const [lines, setLines] = useState(() => saved.slice().sort((a, b) => a.position - b.position).map((l) => {
-    const pr = d.products.find((p) => p.id === l.product_id);
+    // an older line that was typed by hand is linked to its product and to its Batch Detail batch when they can be found without doubt; nothing the person typed is changed
+    const pr = d.products.find((p) => p.id === l.product_id) || d.products.find((p) => p.firm_id === (ship?.firm_id || p.firm_id) && normName(p.name) === normName(l.name));
+    if (pr && !l.product_id) l = { ...l, product_id: pr.id };
+    if (!l.batch_id && l.batch_no && l.name) {
+      const keys = new Set([normName(l.name), pr?.batch_product_name ? normName(pr.batch_product_name) : null].filter(Boolean));
+      const hit = d.batches.filter((b) => keys.has(normName(b.product_name)) && String(b.batch_no).trim().toLowerCase() === String(l.batch_no).trim().toLowerCase());
+      if (hit.length === 1) l = { ...l, batch_id: hit[0].id };
+    }
     return { ...blankLine(), ...l, key: newKey(), product_hsn: pr?.hsn || "", brand_owner: pr?.brand_owner || "", manual: !l.batch_id && !!l.batch_no, mfg: l.mfg || "", exp: l.exp || "", qty: l.qty ?? "", rate: l.rate ?? "", pcs_per_carton: l.pcs_per_carton ?? "", net_kg: l.net_kg ?? "", gross_kg: l.gross_kg ?? "", partial_net: l.partial_net ?? "", partial_gross: l.partial_gross ?? "" };
   }));
   const [busy, setBusy] = useState(false);
@@ -118,7 +125,14 @@ export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, on
     const pr = priceFor(p.id);
     setLine(i, { name: p.name, product_id: p.id, hsn: p.hsn || "", product_hsn: p.hsn || "", brand_owner: p.brand_owner || "", pcs_per_carton: p.pcs_per_carton ?? "", net_kg: p.net_kg ?? "", gross_kg: p.gross_kg ?? "", rate: pr ? pr.rate : "", batch_id: null, batch_no: "", mfg: "", exp: "", manual: false });
   };
-  const batchesFor = (l) => (l.name ? d.batches.filter((b) => normName(b.product_name) === normName(l.name)).sort((a, b) => (b.mfg || "").localeCompare(a.mfg || "")).slice(0, 40) : []);
+  // A shipment product finds its batches by name. Batch Detail can call the product something else ("ACNEMIST GEL 100G" for "ACNEMIST ANTI ACNE MOISTURIZING GEL 100G"):
+  // the product's "Batch Detail product" link (Export > Products) names that other spelling, and both are searched.
+  const batchesFor = (l) => {
+    if (!l.name) return [];
+    const p = d.products.find((x) => x.id === l.product_id) || d.products.find((x) => normName(x.name) === normName(l.name));
+    const keys = new Set([normName(l.name), p?.batch_product_name ? normName(p.batch_product_name) : null].filter(Boolean));
+    return d.batches.filter((b) => keys.has(normName(b.product_name))).sort((a, b) => (b.mfg || "").localeCompare(a.mfg || "")).slice(0, 40);
+  };
   const chooseBatch = (i, v) => {
     if (v === "__manual") { setLine(i, { manual: true, batch_id: null }); return; }
     const b = d.batches.find((x) => x.id === v); if (!b) { setLine(i, { batch_id: null, batch_no: "", mfg: "", exp: "", manual: false }); return; }
