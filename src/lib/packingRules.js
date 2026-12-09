@@ -1,7 +1,7 @@
 // Decides which Purchase-app items are packing materials, and whether each is printed or unprinted.
 // The same rules are copied into supabase/functions/purchase-sync/index.ts (tests run this copy).
 const PRINTED = ["carton", "label", "tube", "insert", "hologram", "sticker", "box", "leaflet", "sleeve"];
-const ORDER = ["bottle", "jar", "cap", "pump", "dropper", "plug", "tray", "tube", "carton", "label", "insert", "hologram", "sticker", "box", "leaflet", "sleeve", "brush", "tape"];
+const ORDER = ["bottle", "jar", "cap", "pump", "dropper", "plug", "tray", "tube", "carton", "label", "insert", "hologram", "sticker", "box", "leaflet", "sleeve", "brush", "tape", "lid"];
 
 export const cleanName = (s) => String(s || "").replace(/\s+/g, " ").trim();
 export const nameKey = (s) => cleanName(s).toUpperCase();
@@ -17,6 +17,7 @@ export function classifyPacking(name, itemType) {
   if (!type && /^[A-Za-z]_BOX/i.test(n)) type = "box";
   if (!type && /^product\s+(tray|insert)/i.test(n)) type = /^product\s+tray/i.test(n) ? "tray" : "insert";
   if (!type && itemType !== "Others") type = ORDER.find((w) => has(n, w)) || null; // e.g. "50ML PET MILKY SLEEK WHITE BOTTLE"
+  if (!type && itemType !== "Others" && /brush/i.test(n)) type = "brush"; // e.g. OCTOBRUSH
   if (!type) return null;
   return { type: type[0].toUpperCase() + type.slice(1), kind: PRINTED.includes(type) ? "Printed" : "Unprinted" };
 }

@@ -8,6 +8,7 @@ import {
   ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability,
   isOpen, dashboardOf, repeatedOrder, rateCheck, insightsOf, ageDays, MISSING,
 } from "../lib/tpOrders";
+import { Thumb } from "./TpMasters";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
 
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
@@ -287,7 +288,7 @@ function OrderForm({ row, onClose }) {
         <div key={key} className="tp-mat tp-mat2">
           {m._adding
             ? <div style={{ display: "flex", gap: 6 }}><input className="form-inp" autoFocus placeholder="Name of the new material" value={m._newName || ""} onChange={(e) => setMat(key, "_newName", e.target.value)} /><button className="btn-primary sm" onClick={() => addMatType(m, kind, m._newName)}>Add</button><button className="btn-ghost sm" onClick={() => setMat(key, "_adding", false)}>Cancel</button></div>
-            : <MatPicker value={m.item_type} names={names} onPick={(n) => { setMat(key, "item_type", n); const mm = tpoPackingMaterials.rows.find((x) => x.material_name === n); if (mm && mm.stock_qty != null && !m.available_qty) setMat(key, "available_qty", String(Number(mm.stock_qty))); }} onAdd={() => setMat(key, "_adding", true)} />}
+            : <div style={{ display: "flex", gap: 6, alignItems: "center" }}>{(() => { const mm = tpoPackingMaterials.rows.find((x) => x.material_name === m.item_type); return mm?.photo_path ? <Thumb path={mm.photo_path} size={34} /> : null; })()}<MatPicker value={m.item_type} names={names} onPick={(n) => { setMat(key, "item_type", n); const mm = tpoPackingMaterials.rows.find((x) => x.material_name === n); if (mm && mm.stock_qty != null && !m.available_qty) setMat(key, "available_qty", String(Math.max(0, Number(mm.stock_qty)))); }} onAdd={() => setMat(key, "_adding", true)} /></div>}
           <input className="form-inp" placeholder="Quantity required" inputMode="numeric" value={m.required_qty} onChange={(e) => setMat(key, "required_qty", e.target.value)} />
           <input className="form-inp" placeholder="In stock" inputMode="numeric" value={m.available_qty} onChange={(e) => setMat(key, "available_qty", e.target.value)} />
           <Chip text={st} color={PACK_COLOR[st]} />
