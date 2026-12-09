@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { Empty, SearchBox } from "../components/ui";
 import { isOpen } from "../lib/tpOrders";
-import { keyOf, suggest, confident, computeNeed, groupOrders, approvalHint, disagrees } from "../lib/bomNeed";
+import { findFormulas, keyOf, suggest, confident, computeNeed, groupOrders, approvalHint, disagrees } from "../lib/bomNeed";
 
 // Raw material needed for the pending third-party orders: BOM formulas (read-only copy) x ordered pieces. No wastage.
 const kg = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -121,15 +121,33 @@ function Match({ groups, map, maps, formulas, aps }) {
           <tr key={r.key} style={wrong ? { background: "#fef2f2" } : undefined}><td><b>{r.brand}</b><small style={{ color: "#64748b" }}> · {r.pack || "no size"}</small>
             {r.hint && <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>Approval <b>{r.hint.approvalNo}</b>{r.hint.names ? <> · covers {r.hint.names.slice(0, 110)}{r.hint.names.length > 110 ? "…" : ""}</> : null}{!r.hint.code && <em style={{ color: "#94a3b8" }}> · no formula linked in the BOM</em>}</div>}</td>
             <td style={{ textAlign: "right" }}>{r.qty.toLocaleString("en-IN")}</td>
-            <td><select className="form-inp" style={{ minWidth: 300 }} value={cur} onChange={(e) => save(r, e.target.value)}><option value="">— not chosen —</option>
-              {(r.hint?.code || r.sug.length > 0) && <optgroup label="Suggested">{r.hint?.code && <option value={r.hint.code}>{r.hint.name} ({r.hint.code}) — from approval</option>}{r.sug.filter((s) => s.code !== r.hint?.code).map((s) => <option key={"s" + s.code} value={s.code}>{s.name} ({s.code}){s.validated ? " ✔" : ""}</option>)}</optgroup>}
-              <optgroup label="All formulas">{formulas.map((f) => <option key={f.code} value={f.code}>{f.name} ({f.code})</option>)}</optgroup></select>
+            <td><FormulaPick formulas={formulas} cur={cur} known={known} hint={r.hint} sug={r.sug} onPick={(code) => save(r, code)} />
               {known && <> <Badge ok={!!known.validated_at} /></>}</td>
             <td>{wrong ? <button className="btn-ghost sm" style={{ color: "#b91c1c", borderColor: "#fca5a5" }} onClick={() => save(r, r.hint.code)} title="Use the formula the approval points to">⚠ Approval says {r.hint.name} — use it</button>
               : !cur && r.hint?.code ? <button className="btn-ghost sm" onClick={() => save(r, r.hint.code)} title="The formula linked to this approval">From approval: {r.hint.name}{r.hint.sizeOk ? "" : " (other size!)"}</button>
               : !cur && r.sug[0] ? <button className="btn-ghost sm" onClick={() => save(r, r.sug[0].code)} title="Use this formula">{r.sug[0].name} · {Math.round(r.sug[0].score * 100)}%</button>
               : <span className="small-muted">{cur ? (r.hint?.code ? "agrees with approval" : "chosen") : "no similar formula"}</span>}</td></tr>); })}</tbody></table></div>)}
   </>);
+}
+
+// Search box for a formula. Nothing is saved until a formula is clicked (a plain drop-down saved the first name starting with the typed letters)
+function FormulaPick({ formulas, cur, known, hint, sug, onPick }) {
+  const [open, setOpen] = useState(false), [q, setQ] = useState("");
+  const found = q.trim() ? findFormulas(q, formulas) : [];
+  const sugg = [hint?.code && { code: hint.code, name: hint.name, tag: "from approval" }, ...sug.filter((x) => x.code !== hint?.code).map((x) => ({ code: x.code, name: x.name, tag: `${Math.round(x.score * 100)}%` }))].filter(Boolean);
+  const list = q.trim() ? found.map((f) => ({ code: f.code, name: f.name })) : sugg;
+  const choose = (code) => { setOpen(false); setQ(""); onPick(code); };
+  if (!open) return (<><button className="form-inp" style={{ minWidth: 300, textAlign: "left", cursor: "pointer" }} onClick={() => setOpen(true)}>{known ? `${known.name} (${known.code})` : cur ? `${cur} (not in BOM copy)` : "— not chosen — click to choose"}</button></>);
+  return (<div style={{ minWidth: 300 }}>
+    <input className="form-inp" autoFocus placeholder="Type part of the name, e.g. uv prime" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setOpen(false)} style={{ width: "100%" }} />
+    <div style={{ maxHeight: 220, overflow: "auto", border: "1px solid #e2e8f0", borderRadius: 6, marginTop: 4, background: "#fff" }}>
+      {!q.trim() && <div className="small-muted" style={{ padding: "4px 8px" }}>{sugg.length ? "Suggested — click one, or type to search" : "Type to search all formulas"}</div>}
+      {list.map((f) => <div key={f.code} onClick={() => choose(f.code)} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onMouseEnter={(e) => (e.currentTarget.style.background = "#eef2ff")} onMouseLeave={(e) => (e.currentTarget.style.background = "")}>{f.name} <small style={{ color: "#64748b" }}>({f.code}){f.tag ? ` · ${f.tag}` : ""}</small></div>)}
+      {q.trim() && !list.length && <div className="small-muted" style={{ padding: "4px 8px" }}>No formula has all these words</div>}
+      {cur && <div onClick={() => choose("")} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13, color: "#b91c1c", borderTop: "1px solid #e2e8f0" }}>Clear the choice</div>}
+    </div>
+    <button className="btn-ghost sm" style={{ marginTop: 4 }} onClick={() => { setOpen(false); setQ(""); }}>Cancel</button>
+  </div>);
 }
 
 function Data({ formulas, rms, pms, aps, log }) {
