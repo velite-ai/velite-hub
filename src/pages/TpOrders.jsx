@@ -8,6 +8,7 @@ import {
   ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability,
   isOpen, dashboardOf, repeatedOrder, rateCheck, insightsOf, ageDays, MISSING,
 } from "../lib/tpOrders";
+import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
 
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
 const txt = (v) => { const s = String(v ?? "").trim(); return s || null; };
@@ -21,7 +22,7 @@ export function Dashboard({ openOrder, goOrders }) {
   const [fl, setFl] = useState({ type: "", cls: "", brand: "" });
   const all = tpoOrders.rows.filter((o) => !o.deleted_at);
   const classes = useMemo(() => [...new Set(all.map((o) => o.classification).filter(Boolean))].sort(), [all.length]); // eslint-disable-line
-  const rows = useMemo(() => all.filter((o) => (!fl.type || o.order_type === fl.type) && (!fl.cls || o.classification === fl.cls) && (!fl.brand.trim() || String(o.brand_name || "").toLowerCase().includes(fl.brand.trim().toLowerCase()))), [tpoOrders.rows, fl]); // eslint-disable-line
+  const rows = useMemo(() => all.filter((o) => hasType(o.order_type, fl.type) && (!fl.cls || o.classification === fl.cls) && (!fl.brand.trim() || String(o.brand_name || "").toLowerCase().includes(fl.brand.trim().toLowerCase()))), [tpoOrders.rows, fl]); // eslint-disable-line
   const d = useMemo(() => dashboardOf(rows, today), [rows, today]);
   const ins = useMemo(() => insightsOf(rows, today), [rows, today]);
   const card = (label, n, sub, ic, c, bg, filter) => (
@@ -87,7 +88,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
     return tpoOrders.rows.filter((o) => !o.deleted_at
       && (show === "all" || (show === "open" ? isOpen(o) : !isOpen(o)))
       && (!s || [o.company_name, o.brand_name, o.order_qty, o.retention_approval_number].join(" ").toLowerCase().includes(s))
-      && (!bs || o.batch_status === bs) && (!type || o.order_type === type)
+      && (!bs || o.batch_status === bs) && hasType(o.order_type, type)
       && (!pk || (pk === "issue" ? ["Not Available", "Partial"].includes(o.packing_overall_status) : o.packing_overall_status === pk))
       && (!dueIds || dueIds.has(o.id)) && (!lateIds || lateIds.has(o.id))
       && (!f.missing || MISSING[f.missing][1](o)) && (f.ageMin == null || (ageDays(o, today) ?? -1) > f.ageMin) && (f.ageMax == null || (ageDays(o, today) ?? 0) <= f.ageMax) && (!f.party || o.company_name === f.party))
@@ -122,7 +123,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
             return (
               <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8" }} onClick={() => setOpenId(o.id)}>
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(o.id)} onChange={(e) => setSel((x) => { const n = new Set(x); if (e.target.checked) n.add(o.id); else n.delete(o.id); return n; })} /></td><td>{fmtDate(o.actual_order_date)}</td><td>{isOpen(o) && ageDays(o, today) != null ? <span className={`nx-age ${ageDays(o, today) > 90 ? "r" : ageDays(o, today) > 60 ? "o" : ageDays(o, today) > 30 ? "y" : "g"}`}>{ageDays(o, today)}d</span> : "—"}</td><td><b>{o.company_name}</b>{o.order_status !== "New" && <small className="small-muted"> · {o.order_status}</small>}</td>
-                <td>{o.brand_name}</td><td>{eqName[o.equivalent_product_id] || "—"}</td><td>{o.order_type ? <span className={`nx-type t-${String(o.order_type).split(" ")[0].toLowerCase()}`}>{o.order_type}</span> : "—"}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.order_price || "—"}</td><td>{o.order_value ? inr(o.order_value) : "—"}</td>
+                <td>{o.brand_name}</td><td>{eqName[o.equivalent_product_id] || "—"}</td><td>{o.order_type ? splitTypes(o.order_type).map((t) => <span key={t} className={`nx-type t-${t.split(" ")[0].toLowerCase()}`} style={{ marginRight: 3 }}>{t}</span>) : "—"}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.order_price || "—"}</td><td>{o.order_value ? inr(o.order_value) : "—"}</td>
                 <td style={late ? { color: "#b91c1c", fontWeight: 700 } : undefined}>{o.expected_dispatch_date ? fmtDate(o.expected_dispatch_date) : "—"}{late ? " ⚠" : ""}</td>
                 <td onClick={(e) => e.stopPropagation()}>
                   <select className="tp-sel" style={{ background: BATCH_COLOR[o.batch_status] || "#94a3b8" }} value={o.batch_status} onChange={(e) => setBatchStatus(o, e.target.value)}>
@@ -141,12 +142,13 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
 const DATE_FIELDS = ["order_date", "advance_received_date", "expected_dispatch_date"];
 function OrderForm({ row, onClose }) {
   const d = useData();
-  const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials } = d;
+  const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials, tpoDealingHands } = d;
   const [ask, dialog] = useConfirm();
   const isNew = !row;
   const [f, setF] = useState(() => ({
     order_date: row?.order_date || todayISO(), advance_received_date: row?.advance_received_date || "", expected_dispatch_date: row?.expected_dispatch_date || "",
     company_name: row?.company_name || "", dealing_hand: row?.dealing_hand || "", brand_name: row?.brand_name || "", pack_size: row?.pack_size || "", order_qty: row?.order_qty || "",
+    advance_amount: row?.advance_amount ?? "", advance_remarks: row?.advance_remarks || "", dispatch_remarks: row?.dispatch_remarks || "",
     email_address: row?.email_address || "", contact_no: row?.contact_no || "", billing_address: row?.billing_address || "", delivery_address: row?.delivery_address || "",
     delivery_type: row?.delivery_type || "", dispatch_through: row?.dispatch_through || "", composition: row?.composition || "", instruction: row?.instruction || "",
     customer_care_info: row?.customer_care_info || "", rate_checked: row?.rate_checked || "No", retention_approval_number: row?.retention_approval_number || "", gst_no: row?.gst_no || "",
@@ -155,16 +157,21 @@ function OrderForm({ row, onClose }) {
     party_id: row?.party_id || null, product_id: row?.product_id || null, ppc_id: row?.ppc_id || null,
   }));
   const saved = useMemo(() => (row ? tpoPacking.rows.filter((p) => p.order_id === row.id) : []), [tpoPacking.rows, row]);
-  const [mats, setMats] = useState(() => saved.map((m) => ({ ...m })));
+  const [mats, setMats] = useState(() => saved.map((m) => ({ ...m, kind: kindOf(m.item_type, m.kind), by_party: !!m.by_party })));
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(null); const [otherPack, setOtherPack] = useState(false); const [addHand, setAddHand] = useState(null);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const parties = useMemo(() => tpoParties.rows.filter((p) => p.is_active), [tpoParties.rows]);
   const prodLabel = (p) => `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}`;
   const products = useMemo(() => tpoProducts.rows.filter((p) => p.is_active), [tpoProducts.rows]);
+  const myLegacy = parties.find((x) => x.id === f.party_id)?.legacy_id;
+  const brands = useMemo(() => { const mine = myLegacy ? products.filter((p) => (p.party_legacy_ids || []).includes(myLegacy)) : []; const src = mine.length ? mine : products; return [...new Set(src.map((p) => p.brand_name))].sort(); }, [products, myLegacy]);
+  const packSizes = useMemo(() => [...new Set(products.filter((p) => normName(p.brand_name) === normName(f.brand_name) && p.pack_size).map((p) => p.pack_size))].sort(), [products, f.brand_name]);
   const comm = useMemo(() => (f.party_id && f.product_id ? tpoCommercials.rows.filter((c) => c.is_active && c.party_id === f.party_id && c.product_id === f.product_id) : []), [tpoCommercials.rows, f.party_id, f.product_id]);
   const ppc = comm.find((c) => c.id === f.ppc_id) || (comm.length === 1 ? comm[0] : null);
   const approval = useMemo(() => tpoApprovals.rows.find((a) => a.approval_number.toLowerCase() === f.retention_approval_number.trim().toLowerCase()), [tpoApprovals.rows, f.retention_approval_number]);
   const check = rateCheck({ order_qty: f.order_qty, order_value: nm(f.order_value) }, ppc);
+  const hands = useMemo(() => tpoDealingHands.rows.filter((h) => h.is_active).map((h) => h.name), [tpoDealingHands.rows]);
 
   const pickParty = (name) => {
     const p = parties.find((x) => normName(x.name) === normName(name));
@@ -173,23 +180,54 @@ function OrderForm({ row, onClose }) {
       delivery_address: x.delivery_address || p.delivery_address || "", delivery_type: x.delivery_type || p.delivery_type || "", dispatch_through: x.dispatch_through || p.dispatch_through || "", gst_no: x.gst_no || p.gst_no || "",
       customer_care_info: x.customer_care_info || [p.customer_care_no, p.customer_care_email].filter(Boolean).join(" · ") }));
   };
+  // Same product ordered before: approval number, Eq. product and the packing lines come from its last order (packing scales with this order's quantity)
+  const autoFill = (prod, brand, pack, qty) => {
+    if (!isNew || !String(brand || "").trim() || !String(pack || "").trim()) return;
+    const last = lastOrderFor(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack });
+    setF((x) => ({ ...x, retention_approval_number: x.retention_approval_number || prod?.approval_number || last?.retention_approval_number || "", equivalent_product_id: x.equivalent_product_id || last?.equivalent_product_id || "" }));
+    if (!last) { setCopied(null); return; }
+    setMats((cur) => (cur.every((m) => !String(m.item_type || "").trim() || m._copied) ? scaleLines(linesFromOrder(last, tpoPacking.rows).map((l, i) => ({ ...l, key: `c${i}${Date.now()}`, available_qty: "", remarks: "", _copied: true })), qty) : cur));
+    setCopied({ date: last.actual_order_date || last.order_date, party: last.company_name });
+  };
+  const applyProduct = (hit) => {
+    setF((x) => ({ ...x, brand_name: hit.brand_name, product_id: hit.id, ppc_id: null, pack_size: hit.pack_size || x.pack_size, composition: x.composition || hit.composition || "", instruction: x.instruction || hit.instruction || "",
+      classification: x.classification || hit.classification || "", retention_approval_number: x.retention_approval_number || hit.approval_number || "" }));
+    setOtherPack(false); autoFill(hit, hit.brand_name, hit.pack_size, f.order_qty);
+  };
   const pickProduct = (label) => {
-    const myLegacy = parties.find((x) => x.id === f.party_id)?.legacy_id;
     const sameBrand = products.filter((p) => normName(p.brand_name) === normName(label));
     const hit = products.find((p) => prodLabel(p) === label) || sameBrand.find((p) => (p.party_legacy_ids || []).includes(myLegacy)) || (sameBrand.length === 1 ? sameBrand[0] : null);
-    if (!hit) { setF((x) => ({ ...x, brand_name: label, product_id: null, ppc_id: null })); return; }
-    setF((x) => ({ ...x, brand_name: hit.brand_name, product_id: hit.id, ppc_id: null, pack_size: hit.pack_size || x.pack_size, composition: x.composition || hit.composition || "", instruction: x.instruction || hit.instruction || "",
-      classification: x.classification || hit.classification || "", mrp: x.mrp || hit.mrp || "", retention_approval_number: x.retention_approval_number || hit.approval_number || "" }));
+    if (!hit) { setF((x) => ({ ...x, brand_name: label, product_id: null, ppc_id: null, pack_size: sameBrand.length ? "" : x.pack_size })); return; }
+    applyProduct(hit);
   };
-  const addMat = () => setMats((m) => [...m, { _new: true, key: Math.random().toString(36).slice(2), item_type: "", required_qty: "", available_qty: "", remarks: "" }]);
-  const setMat = (i, k, v) => setMats((m) => m.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  const pickPack = (v) => {
+    if (v === "__other") { setOtherPack(true); setF((x) => ({ ...x, pack_size: "", product_id: null, ppc_id: null })); return; }
+    const hit = products.find((p) => normName(p.brand_name) === normName(f.brand_name) && p.pack_size === v);
+    if (hit) applyProduct(hit); else setF((x) => ({ ...x, pack_size: v }));
+  };
+  const setQty = (e) => { const v = e.target.value; setF((x) => ({ ...x, order_qty: v })); setMats((m) => scaleLines(m, v)); };
+  const setMat = (key, k, v) => setMats((m) => m.map((x) => ((x.id || x.key) === key ? { ...x, [k]: v, _copied: false, ...(k === "required_qty" ? { auto: false } : {}) } : x)));
+  const addMat = (kind) => setMats((m) => [...m, { key: Math.random().toString(36).slice(2), item_type: "", kind, by_party: false, required_qty: "", available_qty: "", remarks: "" }]);
+  const matNames = (kind) => [...new Set(tpoPackingMaterials.rows.filter((m) => m.is_active && (m.print_kind ? m.print_kind.toLowerCase() : kindOf(m.material_name)) === kind).map((m) => m.material_name))];
+  const addMatType = async (m, kind, name) => {
+    const n = String(name || "").trim(); if (!n) return;
+    const have = tpoPackingMaterials.rows.find((x) => x.material_name.toLowerCase() === n.toLowerCase());
+    if (!have) { const r = await run(supabase.from("tpo_packing_materials").insert({ material_name: n, material_type: "Other", print_kind: kind === "printed" ? "Printed" : "Unprinted", unit: "pcs", is_active: true })); if (!r.ok) return; tpoPackingMaterials.reload(); }
+    setMats((x) => x.map((y) => ((y.id || y.key) === (m.id || m.key) ? { ...y, item_type: have ? have.material_name : n, _adding: false, _newName: "", _copied: false } : y)));
+  };
+  const addHandName = async () => {
+    const n = String(addHand || "").trim(); if (!n) return;
+    const have = hands.find((h) => h.toLowerCase() === n.toLowerCase());
+    if (!have) { const r = await run(supabase.from("tpo_dealing_hands").insert({ name: n })); if (!r.ok) return; tpoDealingHands.reload(); }
+    setF((x) => ({ ...x, dealing_hand: have || n })); setAddHand(null);
+  };
 
   const save = async () => {
     if (busy) return;
     if (!f.company_name.trim()) { toast("Enter the party (company) name.", "err"); return; }
     if (!f.brand_name.trim()) { toast("Enter the brand.", "err"); return; }
     const body = { ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, DATE_FIELDS.includes(k) ? (v || null) : typeof v === "string" ? txt(v) : v])),
-      company_name: f.company_name.trim(), brand_name: f.brand_name.trim(), order_value: nm(f.order_value) ?? 0, qty: qtyOf(f.order_qty) || null, rate_checked: f.rate_checked || "No",
+      company_name: f.company_name.trim(), brand_name: f.brand_name.trim(), order_value: nm(f.order_value) ?? 0, advance_amount: nm(f.advance_amount), qty: qtyOf(f.order_qty) || null, rate_checked: f.rate_checked || "No",
       order_status: f.order_status, batch_status: f.batch_status, actual_order_date: actualOrderDate(f.order_date, f.advance_received_date),
       ppc_id: ppc?.id || f.ppc_id || null, default_rate_per_unit_ex_gst: ppc?.rate_per_unit_ex_gst ?? null, default_primary_pack: ppc?.primary_pack || null, default_shipper_with_box: ppc?.shipper_with_box_name || null };
     if (isNew) {
@@ -206,7 +244,7 @@ function OrderForm({ row, onClose }) {
     for (const m of mats) {
       if (!String(m.item_type || "").trim()) continue;
       const req = Math.round(nm(m.required_qty) || 0), av = Math.round(nm(m.available_qty) || 0);
-      const mb = { order_id: id, item_type: m.item_type.trim(), required_qty: req, available_qty: av, availability_status: availability(req, av), remarks: txt(m.remarks) };
+      const mb = { order_id: id, item_type: m.item_type.trim(), kind: m.kind, by_party: !!m.by_party, required_qty: req, available_qty: av, availability_status: availability(req, av), remarks: txt(m.remarks) };
       const w = m.id ? await run(supabase.from("tpo_packing").update(mb).eq("id", m.id)) : await run(supabase.from("tpo_packing").insert(mb));
       if (!w.ok) { setBusy(false); return; }
     }
@@ -219,76 +257,105 @@ function OrderForm({ row, onClose }) {
   const T = (label, k, props = {}) => <Field label={label}><input className="form-inp" value={f[k]} onChange={set(k)} {...props} /></Field>;
   const A = (label, k, rows = 2) => <Field label={label}><textarea className="form-inp" rows={rows} value={f[k]} onChange={set(k)} /></Field>;
   const perPiece = nm(f.order_value) && qtyOf(f.order_qty) ? nm(f.order_value) / qtyOf(f.order_qty) : null;
+  const types = splitTypes(f.order_type);
+  const toggleType = (t) => setF((x) => ({ ...x, order_type: joinTypes(splitTypes(x.order_type).includes(t) ? splitTypes(x.order_type).filter((y) => y !== t) : [...splitTypes(x.order_type), t]) }));
+
+  const PackPart = ({ kind, title, hint }) => {
+    const names = matNames(kind), list = mats.filter((m) => m.kind === kind);
+    return (<>
+      <h4 className="tp-h">{title}</h4>
+      <div className="small-muted" style={{ marginBottom: 6 }}>{hint}</div>
+      {list.length === 0 && <div className="small-muted" style={{ marginBottom: 6 }}>None added yet.</div>}
+      {list.map((m) => { const st = availability(m.required_qty, m.available_qty), key = m.id || m.key; return (
+        <div key={key} className="tp-mat tp-mat2">
+          {m._adding
+            ? <div style={{ display: "flex", gap: 6 }}><input className="form-inp" autoFocus placeholder="Name of the new material" value={m._newName || ""} onChange={(e) => setMat(key, "_newName", e.target.value)} /><button className="btn-primary sm" onClick={() => addMatType(m, kind, m._newName)}>Add</button><button className="btn-ghost sm" onClick={() => setMat(key, "_adding", false)}>Cancel</button></div>
+            : <select className="form-inp" value={m.item_type} onChange={(e) => (e.target.value === "__add" ? setMat(key, "_adding", true) : setMat(key, "item_type", e.target.value))}>
+              <option value="">Choose the type…</option>{names.map((n) => <option key={n} value={n}>{n}</option>)}
+              {m.item_type && !names.includes(m.item_type) && <option value={m.item_type}>{m.item_type} (as typed)</option>}
+              <option value="__add">＋ Add a new type…</option></select>}
+          <input className="form-inp" placeholder="Quantity required" inputMode="numeric" value={m.required_qty} onChange={(e) => setMat(key, "required_qty", e.target.value)} />
+          <input className="form-inp" placeholder="In stock" inputMode="numeric" value={m.available_qty} onChange={(e) => setMat(key, "available_qty", e.target.value)} />
+          <Chip text={st} color={PACK_COLOR[st]} />
+          <label className="small-muted" style={{ display: "flex", gap: 4, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={!!m.by_party} onChange={(e) => setMat(key, "by_party", e.target.checked)} />Supplied by the party</label>
+          <button className="icon-btn" onClick={() => setMats((x) => x.filter((y) => (y.id || y.key) !== key))} title="Remove">✕</button>
+        </div>); })}
+      <button className="btn-ghost sm" onClick={() => addMat(kind)}>＋ Add another</button>
+    </>);
+  };
 
   return (
     <Modal wide title={isNew ? "New order" : `${row.company_name} · ${row.brand_name}`} onClose={onClose}
       actions={<>{!isNew && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Remove</button>}<button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
-      <h4 className="tp-h">Dates</h4>
+      <h4 className="tp-h">Order</h4>
       <div className="form-grid">
-        {T("Order date", "order_date", { type: "date" })}{T("Advance received on", "advance_received_date", { type: "date" })}{T("Expected dispatch", "expected_dispatch_date", { type: "date" })}
-        <Field label="Actual order date" hint="The advance date; without an advance, the order date."><input className="form-inp" value={actualOrderDate(f.order_date, f.advance_received_date) || ""} disabled /></Field>
-      </div>
-      <h4 className="tp-h">Party and product</h4>
-      <div className="form-grid">
-        <Field label="Party (company)" hint={f.party_id ? "Linked to the Parties list." : "Pick from the list to link it and fill the details."}>
+        {T("Order date", "order_date", { type: "date" })}
+        <Field label="Party name" hint={f.party_id ? "Linked to the Parties list; contact and delivery details are filled in." : "Pick from the list to link it and fill the details."}>
           <input className="form-inp" list="tp-parties" value={f.company_name} onChange={(e) => pickParty(e.target.value)} /><datalist id="tp-parties">{parties.map((p) => <option key={p.id} value={p.name} />)}</datalist></Field>
-        {T("Dealing hand", "dealing_hand")}
-        <Field label="Brand" hint={f.product_id ? "Linked to the Products list." : "Pick from the list to link it and fill the details."}>
-          <input className="form-inp" list="tp-products" value={f.brand_name} onChange={(e) => pickProduct(e.target.value)} /><datalist id="tp-products">{products.map((p) => <option key={p.id} value={prodLabel(p)} />)}</datalist></Field>
-        <Field label="Equivalent (Eq.) product" hint="The product this order is equivalent to, from the Eq. Products list."><select className="form-inp" value={f.equivalent_product_id} onChange={set("equivalent_product_id")}><option value="">—</option>{tpoEqProducts.rows.filter((e) => e.is_active || e.id === f.equivalent_product_id).map((e) => <option key={e.id} value={e.id}>{e.product_name}{e.pack_size ? ` · ${e.pack_size}` : ""}</option>)}</select></Field>
-        {T("Pack size", "pack_size")}{T("Order quantity (pcs)", "order_qty", { inputMode: "numeric" })}
-        <Field label="Order type"><select className="form-inp" value={f.order_type} onChange={set("order_type")}><option value="">—</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select></Field>
-        {T("Classification", "classification")}
+        <Field label="Dealing hand">
+          <select className="form-inp" value={f.dealing_hand} onChange={(e) => (e.target.value === "__add" ? setAddHand("") : setF((x) => ({ ...x, dealing_hand: e.target.value })))}>
+            <option value="">Choose…</option>{hands.map((h) => <option key={h} value={h}>{h}</option>)}
+            {f.dealing_hand && !hands.includes(f.dealing_hand) && <option value={f.dealing_hand}>{f.dealing_hand}</option>}
+            <option value="__add">＋ Add another name…</option></select>
+          {addHand !== null && <div style={{ display: "flex", gap: 6, marginTop: 6 }}><input className="form-inp" autoFocus placeholder="Name" value={addHand} onChange={(e) => setAddHand(e.target.value)} /><button className="btn-primary sm" onClick={addHandName}>Add</button><button className="btn-ghost sm" onClick={() => setAddHand(null)}>Cancel</button></div>}</Field>
+        <Field label="Brand" hint={f.product_id ? "Linked to the Products list." : "Pick from the list to link it."}>
+          <input className="form-inp" list="tp-brands" value={f.brand_name} onChange={(e) => pickProduct(e.target.value)} /><datalist id="tp-brands">{brands.map((b) => <option key={b} value={b} />)}</datalist></Field>
+        <Field label="Pack size" hint={packSizes.length ? "From this brand's sizes in the Products list." : "No sizes on file for this brand: type it."}>
+          {packSizes.length > 0 && !otherPack
+            ? <select className="form-inp" value={packSizes.includes(f.pack_size) ? f.pack_size : f.pack_size ? "__other" : ""} onChange={(e) => pickPack(e.target.value)}><option value="">Choose…</option>{packSizes.map((v) => <option key={v}>{v}</option>)}<option value="__other">Other size…</option></select>
+            : <input className="form-inp" value={f.pack_size} onChange={(e) => { const v = e.target.value; setF((x) => ({ ...x, pack_size: v })); }} onBlur={() => autoFill(null, f.brand_name, f.pack_size, f.order_qty)} placeholder="e.g. 30 ML" />}
+          {packSizes.length > 0 && !packSizes.includes(f.pack_size) && f.pack_size && !otherPack && <input className="form-inp" style={{ marginTop: 6 }} value={f.pack_size} onChange={(e) => setF((x) => ({ ...x, pack_size: e.target.value }))} />}</Field>
+        <Field label="Quantity (pcs)"><input className="form-inp" inputMode="numeric" value={f.order_qty} onChange={setQty} /></Field>
+        <Field label="Order type" hint="Tick one, or two (an Export order may also be Drugs or Cosmetics)."><div className="nx-chips" style={{ margin: 0 }}>{ORDER_TYPES.map((t) => <button type="button" key={t} className={types.includes(t) ? "on" : ""} style={{ "--c": "#4f46e5" }} onClick={() => toggleType(t)}>{t}</button>)}</div></Field>
+        {T("MRP", "mrp")}
       </div>
+      <h4 className="tp-h">Advance payment</h4>
+      <div className="form-grid">
+        {T("Advance amount (₹)", "advance_amount", { inputMode: "decimal" })}{T("Advance receipt date", "advance_received_date", { type: "date" })}
+        <Field label="Remarks on the advance payment"><input className="form-inp" value={f.advance_remarks} onChange={set("advance_remarks")} /></Field>
+      </div>
+      {copied && <div className="rg-note grey" style={{ marginBottom: 8 }}>Packing material, approval number and Eq. product were copied from the last order of this product ({copied.party}{copied.date ? `, ${fmtDate(copied.date)}` : ""}). Quantities follow this order's quantity. Change anything that is different.</div>}
+      <PackPart kind="unprinted" title="Unprinted packing material" hint="Bottle, jar, cap, pump, dropper… A product can need more than one." />
+      <PackPart kind="printed" title="Printed packing material" hint="Carton, label, tube, insert, hologram… A product can need more than one." />
+      <h4 className="tp-h">Approval and product</h4>
+      <div className="form-grid">
+        <Field label="Approval number" hint={approval ? `${approval.cosmetic_name || ""} · ${approval.category}` : "Filled in from the product or its last order."}>
+          <input className="form-inp" list="tp-approvals" value={f.retention_approval_number} onChange={set("retention_approval_number")} /><datalist id="tp-approvals">{tpoApprovals.rows.filter((a) => a.is_active).map((a) => <option key={a.id} value={a.approval_number}>{a.cosmetic_name}</option>)}</datalist></Field>
+        <Field label="Equivalent (Eq.) product" hint="Filled in from this product's last order."><select className="form-inp" value={f.equivalent_product_id} onChange={set("equivalent_product_id")}><option value="">—</option>{tpoEqProducts.rows.filter((e) => e.is_active !== false).map((e) => <option key={e.id} value={e.id}>{e.product_name}</option>)}</select></Field>
+      </div>
+      {A("Remarks", "remarks")}
+      <h4 className="tp-h">Dispatch</h4>
+      <div className="form-grid">{T("Expected dispatch date", "expected_dispatch_date", { type: "date" })}<Field label="Remarks on dispatch"><input className="form-inp" value={f.dispatch_remarks} onChange={set("dispatch_remarks")} /></Field></div>
+      <h4 className="tp-h">Contact and delivery</h4>
+      <div className="small-muted" style={{ marginBottom: 6 }}>Filled in from the party. Change it for this order if needed.</div>
+      <div className="form-grid">{T("Email", "email_address")}{T("Contact no.", "contact_no")}{T("Delivery type", "delivery_type")}{T("Dispatch through", "dispatch_through")}</div>
+      {A("Billing address", "billing_address")}{A("Delivery address", "delivery_address")}{T("Customer care info", "customer_care_info")}
+      <details className="tp-more" style={{ marginTop: 12 }}>
+        <summary><b>More details</b> <span className="small-muted">(order value, price note, GST, composition, status…)</span></summary>
+        <div className="form-grid" style={{ marginTop: 8 }}>
+          <Field label="Actual order date" hint="The advance date; without an advance, the order date."><input className="form-inp" value={actualOrderDate(f.order_date, f.advance_received_date) || ""} disabled /></Field>
+          {T("Order value (₹)", "order_value", { inputMode: "decimal" })}{T("Order price (note)", "order_price")}
+          <Field label="Rate approved"><select className="form-inp" value={f.rate_checked} onChange={set("rate_checked")}><option>No</option><option>Yes</option></select></Field>
+          {T("Classification", "classification")}{T("Key ingredients (comma separated)", "key_ingredients")}{T("GST no.", "gst_no")}
+        </div>
       {ppc && <div className="rg-note grey" style={{ marginBottom: 8 }}>Agreed terms: <b>₹{ppc.rate_per_unit_ex_gst ?? "?"}</b> per piece ex GST ({ppc.gst_percent}% GST){ppc.primary_pack ? ` · ${ppc.primary_pack}` : ""}{ppc.shipper_with_box_name ? ` · box: ${ppc.shipper_with_box_name}` : ""}.
         {check.state === "ok" && <b style={{ color: "#15803d" }}> The order value matches.</b>}{check.state === "differs" && <b style={{ color: "#b45309" }}> The order value ({inr(nm(f.order_value))}) differs from the agreed {inr(check.agreed.valueExGst)} ex GST / {inr(check.agreed.valueInclGst)} with GST.</b>}</div>}
       {!ppc && f.party_id && f.product_id && comm.length > 1 && <div className="rg-note amber" style={{ marginBottom: 8 }}>This party has {comm.length} agreed rates for this product. <select className="form-inp" style={{ maxWidth: 260 }} value={f.ppc_id || ""} onChange={set("ppc_id")}><option value="">Choose…</option>{comm.map((c) => <option key={c.id} value={c.id}>₹{c.rate_per_unit_ex_gst ?? "?"} · {c.source_list || ""} {c.primary_pack || ""}</option>)}</select></div>}
-      <div className="form-grid">
-        {T("Order value (₹)", "order_value", { inputMode: "decimal" })}{T("Order price (note)", "order_price")}{T("MRP", "mrp")}
-        <Field label="Rate approved"><select className="form-inp" value={f.rate_checked} onChange={set("rate_checked")}><option>No</option><option>Yes</option></select></Field>
-      </div>
       {perPiece != null && <div className="small-muted" style={{ marginTop: -6, marginBottom: 8 }}>That is about ₹{perPiece.toFixed(2)} per piece.</div>}
-      <h4 className="tp-h">Approval and product details</h4>
-      <div className="form-grid">
-        <Field label="Approval number" hint={approval ? `${approval.cosmetic_name || ""} · ${approval.category}` : "Pick an approval from the list."}>
-          <input className="form-inp" list="tp-approvals" value={f.retention_approval_number} onChange={set("retention_approval_number")} /><datalist id="tp-approvals">{tpoApprovals.rows.filter((a) => a.is_active).map((a) => <option key={a.id} value={a.approval_number}>{a.cosmetic_name}</option>)}</datalist></Field>
-        {T("Key ingredients (comma separated)", "key_ingredients")}{T("GST no.", "gst_no")}
-      </div>
-      {approval?.ingredients_list && <details className="tp-ing"><summary>Ingredients of {approval.approval_number}</summary><div>{approval.ingredients_list}</div>
-        <button className="btn-ghost sm" onClick={() => setF((x) => ({ ...x, composition: x.composition || approval.ingredients_list }))}>Use as composition</button></details>}
-      {A("Composition", "composition")}{A("Instruction", "instruction")}
-      <h4 className="tp-h">Contact and delivery</h4>
-      <div className="form-grid">{T("Email", "email_address")}{T("Contact no.", "contact_no")}{T("Delivery type", "delivery_type")}{T("Dispatch through", "dispatch_through")}</div>
-      {A("Billing address", "billing_address")}{A("Delivery address", "delivery_address")}{T("Customer care info", "customer_care_info")}
-      <h4 className="tp-h">Tracking</h4>
-      <div className="form-grid">
-        <Field label="Order status"><select className="form-inp" value={f.order_status} onChange={set("order_status")}>{ORDER_STATUSES.map((v) => <option key={v}>{v}</option>)}</select></Field>
-        <Field label="Batch status"><select className="form-inp" value={f.batch_status} onChange={set("batch_status")}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
-        {T("Order file link", "upload_url")}
-      </div>
-      {A("Remarks", "remarks")}
-      <h4 className="tp-h">Packing materials</h4>
-      <datalist id="tp-pack-items">{[...PACK_ITEMS, ...tpoPackingMaterials.rows.filter((m) => m.is_active).map((m) => m.material_name)].map((v) => <option key={v} value={v} />)}</datalist>
-      {mats.length === 0 && <div className="small-muted" style={{ marginBottom: 6 }}>No packing materials added yet.</div>}
-      {mats.map((m, i) => {
-        const st = availability(m.required_qty, m.available_qty);
-        return (
-          <div key={m.id || m.key} className="tp-mat">
-            <input className="form-inp" list="tp-pack-items" placeholder="Item (label, carton, tube…)" value={m.item_type} onChange={(e) => setMat(i, "item_type", e.target.value)} />
-            <input className="form-inp" placeholder="Required" inputMode="numeric" value={m.required_qty} onChange={(e) => setMat(i, "required_qty", e.target.value)} />
-            <input className="form-inp" placeholder="Available" inputMode="numeric" value={m.available_qty} onChange={(e) => setMat(i, "available_qty", e.target.value)} />
-            <Chip text={st} color={PACK_COLOR[st]} />
-            <input className="form-inp" placeholder="Remarks" value={m.remarks || ""} onChange={(e) => setMat(i, "remarks", e.target.value)} />
-            <button className="icon-btn" onClick={() => setMats((x) => x.filter((_, j) => j !== i))} title="Remove">✕</button>
-          </div>);
-      })}
-      <button className="btn-ghost sm" onClick={addMat}>＋ Add a packing material</button>
+        {approval?.ingredients_list && <details className="tp-ing"><summary>Ingredients of {approval.approval_number}</summary><div>{approval.ingredients_list}</div>
+          <button className="btn-ghost sm" onClick={() => setF((x) => ({ ...x, composition: x.composition || approval.ingredients_list }))}>Use as composition</button></details>}
+        {A("Composition", "composition")}{A("Instruction", "instruction")}
+        <div className="form-grid">
+          <Field label="Order status"><select className="form-inp" value={f.order_status} onChange={set("order_status")}>{ORDER_STATUSES.map((v) => <option key={v}>{v}</option>)}</select></Field>
+          <Field label="Batch status"><select className="form-inp" value={f.batch_status} onChange={set("batch_status")}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
+          {T("Order file link", "upload_url")}
+        </div>
+      </details>
       {dialog}
     </Modal>
   );
 }
 
-// Import orders from a CSV (for example saved from the Google Sheet). Headers are matched by name, ignoring case and spacing. Party and product are linked by name when they exist.
 const COLS = { date: "order_date", orderdate: "order_date", advancereceiveddate: "advance_received_date", advancedate: "advance_received_date", dispatchdate: "expected_dispatch_date", expecteddispatchdate: "expected_dispatch_date",
   company: "company_name", companyname: "company_name", party: "company_name", brand: "brand_name", brandname: "brand_name", product: "brand_name", packsize: "pack_size", qty: "order_qty", quantity: "order_qty", orderqty: "order_qty",
   type: "order_type", ordertype: "order_type", category: "classification", classification: "classification", approvalno: "retention_approval_number", approvalnumber: "retention_approval_number", approval: "retention_approval_number",

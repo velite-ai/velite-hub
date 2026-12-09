@@ -5,7 +5,7 @@ const live = (orders) => orders.filter((o) => !o.deleted_at);
 // filters: { type, classification, brand (text), from, to }  (from / to compare the actual order date, or the expected dispatch date where noted)
 function pass(o, f, dateKey = "actual_order_date") {
   const d = o[dateKey] || "";
-  return (!f.type || o.order_type === f.type) && (!f.classification || o.classification === f.classification)
+  return (!f.type || String(o.order_type ?? "").split(/\s*\+\s*/).includes(f.type)) && (!f.classification || o.classification === f.classification)
     && (!f.brand || String(o.brand_name || "").toLowerCase().includes(f.brand.toLowerCase()))
     && (!f.from || (d && d >= f.from)) && (!f.to || (d && d <= f.to));
 }

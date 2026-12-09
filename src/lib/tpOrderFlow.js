@@ -1,0 +1,27 @@
+// New-order flow helpers: order types (one or two), packing lines (printed / unprinted) and "same as last order of this product".
+import { normName, qtyOf } from "./tpOrders.js";
+
+// An order can be of two types at once (an Export order may be Drugs or Cosmetics): stored as "Export Orders + Drugs"
+export const splitTypes = (s) => String(s ?? "").split(/\s*\+\s*/).map((x) => x.trim()).filter(Boolean);
+export const joinTypes = (arr, order = ["Cosmetics", "Drugs", "Export Orders"]) => order.filter((t) => arr.includes(t)).concat(arr.filter((t) => !order.includes(t))).join(" + ");
+export const hasType = (orderType, t) => !t || splitTypes(orderType).includes(t);
+
+const PRINTED = /\b(cartons?|mono|labels?|tubes?|inserts?|holograms?|leaflets?|sleeves?|boxe?s?|shippers?)\b/i;
+// printed (carton, label, tube, insert, hologram…) or unprinted (bottle, jar, cap, pump…); old lines have no kind saved
+export const kindOf = (name, saved) => (saved === "printed" || saved === "unprinted" ? saved : PRINTED.test(String(name ?? "")) ? "printed" : "unprinted");
+
+// the most recent earlier order of the same product (same product record, else same brand + pack size)
+export function lastOrderFor(orders, { product_id, brand_name, pack_size, exceptId }) {
+  const b = normName(brand_name), p = normName(pack_size);
+  const same = (o) => !o.deleted_at && o.id !== exceptId && ((product_id && o.product_id === product_id) || (b && normName(o.brand_name) === b && normName(o.pack_size) === p));
+  return orders.filter(same).sort((x, y) => String(y.actual_order_date || y.order_date || y.created_at || "").localeCompare(String(x.actual_order_date || x.order_date || x.created_at || "")))[0] || null;
+}
+
+// that order's packing lines as ratios (pieces of packing per piece of product), so the next order scales with its own quantity
+export function linesFromOrder(order, packRows) {
+  const q = qtyOf(order.order_qty) || Number(order.qty) || 0;
+  return packRows.filter((m) => m.order_id === order.id && String(m.item_type || "").trim())
+    .map((m) => ({ item_type: m.item_type.trim(), kind: kindOf(m.item_type, m.kind), by_party: !!m.by_party, ratio: q > 0 && m.required_qty > 0 ? m.required_qty / q : null, required_qty: q > 0 && m.required_qty > 0 ? "" : String(m.required_qty || "") }));
+}
+// fill the quantities of lines that follow a ratio
+export const scaleLines = (lines, orderQty) => { const q = qtyOf(orderQty) || 0; return lines.map((l) => (l.ratio != null && l.auto !== false ? { ...l, required_qty: q > 0 ? String(Math.round(l.ratio * q)) : "" } : l)); };

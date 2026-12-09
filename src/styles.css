@@ -1150,3 +1150,7 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield;}
 /* a filter that is switched on is highlighted */
 .inp-filter.fon{background:#eef2ff;border-color:#4f46e5;color:#3730a3;font-weight:700;box-shadow:0 0 0 2px rgba(79,70,229,.18)}
 .rg-search.fon{border-radius:10px;box-shadow:0 0 0 2px rgba(79,70,229,.45);background:#eef2ff}.rg-search.fon input{background:#eef2ff;font-weight:600}
+
+.tp-mat2{grid-template-columns:2fr 1fr 1fr auto auto auto}
+@media (max-width:900px){.tp-mat2{grid-template-columns:1fr 1fr}}
+.tp-more>summary{cursor:pointer;padding:8px 0;list-style:revert}
