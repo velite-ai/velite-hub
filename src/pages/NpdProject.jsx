@@ -175,7 +175,7 @@ function NewVersion({ project, formulas, from, lines, onClose, onDone }) {
 }
 
 function Trials({ project: p, canEdit }) {
-  const { npdTrials, npdFormulas, me } = useData(); const [adding, setAdding] = useState(false); const [note, setNote] = useState(null);
+  const { npdTrials, npdFormulas, npdItems, me } = useData(); const [adding, setAdding] = useState(false); const [note, setNote] = useState(null); const [sheetOf, setSheetOf] = useState(null);
   const trials = npdTrials.rows.filter((t) => t.project_id === p.id).sort((a, b) => (b.trial_date || "").localeCompare(a.trial_date || "") || (b.created_at || "").localeCompare(a.created_at || ""));
   const fv = (id) => npdFormulas.rows.find((f) => f.id === id);
   const decide = async (t, key) => { const map = { pass: { trial_status: "closed", decision: "pass" }, change: { trial_status: "closed", decision: "modify_formula" }, reject: { trial_status: "closed", decision: "rejected" }, open: { trial_status: "open", decision: null } }; const r = await run(supabase.from("npd_trials").update(map[key]).eq("id", t.id), "Result recorded"); if (r.ok) npdTrials.reload(); };
@@ -184,6 +184,8 @@ function Trials({ project: p, canEdit }) {
       {trials.length === 0 ? <Empty>No trials yet.</Empty> : trials.map((t) => { const s = trialState(t); return (
         <div key={t.id} className="npd-trial">
           <div><b>{t.batch_no || "Trial"}</b> <span className="small-muted">{t.trial_date ? fmtDate(t.trial_date) : ""}{t.batch_size ? ` · ${t.batch_size} ${t.batch_size_unit || ""}` : ""}{fv(t.formula_id) ? ` · formula v${fv(t.formula_id).version_number}` : ""}{t.prepared_by ? ` · ${t.prepared_by}` : ""}</span>
+            <div><button className="btn-ghost sm" style={{ marginTop: 4 }} onClick={() => setSheetOf(sheetOf === t.id ? null : t.id)}>{sheetOf === t.id ? "Hide weigh-out sheet" : "🧪 Weigh-out sheet"}</button></div>
+            {sheetOf === t.id && <TrialSheet trial={t} formula={fv(t.formula_id)} items={npdItems.rows.filter((i) => i.formula_id === t.formula_id).sort((a, b) => a.position - b.position)} />}
             {t.purpose && <div className="small-muted">{t.purpose}</div>}{t.next_action && <div className="small-muted">Next: {t.next_action}</div>}{t.remarks && <div className="small-muted">{t.remarks}</div>}</div>
           <div className="npd-tr-r"><span className={`npd-pill st-${s.key}`}>{s.label}</span>
             {canEdit && <span className="npd-btns">{s.key !== "pass" && <button className="btn-ghost sm" onClick={() => decide(t, "pass")}>Pass</button>}{s.key !== "change" && <button className="btn-ghost sm" onClick={() => decide(t, "change")}>Change formula</button>}{s.key !== "rejected" && <button className="btn-ghost sm" onClick={() => decide(t, "reject")}>Reject</button>}{s.key !== "open" && <button className="btn-ghost sm" onClick={() => decide(t, "open")}>Reopen</button>}<button className="btn-ghost sm" onClick={() => setNote(t)}>Note</button></span>}</div>
@@ -192,6 +194,20 @@ function Trials({ project: p, canEdit }) {
       {note && <TrialNote trial={note} onClose={() => setNote(null)} />}
     </div>
   );
+}
+// The formula turned into a trial: each ingredient's % × the trial's batch size = what to weigh for this trial
+function TrialSheet({ trial: t, formula, items }) {
+  const kg = (Number(t.batch_size) || 0) / (t.batch_size_unit === "kg" ? 1 : 1000);
+  if (!formula) return <div className="rg-note amber" style={{ marginTop: 6 }}>This trial has no formula version chosen.</div>;
+  if (!kg) return <div className="rg-note amber" style={{ marginTop: 6 }}>This trial has no batch size, so the amounts cannot be worked out.</div>;
+  if (!items.length) return <div className="rg-note amber" style={{ marginTop: 6 }}>Formula v{formula.version_number} has no ingredients yet. Add them in the Formula tab.</div>;
+  const rows = batchSheet(items.map((l) => ({ ...l, percentage: Number(l.percentage) || 0 })), kg), total = items.reduce((a, l) => a + (Number(l.percentage) || 0), 0);
+  const show = (g) => (g >= 1000 ? `${(g / 1000).toFixed(3)} kg` : `${g} g`);
+  return (<div style={{ marginTop: 6 }}>
+    <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th style={{ width: 60 }}>Phase</th><th>Ingredient</th><th style={{ textAlign: "right" }}>%</th><th style={{ textAlign: "right" }}>To weigh for {t.batch_size} {t.batch_size_unit || "g"}</th></tr></thead>
+      <tbody>{rows.map((l) => <tr key={l.id}><td>{l.phase || "—"}</td><td>{l.ingredient_name}</td><td style={{ textAlign: "right" }}>{l.percentage}</td><td style={{ textAlign: "right" }}><b>{show(l.grams)}</b></td></tr>)}
+        <tr><td></td><td><b>Total</b></td><td style={{ textAlign: "right" }}><b>{Math.round(total * 1000) / 1000}</b></td><td style={{ textAlign: "right" }}><b>{show(Math.round(kg * 1000 * 100) / 100)}</b></td></tr></tbody></table></div>
+    <div className="small-muted">From formula v{formula.version_number} as it is now.{Math.abs(total - 100) > 0.01 ? ` The formula adds up to ${Math.round(total * 100) / 100}%, not 100%.` : ""}</div></div>);
 }
 function AddTrial({ project: p, trials, onClose }) {
   const { npdFormulas, npdTrials, me } = useData(); const fs = npdFormulas.rows.filter((f) => f.project_id === p.id).sort((a, b) => b.version_number - a.version_number);
