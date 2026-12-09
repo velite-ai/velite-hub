@@ -61,6 +61,7 @@ export default function TpBom() {
 
 function Need({ need, groups, statuses, off, setOff, unmatched, goMatch, nOrders }) {
   const [openRow, setOpenRow] = useState(null);
+  const noFormula = need.skipped.filter((x) => /formula/i.test(x.reason)).length, noQty = need.skipped.filter((x) => /quantity/i.test(x.reason)).length;
   const toggle = (s) => setOff(off.includes(s) ? off.filter((x) => x !== s) : [...off, s]);
   const exportCsv = () => download("raw-material-needed.csv", [
     ["Type", "Item", "Needed (prorated)", "Unit", "If full batches are made", "Rate", "Cost (prorated)", "Cost (full batches)", "From validated formulas only?"],
@@ -80,10 +81,10 @@ function Need({ need, groups, statuses, off, setOff, unmatched, goMatch, nOrders
       <span style={{ flex: 1 }} /><button className="btn-primary sm" onClick={exportCsv} disabled={!need.rm.length}>⬇ Download for Excel</button>
     </div>
     <div className="nx-stats">
-      <div className="nx-stat" style={{ borderTop: "4px solid #4f46e5" }}><div><small>Pending orders</small><b>{nOrders}</b><small>{groups.length} products</small></div><span style={{ background: "#e0e7ff" }}>📋</span></div>
-      <div className="nx-stat" style={{ borderTop: "4px solid #16a34a" }}><div><small>Worked out</small><b>{need.products.length}</b><small>{need.products.length - need.unvalidated} validated · {need.unvalidated} not</small></div><span style={{ background: "#dcfce7" }}>🧪</span></div>
-      <div className="nx-stat" style={{ borderTop: "4px solid #dc2626" }}><div><small>Cannot work out</small><b>{need.skipped.length}</b><small>{unmatched} have no formula chosen</small></div><span style={{ background: "#fee2e2" }}>⚠️</span></div>
-      <div className="nx-stat" style={{ borderTop: "4px solid #9333ea" }}><div><small>Material cost</small><b style={{ fontSize: 24 }}>{inr(need.rmCost + need.pmCost)}</b><small>raw {inr(need.rmCost)} · packing {inr(need.pmCost)}</small></div><span style={{ background: "#f3e8ff" }}>₹</span></div>
+      <div className="nx-stat" style={{ borderTop: "4px solid #4f46e5" }}><div><small>Open orders</small><b>{nOrders}</b><small>for {groups.length} different products</small><em>Orders not yet closed, with the batch statuses ticked above</em></div><span style={{ background: "#e0e7ff" }}>📋</span></div>
+      <div className="nx-stat" style={{ borderTop: "4px solid #16a34a" }}><div><small>Products worked out</small><b>{need.products.length} <i>of {groups.length}</i></b><small>{need.products.length - need.unvalidated} formula validated · {need.unvalidated} not yet validated</small><em>Formula chosen and quantity known. These make up the totals below.</em></div><span style={{ background: "#dcfce7" }}>🧪</span></div>
+      <div className="nx-stat" style={{ borderTop: need.skipped.length ? "4px solid #dc2626" : "4px solid #16a34a" }}><div><small>Products left out</small><b>{need.skipped.length}</b>{need.skipped.length ? <small>{noFormula} without a formula · {noQty} without a quantity</small> : <small>None. Every product is counted.</small>}<em>{need.skipped.length ? "Listed at the bottom with the reason. Fix it and they join the totals." : "Nothing is missing from the totals."}</em></div><span style={{ background: "#fee2e2" }}>⚠️</span></div>
+      <div className="nx-stat" style={{ borderTop: "4px solid #9333ea" }}><div><small>Material cost</small><b style={{ fontSize: 24 }}>{inr(need.rmCost + need.pmCost)}</b><small>raw {inr(need.rmCost)} · packing {inr(need.pmCost)}</small><em>Amount needed for the ordered pieces, at the BOM’s current rates</em></div><span style={{ background: "#f3e8ff" }}>₹</span></div>
     </div>
     <div className="small-muted" style={{ marginBottom: 10 }}>“Needed” is the exact amount for the ordered pieces (formula × pieces ÷ batch pieces). “If full batches” is what is used when whole batches are made. No wastage is added. Click a row to see which products need it. Costs use the BOM’s current rates.</div>
     {unmatched > 0 && <div className="nx-panel" style={{ borderLeft: "4px solid #dc2626" }}><b>{unmatched} {unmatched === 1 ? "product has" : "products have"} no formula chosen yet.</b> They are not in the totals. <button className="btn-primary sm" onClick={goMatch}>Match them now</button></div>}
