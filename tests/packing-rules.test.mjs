@@ -17,6 +17,10 @@ test("unprinted", () => {
   assert.deepEqual(c("PLUG WHITE 50/100 gm for PP JAR"), { type: "Plug", kind: "Unprinted" });
   assert.deepEqual(c("PRODUCT TRAY C ULTRA VITAMIN C SERUM 15ML", "Others"), { type: "Tray", kind: "Unprinted" });
 });
+test("foil lids and brushes", () => {
+  assert.deepEqual(c("ALUMINIUM FOILS LIDS 65MM DIA VH"), { type: "Lid", kind: "Unprinted" });
+  assert.deepEqual(c("OCTOBRUSH"), { type: "Brush", kind: "Unprinted" });
+});
 test("not packing", () => {
   assert.equal(c("FORMULA- SUNSCREEN SPF 50+ NANOGEL", "Others"), null);
   assert.equal(c("TRANSCUTOL-P", "Others"), null);

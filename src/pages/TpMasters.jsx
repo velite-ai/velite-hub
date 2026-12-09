@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { photoUrl } from "../lib/photos";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Empty, Field, Modal, SearchBox } from "../components/ui";
@@ -139,6 +140,13 @@ export function VeliteProducts() {
   </>);
 }
 
+export function Thumb({ path, size = 40 }) {
+  const [u, setU] = useState(null);
+  useEffect(() => { let on = true; setU(null); photoUrl(path).then((x) => on && setU(x)); return () => { on = false; }; }, [path]);
+  if (!path) return <span className="small-muted">—</span>;
+  return u ? <img src={u} alt="" loading="lazy" onClick={(e) => { e.stopPropagation(); window.open(u, "_blank", "noopener"); }} style={{ width: size, height: size, objectFit: "cover", borderRadius: 6, cursor: "zoom-in", background: "#eee" }} /> : <span style={{ display: "inline-block", width: size, height: size, borderRadius: 6, background: "#eee" }} />;
+}
+
 const MAT_TYPES = ["Label", "Carton", "Tube", "Bottle", "Jar", "Cap", "Pump", "Pump / Dropper", "Dropper", "Plug", "Tray", "Insert", "Hologram", "Sticker", "Box", "Shipper", "Other"];
 export function PackingMaterials() {
   const { tpoPackingMaterials, tpoPacking } = useData(); const [edit, setEdit] = useState(null);
@@ -151,7 +159,7 @@ export function PackingMaterials() {
     let err = data?.error || error?.message;
     if (error?.context?.json) { try { err = (await error.context.json())?.error || err; } catch { /* keep message */ } }
     if (err) { setMsg(""); toast(err, "err"); }
-    else { setMsg(`Done: ${data.items} items (${data.printed} printed, ${data.unprinted} unprinted; ${data.in_stock} with stock); ${data.added} new, ${data.switched_off} switched off, ${data.left_out} not packing material.`); toast("Packing materials refreshed"); tpoPackingMaterials.reload(); }
+    else { setMsg(`Done: ${data.items} items (${data.printed} printed, ${data.unprinted} unprinted; ${data.in_stock} with stock); ${data.added} new, ${data.switched_off} switched off, ${data.left_out} not packing material. Photos: ${data.photos_copied} copied${data.photos_remaining ? `, ${data.photos_remaining} still to copy — press Refresh again` : ""}${data.photos_failed ? `, ${data.photos_failed} could not be copied` : ""}.`); toast("Packing materials refreshed"); tpoPackingMaterials.reload(); }
     setBusy(false);
   };
   const F = [["material_name", "Material name"], ["material_type", "Type", ["select", MAT_TYPES]], ["print_kind", "Printed or unprinted", ["select", ["Unprinted", "Printed"]]], ["supplier", "Supplier"], ["specification", "Specification / size"], ["unit", "Unit (pcs, kg…)"], ["stock_qty", "Stock in hand", "num"], ["reorder_level", "Reorder level", "num"], ["notes", "Notes", "area"], ["is_active", "Active", "bool"]];
@@ -162,7 +170,7 @@ export function PackingMaterials() {
     </div>
     <List heading="packing materials" rows={tpoPackingMaterials.rows} total={tpoPackingMaterials.rows.length} search={(r) => `${r.material_name} ${r.material_type} ${r.supplier}`} onAdd={() => setEdit({})} onEdit={setEdit}
       note="Packing materials you buy. Names added here are offered when you add packing material to an order."
-      cols={[["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => used[String(r.material_name).toLowerCase()] || 0]]} />
+      cols={[["Photo", (r) => <Thumb path={r.photo_path} />], ["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => used[String(r.material_name).toLowerCase()] || 0]]} />
     {edit && <Editor title={edit.id ? edit.material_name : "New packing material"} table="tpo_packing_materials" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoPackingMaterials.reload} validate={(f) => (!String(f.material_name).trim() ? "Enter the material name." : null)} />}
   </>);
 }

@@ -7,7 +7,7 @@ const reply = (status: number, body: unknown) => new Response(JSON.stringify(bod
 
 // --- same rules as src/lib/packingRules.js ---
 const PRINTED = ["carton", "label", "tube", "insert", "hologram", "sticker", "box", "leaflet", "sleeve"];
-const ORDER = ["bottle", "jar", "cap", "pump", "dropper", "plug", "tray", "tube", "carton", "label", "insert", "hologram", "sticker", "box", "leaflet", "sleeve", "brush", "tape"];
+const ORDER = ["bottle", "jar", "cap", "pump", "dropper", "plug", "tray", "tube", "carton", "label", "insert", "hologram", "sticker", "box", "leaflet", "sleeve", "brush", "tape", "lid"];
 const cleanName = (s: unknown) => String(s || "").replace(/\s+/g, " ").trim();
 const has = (name: string, w: string) => (w === "box" ? /(^|[^A-Z])BOX\b|_BOX\b/i.test(name) : new RegExp(`\\b${w}s?\\b`, "i").test(name));
 function classify(name: unknown, itemType: string) {
@@ -18,6 +18,7 @@ function classify(name: unknown, itemType: string) {
   if (!type && /^[A-Za-z]_BOX/i.test(n)) type = "box";
   if (!type && /^product\s+(tray|insert)/i.test(n)) type = /^product\s+tray/i.test(n) ? "tray" : "insert";
   if (!type && itemType !== "Others") type = ORDER.find((w) => has(n, w)) || null;
+  if (!type && itemType !== "Others" && /brush/i.test(n)) type = "brush";
   if (!type) return null;
   return { type: type[0].toUpperCase() + type.slice(1), kind: PRINTED.includes(type) ? "Printed" : "Unprinted" };
 }
@@ -50,8 +51,12 @@ Deno.serve(async (req) => {
       // the same item is listed once per company: add the stock of all of them
       if (!seen.has(k)) seen.set(k, { purchase_key: k, material_name: cleanName(it.name), material_type: c.type, print_kind: c.kind, unit: it.unit || "Pcs", stock_qty: 0, source: "purchase", is_active: true, synced_at: now });
       seen.get(k).stock_qty += Number(it.stock || 0);
+      const row = seen.get(k);
+      if (it.photo_url && it.photo_path && !row._photo) row._photo = { src: it.photo_path, url: it.photo_url };
     }
-    const rows = [...seen.values()];
+    const all = [...seen.values()];
+    const photos = all.filter((x) => x._photo).map((x) => ({ key: x.purchase_key, ...x._photo }));
+    const rows = all.map(({ _photo, ...rest }) => rest);
     if (rows.length < 100) return reply(502, { error: `Only ${rows.length} packing items came through; nothing was changed.` });
 
     const db = createClient(url, svc);
@@ -62,7 +67,37 @@ Deno.serve(async (req) => {
     }
     // items that disappeared from the Purchase app are switched off (not deleted)
     const off = await db.from("tpo_packing_materials").update({ is_active: false, synced_at: now }).eq("source", "purchase").lt("synced_at", now).eq("is_active", true).select("id");
-    return reply(200, { ok: true, items: rows.length, added: Math.max(0, rows.length - before), switched_off: off.data?.length || 0, left_out: skipped, in_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Printed").length, unin_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Unprinted").length });
+
+    // photos: copy new or changed ones into Hub's private bucket (a few minutes of work at most per refresh)
+    const have = new Map<string, string>();
+    for (let from = 0; ; from += 1000) {
+      const g = await db.from("tpo_packing_materials").select("purchase_key,photo_src").not("photo_src", "is", null).range(from, from + 999);
+      for (const x of g.data || []) have.set(x.purchase_key, x.photo_src);
+      if (!g.data || g.data.length < 1000) break;
+    }
+    const todo = photos.filter((p) => have.get(p.key) !== p.src);
+    const t0 = Date.now(); let copied = 0, failed = 0, idx = 0;
+    const worker = async () => {
+      while (Date.now() - t0 < 100000) {
+        const p = todo[idx++]; if (!p) return;
+        try {
+          const img = await fetch(p.url);
+          const type = (img.headers.get("content-type") || "").split(";")[0];
+          if (!img.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type)) { failed++; continue; }
+          const buf = new Uint8Array(await img.arrayBuffer());
+          if (buf.length > 5 * 1024 * 1024) { failed++; continue; }
+          const h = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(p.key)))).map((b) => b.toString(16).padStart(2, "0")).join("");
+          const path = `${h}.${type.split("/")[1].replace("jpeg", "jpg")}`;
+          const up = await db.storage.from("packing-photos").upload(path, buf, { contentType: type, upsert: true });
+          if (up.error) { failed++; continue; }
+          const u = await db.from("tpo_packing_materials").update({ photo_path: path, photo_src: p.src }).eq("purchase_key", p.key);
+          if (u.error) failed++; else copied++;
+        } catch { failed++; }
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
+    const remaining = Math.max(0, todo.length - Math.min(idx, todo.length));
+    return reply(200, { ok: true, photos_copied: copied, photos_failed: failed, photos_remaining: remaining, items: rows.length, added: Math.max(0, rows.length - before), switched_off: off.data?.length || 0, left_out: skipped, in_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Printed").length, unprinted: rows.filter((x) => x.print_kind === "Unprinted").length });
   } catch (e) {
     return reply(500, { error: String((e as Error)?.message || e) });
   }
