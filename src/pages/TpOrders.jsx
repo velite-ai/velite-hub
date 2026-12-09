@@ -96,16 +96,20 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
   const setBatchStatus = async (o, v) => { const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Batch status updated"); if (r.ok) tpoOrders.reload(); };
   const edit = openId === "new" ? { draft: true } : openId ? { row: tpoOrders.rows.find((o) => o.id === openId) } : null;
   const clear = () => setPreset(null);
+  // a filter that is not at its normal setting is shown highlighted, so it is clear what is narrowing the list
+  const fon = (v, normal = "") => `inp inp-filter${v !== normal ? " fon" : ""}`;
+  const nOn = [q.trim() !== "", show !== "open", !!batch, !!pack, !!type, sort !== "oldest"].filter(Boolean).length;
+  const resetAll = () => { setQ(""); setShow("open"); setBatch(""); setPack(""); setType(""); setSort("oldest"); clear(); };
   return (
     <>
       <div className="qc-filters" style={{ marginBottom: 8, flexWrap: "wrap" }}>
-        <div className="rg-search" style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder="🔎 Search party, brand, quantity, approval no." /></div>
-        <select className="inp inp-filter" value={show} onChange={(e) => setShow(e.target.value)}><option value="open">Open orders</option><option value="finished">Closed orders</option><option value="all">All orders</option></select>
-        <select className="inp inp-filter" value={batch} onChange={(e) => { setBatch(e.target.value); clear(); }}><option value="">Any batch status</option>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select>
-        <select className="inp inp-filter" value={pack} onChange={(e) => { setPack(e.target.value); clear(); }}><option value="">Any packing status</option><option value="issue">Packing problems</option>{["Available", "Partial", "Not Available", "Not Added"].map((v) => <option key={v}>{v}</option>)}</select>
-        <select className="inp inp-filter" value={type} onChange={(e) => setType(e.target.value)}><option value="">Any type</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select>
-        <select className="inp inp-filter" value={sort} onChange={(e) => setSort(e.target.value)}><option value="oldest">Oldest first</option><option value="newest">Newest first</option></select>
-        <button className="btn-ghost" onClick={() => setImporting(true)}>⬆ Import CSV</button><button className="nx-new" onClick={() => setOpenId("new")}>＋ New order</button>
+        <div className={`rg-search${q.trim() ? " fon" : ""}`} style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder="🔎 Search party, brand, quantity, approval no." /></div>
+        <select className={fon(show, "open")} value={show} onChange={(e) => setShow(e.target.value)}><option value="open">Open orders</option><option value="finished">Closed orders</option><option value="all">All orders</option></select>
+        <select className={fon(batch)} value={batch} onChange={(e) => { setBatch(e.target.value); clear(); }}><option value="">Any batch status</option>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select>
+        <select className={fon(pack)} value={pack} onChange={(e) => { setPack(e.target.value); clear(); }}><option value="">Any packing status</option><option value="issue">Packing problems</option>{["Available", "Partial", "Not Available", "Not Added"].map((v) => <option key={v}>{v}</option>)}</select>
+        <select className={fon(type)} value={type} onChange={(e) => setType(e.target.value)}><option value="">Any type</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select>
+        <select className={fon(sort, "oldest")} value={sort} onChange={(e) => setSort(e.target.value)}><option value="oldest">Oldest first</option><option value="newest">Newest first</option></select>
+        {nOn > 0 && <button className="btn-ghost" style={{ borderColor: "#4f46e5", color: "#4338ca", fontWeight: 700 }} onClick={resetAll} title="Back to open orders, no filters">✕ Clear {nOn} {nOn === 1 ? "filter" : "filters"}</button>}<button className="btn-ghost" onClick={() => setImporting(true)}>⬆ Import CSV</button><button className="nx-new" onClick={() => setOpenId("new")}>＋ New order</button>
       </div>
       <div className="nx-chips">{BATCH_STATUSES.filter(([v]) => show === "open" ? v !== "Order Closed" : true).map(([v, c]) => { const n = tpoOrders.rows.filter((o) => !o.deleted_at && (show === "all" || (show === "open" ? isOpen(o) : !isOpen(o))) && o.batch_status === v).length; if (!n && batch !== v) return null; return <button key={v} className={batch === v ? "on" : ""} style={{ "--c": c }} onClick={() => { setBatch(batch === v ? "" : v); clear(); }}><i />{v}<b>{n}</b></button>; })}</div>
       {preset && Object.keys(preset).length > 0 && <div className="rg-note grey" style={{ marginBottom: 8 }}>Showing the orders you picked on the dashboard{preset.missing ? `: ${MISSING[preset.missing][0].toLowerCase()}` : preset.party ? `: ${preset.party}` : preset.ageMin != null ? ": older orders" : ""}. <button className="btn-ghost sm" onClick={clear}>Show all open orders</button></div>}
