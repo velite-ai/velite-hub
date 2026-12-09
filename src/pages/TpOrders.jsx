@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtDate, todayISO } from "../lib/dates";
@@ -6,9 +6,10 @@ import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
 import {
   ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability,
-  isOpen, dashboardOf, repeatedOrder, rateCheck, insightsOf, ageDays, MISSING,
+  isOpen, dashboardOf, repeatedOrder, insightsOf, ageDays, MISSING,
 } from "../lib/tpOrders";
 import { Thumb } from "./TpMasters";
+import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
 
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
@@ -158,6 +159,12 @@ function MatPicker({ value, names, onPick, onAdd }) {
     </div>);
 }
 
+function YesNo({ label, value, onChange }) {
+  return (
+    <Field label={label}><div className="nx-chips" style={{ margin: 0 }}>{["Yes", "No"].map((v) => <button type="button" key={v} className={value === v ? "on" : ""} style={{ "--c": v === "Yes" ? "#15803d" : "#b45309" }} onClick={() => onChange(value === v ? "" : v)}>{v}</button>)}</div></Field>
+  );
+}
+
 function OrderForm({ row, onClose }) {
   const d = useData();
   const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials, tpoDealingHands } = d;
@@ -173,6 +180,8 @@ function OrderForm({ row, onClose }) {
     mrp: row?.mrp || "", order_price: row?.order_price || "", order_value: row?.order_value ?? "", upload_url: row?.upload_url || "", order_status: row?.order_status || "New", equivalent_product_id: row?.equivalent_product_id || "",
     batch_status: row?.batch_status || "No Status", remarks: row?.remarks || "", order_type: row?.order_type || "", classification: row?.classification || "", key_ingredients: row?.key_ingredients || "",
     party_id: row?.party_id || null, product_id: row?.product_id || null, ppc_id: row?.ppc_id || null,
+    tm_registered: row?.tm_registered || "", tm_affidavit_received: row?.tm_affidavit_received || "", tm_party_informed: row?.tm_party_informed || "", tm_reason: row?.tm_reason || "",
+    tm_status: row?.tm_status || "", tm_app_no: row?.tm_app_no || "", tm_source_id: row?.tm_source_id || null,
   }));
   const saved = useMemo(() => (row ? tpoPacking.rows.filter((p) => p.order_id === row.id) : []), [tpoPacking.rows, row]);
   const [mats, setMats] = useState(() => saved.map((m) => ({ ...m, kind: kindOf(m.item_type, m.kind), by_party: !!m.by_party })));
@@ -188,7 +197,16 @@ function OrderForm({ row, onClose }) {
   const comm = useMemo(() => (f.party_id && f.product_id ? tpoCommercials.rows.filter((c) => c.is_active && c.party_id === f.party_id && c.product_id === f.product_id) : []), [tpoCommercials.rows, f.party_id, f.product_id]);
   const ppc = comm.find((c) => c.id === f.ppc_id) || (comm.length === 1 ? comm[0] : null);
   const approval = useMemo(() => tpoApprovals.rows.find((a) => a.approval_number.toLowerCase() === f.retention_approval_number.trim().toLowerCase()), [tpoApprovals.rows, f.retention_approval_number]);
-  const check = rateCheck({ order_qty: f.order_qty, order_value: nm(f.order_value) }, ppc);
+  // Trademark status comes from the Trademarks app (Third-party Brands) when the brand is listed there
+  const [tmTouched, setTmTouched] = useState(!isNew);
+  const tmHit = useMemo(() => (d.canIpr ? findTrademark(d.iprThird.rows, f.brand_name, f.company_name) : null), [d.canIpr, d.iprThird.rows, f.brand_name, f.company_name]);
+  useEffect(() => {
+    if (!tmHit) { if (d.canIpr && !d.iprThird.loading) setF((x) => (x.tm_source_id || x.tm_status ? { ...x, tm_source_id: null, tm_status: "", tm_app_no: "" } : x)); return; }
+    const sg = suggestFrom(tmHit.rec);
+    setF((x) => ({ ...x, tm_source_id: tmHit.rec.id, tm_status: tmHit.rec.status || "", tm_app_no: tmHit.rec.app_no || "",
+      ...(tmTouched ? {} : { tm_registered: sg.registered, tm_affidavit_received: x.tm_affidavit_received || sg.affidavit }) }));
+  }, [tmHit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setTm = (k, v) => { setTmTouched(true); setF((x) => ({ ...x, [k]: v })); };
   const hands = useMemo(() => tpoDealingHands.rows.filter((h) => h.is_active).map((h) => h.name), [tpoDealingHands.rows]);
 
   const pickParty = (name) => {
@@ -244,8 +262,13 @@ function OrderForm({ row, onClose }) {
     if (busy) return;
     if (!f.company_name.trim()) { toast("Enter the party (company) name.", "err"); return; }
     if (!f.brand_name.trim()) { toast("Enter the brand.", "err"); return; }
+    if (f.tm_registered === "No" && f.tm_affidavit_received === "No" && f.tm_party_informed === "No" && !f.tm_reason.trim()) { toast("Write the reason the party was not informed.", "err"); return; }
     const body = { ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, DATE_FIELDS.includes(k) ? (v || null) : typeof v === "string" ? txt(v) : v])),
       company_name: f.company_name.trim(), brand_name: f.brand_name.trim(), order_value: nm(f.order_value) ?? 0, advance_amount: nm(f.advance_amount), qty: qtyOf(f.order_qty) || null, rate_checked: f.rate_checked || "No",
+      tm_registered: f.tm_registered || null, tm_affidavit_received: f.tm_registered === "No" ? f.tm_affidavit_received || null : null,
+      tm_party_informed: f.tm_registered === "No" && f.tm_affidavit_received === "No" ? f.tm_party_informed || null : null,
+      tm_reason: f.tm_registered === "No" && f.tm_affidavit_received === "No" && f.tm_party_informed === "No" ? txt(f.tm_reason) : null,
+      tm_status: f.tm_status || null, tm_app_no: f.tm_app_no || null, tm_source_id: f.tm_source_id || null,
       order_status: f.order_status, batch_status: f.batch_status, actual_order_date: actualOrderDate(f.order_date, f.advance_received_date),
       ppc_id: ppc?.id || f.ppc_id || null, default_rate_per_unit_ex_gst: ppc?.rate_per_unit_ex_gst ?? null, default_primary_pack: ppc?.primary_pack || null, default_shipper_with_box: ppc?.shipper_with_box_name || null };
     if (isNew) {
@@ -274,7 +297,6 @@ function OrderForm({ row, onClose }) {
   };
   const T = (label, k, props = {}) => <Field label={label}><input className="form-inp" value={f[k]} onChange={set(k)} {...props} /></Field>;
   const A = (label, k, rows = 2) => <Field label={label}><textarea className="form-inp" rows={rows} value={f[k]} onChange={set(k)} /></Field>;
-  const perPiece = nm(f.order_value) && qtyOf(f.order_qty) ? nm(f.order_value) / qtyOf(f.order_qty) : null;
   const types = splitTypes(f.order_type);
   const toggleType = (t) => setF((x) => ({ ...x, order_type: joinTypes(splitTypes(x.order_type).includes(t) ? splitTypes(x.order_type).filter((y) => y !== t) : [...splitTypes(x.order_type), t]) }));
 
@@ -338,6 +360,14 @@ function OrderForm({ row, onClose }) {
           <input className="form-inp" list="tp-approvals" value={f.retention_approval_number} onChange={set("retention_approval_number")} /><datalist id="tp-approvals">{tpoApprovals.rows.filter((a) => a.is_active).map((a) => <option key={a.id} value={a.approval_number}>{a.cosmetic_name}</option>)}</datalist></Field>
         <Field label="Equivalent (Eq.) product" hint="Filled in from this product's last order."><select className="form-inp" value={f.equivalent_product_id} onChange={set("equivalent_product_id")}><option value="">—</option>{tpoEqProducts.rows.filter((e) => e.is_active !== false).map((e) => <option key={e.id} value={e.id}>{e.product_name}</option>)}</select></Field>
       </div>
+      <h4 className="tp-h">Trademark</h4>
+      {tmHit
+        ? <div className="rg-note grey" style={{ marginBottom: 8 }}>From the Trademarks app: <b>{tmHit.rec.status}</b>{tmHit.rec.app_no ? ` · application no. ${tmHit.rec.app_no}` : ""}{tmHit.rec.class_no ? ` · class ${tmHit.rec.class_no}` : ""} · {tmHit.rec.client}{tmHit.how === "close" ? <i> (closest match: {tmHit.rec.brand})</i> : null}{tmHit.rec.undertaking_name ? " · responsibility affidavit is on file" : ""}.</div>
+        : <div className="rg-note amber" style={{ marginBottom: 8 }}>{!d.canIpr ? "You do not have access to the Trademarks app, so answer by hand." : f.tm_status ? `Last known status: ${f.tm_status}.` : "This brand is not in the Trademarks app (Third-party Brands). Answer by hand, or add it there."}</div>}
+      <YesNo label="Trademark registered?" value={f.tm_registered} onChange={(v) => setTm("tm_registered", v)} />
+      {f.tm_registered === "No" && <YesNo label="Trademark responsibility affidavit received?" value={f.tm_affidavit_received} onChange={(v) => setTm("tm_affidavit_received", v)} />}
+      {f.tm_registered === "No" && f.tm_affidavit_received === "No" && <YesNo label="Informed the party to share it?" value={f.tm_party_informed} onChange={(v) => setTm("tm_party_informed", v)} />}
+      {f.tm_registered === "No" && f.tm_affidavit_received === "No" && f.tm_party_informed === "No" && A("Reason (why the party was not informed)", "tm_reason")}
       {A("Remarks", "remarks")}
       <h4 className="tp-h">Dispatch</h4>
       <div className="form-grid">{T("Expected dispatch date", "expected_dispatch_date", { type: "date" })}<Field label="Remarks on dispatch"><input className="form-inp" value={f.dispatch_remarks} onChange={set("dispatch_remarks")} /></Field></div>
@@ -345,27 +375,6 @@ function OrderForm({ row, onClose }) {
       <div className="small-muted" style={{ marginBottom: 6 }}>Filled in from the party. Change it for this order if needed.</div>
       <div className="form-grid">{T("Email", "email_address")}{T("Contact no.", "contact_no")}{T("Delivery type", "delivery_type")}{T("Dispatch through", "dispatch_through")}</div>
       {A("Billing address", "billing_address")}{A("Delivery address", "delivery_address")}{T("Customer care info", "customer_care_info")}
-      <details className="tp-more" style={{ marginTop: 12 }}>
-        <summary><b>More details</b> <span className="small-muted">(order value, price note, GST, composition, status…)</span></summary>
-        <div className="form-grid" style={{ marginTop: 8 }}>
-          <Field label="Actual order date" hint="The advance date; without an advance, the order date."><input className="form-inp" value={actualOrderDate(f.order_date, f.advance_received_date) || ""} disabled /></Field>
-          {T("Order value (₹)", "order_value", { inputMode: "decimal" })}{T("Order price (note)", "order_price")}
-          <Field label="Rate approved"><select className="form-inp" value={f.rate_checked} onChange={set("rate_checked")}><option>No</option><option>Yes</option></select></Field>
-          {T("Classification", "classification")}{T("Key ingredients (comma separated)", "key_ingredients")}{T("GST no.", "gst_no")}
-        </div>
-      {ppc && <div className="rg-note grey" style={{ marginBottom: 8 }}>Agreed terms: <b>₹{ppc.rate_per_unit_ex_gst ?? "?"}</b> per piece ex GST ({ppc.gst_percent}% GST){ppc.primary_pack ? ` · ${ppc.primary_pack}` : ""}{ppc.shipper_with_box_name ? ` · box: ${ppc.shipper_with_box_name}` : ""}.
-        {check.state === "ok" && <b style={{ color: "#15803d" }}> The order value matches.</b>}{check.state === "differs" && <b style={{ color: "#b45309" }}> The order value ({inr(nm(f.order_value))}) differs from the agreed {inr(check.agreed.valueExGst)} ex GST / {inr(check.agreed.valueInclGst)} with GST.</b>}</div>}
-      {!ppc && f.party_id && f.product_id && comm.length > 1 && <div className="rg-note amber" style={{ marginBottom: 8 }}>This party has {comm.length} agreed rates for this product. <select className="form-inp" style={{ maxWidth: 260 }} value={f.ppc_id || ""} onChange={set("ppc_id")}><option value="">Choose…</option>{comm.map((c) => <option key={c.id} value={c.id}>₹{c.rate_per_unit_ex_gst ?? "?"} · {c.source_list || ""} {c.primary_pack || ""}</option>)}</select></div>}
-      {perPiece != null && <div className="small-muted" style={{ marginTop: -6, marginBottom: 8 }}>That is about ₹{perPiece.toFixed(2)} per piece.</div>}
-        {approval?.ingredients_list && <details className="tp-ing"><summary>Ingredients of {approval.approval_number}</summary><div>{approval.ingredients_list}</div>
-          <button className="btn-ghost sm" onClick={() => setF((x) => ({ ...x, composition: x.composition || approval.ingredients_list }))}>Use as composition</button></details>}
-        {A("Composition", "composition")}{A("Instruction", "instruction")}
-        <div className="form-grid">
-          <Field label="Order status"><select className="form-inp" value={f.order_status} onChange={set("order_status")}>{ORDER_STATUSES.map((v) => <option key={v}>{v}</option>)}</select></Field>
-          <Field label="Batch status"><select className="form-inp" value={f.batch_status} onChange={set("batch_status")}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
-          {T("Order file link", "upload_url")}
-        </div>
-      </details>
       {dialog}
     </Modal>
   );
