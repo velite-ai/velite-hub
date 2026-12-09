@@ -10,7 +10,14 @@ test("exact match, ignoring case and spacing", () => { assert.equal(findTrademar
 test("two marks with the same name: the client that matches the party wins", () => { assert.equal(findTrademark(rows, "ANAMOIST", "Other Co")?.rec.id, 3); });
 test("order brand carries a variant: close match needs the client to agree", () => {
   assert.equal(findTrademark(rows, "EPIFLORA DARK SPOT CORRECTION SERUM 30ML", "Saion International")?.how, "close");
-  assert.equal(findTrademark(rows, "EPIFLORA DARK SPOT CORRECTION SERUM 30ML", "Someone Else"), null);
+  const odd = findTrademark(rows, "EPIFLORA DARK SPOT CORRECTION SERUM 30ML", "Someone Else"); // one client owns the mark: accepted, flagged
+  assert.equal(odd.rec.id, 2); assert.equal(odd.clientDiffers, true);
+});
+test("spelling of the party differs from the client on record", () => {
+  const r = [{ id: 9, client: "HAUTEUR COSMECEUTICALS OPC P.LTD", brand: "CAPIROOT", status: "Registered" }];
+  const m = findTrademark(r, "CAPIROOT SHAMPOO", "DERMEDA (DR UDAY SHANKAR)/ HAUTER COSMOCEUTICALS");
+  assert.equal(m.rec.id, 9); assert.equal(m.clientDiffers, true);
+  assert.equal(findTrademark([{ id: 1, client: "A", brand: "ZINC" , status: "Registered"}], "ZINC GEL", "B"), null); // short mark: not distinctive
 });
 test("deleted and unknown marks are ignored", () => { assert.equal(findTrademark(rows, "GONE", "X"), null); assert.equal(findTrademark(rows, "NOPE", "X"), null); });
 test("suggestions", () => {
