@@ -25,3 +25,13 @@ do $$ declare t text; begin
   end loop;
 end $$;
 create trigger tpo_product_formula_stamp before insert or update on public.tpo_product_formula for each row execute function public.tpo_stamp();
+
+-- v1b: the BOM's approval numbers and the formula each is linked to
+create table if not exists public.bom_approvals (
+  approval_no text primary key, entity text, cosmetic_name text, product_name text, category text, formula_code text, synced_at timestamptz not null default now());
+alter table public.bom_approvals enable row level security;
+create policy bom_approvals_read on public.bom_approvals for select using (public.hub_can_tpo());
+create policy bom_approvals_ins on public.bom_approvals for insert with check (public.hub_can_tpo());
+create policy bom_approvals_upd on public.bom_approvals for update using (public.hub_can_tpo()) with check (public.hub_can_tpo());
+create policy bom_approvals_del on public.bom_approvals for delete using (public.hub_can_tpo());
+alter table public.bom_sync_log add column if not exists approvals int;
