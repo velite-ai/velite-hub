@@ -61,9 +61,9 @@ export default function Npd() {
               <tr key={p.id} className="clickable" onClick={() => open(p.id)}><td className="mono">{p.code}</td><td><b>{p.product_name || p.brand_name}</b>{p.confidential && " 🔒"}</td><td>{p.client_name || "—"}</td><td>{TYPE_LABEL[p.project_type] || "—"}</td><td>{stageChip(p)}</td>
                 <td><span className={`nx-prio ${p.priority}`}>{p.priority}</span></td><td>{String(p.status || "").replace(/_/g, " ")}</td><td>{p.target_launch_date ? fmtDate(p.target_launch_date) : "—"}</td><td className={stuck ? "npd-red" : ""}>{idle == null ? "—" : idle === 0 ? "today" : `${idle} days ago`}</td></tr>); })}</tbody></table></div>)
       ) : (
-        <div className="npd-scroll"><div className="nx-board">{STAGES8.map((st) => {
+        <div className="npd-scroll"><div className="nx-board">{STAGES8.map((st, i) => {
           const list = rows.filter((p) => stageKey(p) === st.k).sort((a, b) => (isStuck(b, touched[b.id] || [], today) ? 1 : 0) - (isStuck(a, touched[a.id] || [], today) ? 1 : 0) || (a.target_launch_date || "9999").localeCompare(b.target_launch_date || "9999"));
-          return <div key={st.k} className="nx-col" style={{ "--c": st.color, "--s": st.soft }}><h4><span>{st.label}</span><i>{list.length}</i></h4><div className="npd-hint">{st.hint}</div>{list.length === 0 ? <div className="small-muted" style={{ padding: 6 }}>Nothing here</div> : list.map(card)}</div>;
+          return <div key={st.k} className="nx-col" style={{ "--c": st.color, "--s": st.soft }}><h4><span><em className="nx-no">{i + 1}</em>{st.label}</span><i>{list.length}</i></h4><div className="npd-hint">{st.hint}</div>{list.length === 0 ? <div className="small-muted" style={{ padding: 6 }}>Nothing here</div> : list.map(card)}</div>;
         })}</div></div>)}
     </>
   );
