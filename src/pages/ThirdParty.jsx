@@ -5,6 +5,7 @@ import { dashboardOf } from "../lib/tpOrders";
 import { Dashboard, Orders } from "./TpOrders";
 import { Parties, Products, Commercials, Approvals, EqProducts, VeliteProducts, PackingMaterials } from "./TpMasters";
 import Analytics from "./TpAnalytics";
+import TpBom from "./TpBom";
 
 // Third-party orders: orders of the third-party parties (replaces the Emergent "Velite Order Tracker"), with their parties, products, agreed rates and approvals.
 export default function ThirdParty() {
@@ -12,8 +13,8 @@ export default function ThirdParty() {
   const [view, setView] = useState("dashboard"); const [preset, setPreset] = useState(null); const [openId, setOpenId] = useState(null);
   const d = dashboardOf(tpoOrders.rows.filter((o) => !o.deleted_at), todayISO());
   const on = (r) => r.rows.filter((x) => x.is_active).length;
-  const NAV = [["dashboard", "🏠", "Dashboard"], ["orders", "📋", "Orders", d.open.length], ["_m", "Masters"], ["parties", "🤝", "Parties", on(tpoParties)], ["products", "🧴", "Products", on(tpoProducts)], ["eq", "🔁", "Eq. Products", on(tpoEqProducts)], ["velite", "🏭", "Velite Products", on(tpoVeliteProducts)], ["commercials", "💰", "Agreed rates", on(tpoCommercials)], ["approvals", "📑", "Approvals", on(tpoApprovals)], ["packmat", "📦", "Packing Materials", on(tpoPackingMaterials)], ["_r", "Reports"], ["analytics", "📊", "Analytics"]];
-  const SUB = { dashboard: "Overview of your orders and packing status", orders: "Every order, with its batch and packing status", parties: "The third-party parties", products: "Their products", eq: "Equivalent (Eq.) products an order can be matched to", velite: "Velite's own products", packmat: "Packing materials you buy and their stock", commercials: "Rates agreed with each party", approvals: "Retention approvals", analytics: "Categories, packing shortage, approvals and quiet parties" };
+  const NAV = [["dashboard", "🏠", "Dashboard"], ["orders", "📋", "Orders", d.open.length], ["_m", "Masters"], ["parties", "🤝", "Parties", on(tpoParties)], ["products", "🧴", "Products", on(tpoProducts)], ["eq", "🔁", "Eq. Products", on(tpoEqProducts)], ["velite", "🏭", "Velite Products", on(tpoVeliteProducts)], ["commercials", "💰", "Agreed rates", on(tpoCommercials)], ["approvals", "📑", "Approvals", on(tpoApprovals)], ["packmat", "📦", "Packing Materials", on(tpoPackingMaterials)], ["_r", "Reports"], ["bom", "🧪", "Raw material needed"], ["analytics", "📊", "Analytics"]];
+  const SUB = { dashboard: "Overview of your orders and packing status", orders: "Every order, with its batch and packing status", parties: "The third-party parties", products: "Their products", eq: "Equivalent (Eq.) products an order can be matched to", velite: "Velite's own products", packmat: "Packing materials you buy and their stock", commercials: "Rates agreed with each party", approvals: "Retention approvals", bom: "Exact raw and packing material for the pending orders, from the BOM formulas", analytics: "Categories, packing shortage, approvals and quiet parties" };
   const goOrders = (filter) => { setPreset(filter); setView("orders"); setOpenId(null); };
   const go = (k) => { setView(k); setPreset(null); setOpenId(null); };
   return (
@@ -29,6 +30,7 @@ export default function ThirdParty() {
         {tpoOrders.loading ? <div className="loading">Loading…</div>
           : view === "dashboard" ? <Dashboard openOrder={(o) => { setView("orders"); setOpenId(o.id); }} goOrders={goOrders} />
           : view === "orders" ? <Orders preset={preset} setPreset={setPreset} openId={openId} setOpenId={setOpenId} />
+          : view === "bom" ? <TpBom />
           : view === "analytics" ? <Analytics openOrder={(o) => { setView("orders"); setPreset(null); setOpenId(o.id); }} />
           : view === "parties" ? <Parties /> : view === "products" ? <Products /> : view === "eq" ? <EqProducts /> : view === "velite" ? <VeliteProducts /> : view === "packmat" ? <PackingMaterials /> : view === "commercials" ? <Commercials /> : <Approvals />}
       </div>

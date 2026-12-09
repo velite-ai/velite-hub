@@ -10,7 +10,8 @@ export const ORDER_TYPES = ["Cosmetics", "Drugs", "Export Orders"];
 export const PACK_ITEMS = ["Labels", "Cartons", "Tubes", "Bottles", "Pumps/Droppers", "Inserts"];
 
 export const normName = (s) => String(s ?? "").toUpperCase().replace(/(\d)\s*(GMS?|GRAMS?)\b/g, "$1G").replace(/[^A-Z0-9]/g, "");
-export const qtyOf = (s) => { const d = String(s ?? "").replace(/[^0-9]/g, ""); return d ? Number(d) : 0; };
+// "3100 + 1434" is 4534 (the old version glued the digits together)
+export const qtyOf = (s) => String(s ?? "").split("+").reduce((t, part) => { const d = part.replace(/[^0-9]/g, ""); return t + (d ? Number(d) : 0); }, 0);
 export const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 // "Actual order date" = the day the advance came in; without an advance, the order date
