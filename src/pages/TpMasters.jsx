@@ -151,7 +151,7 @@ export function PackingMaterials() {
     let err = data?.error || error?.message;
     if (error?.context?.json) { try { err = (await error.context.json())?.error || err; } catch { /* keep message */ } }
     if (err) { setMsg(""); toast(err, "err"); }
-    else { setMsg(`Done: ${data.items} items (${data.printed} printed, ${data.unprinted} unprinted); ${data.added} new, ${data.switched_off} switched off, ${data.left_out} not packing material.`); toast("Packing materials refreshed"); tpoPackingMaterials.reload(); }
+    else { setMsg(`Done: ${data.items} items (${data.printed} printed, ${data.unprinted} unprinted; ${data.in_stock} with stock); ${data.added} new, ${data.switched_off} switched off, ${data.left_out} not packing material.`); toast("Packing materials refreshed"); tpoPackingMaterials.reload(); }
     setBusy(false);
   };
   const F = [["material_name", "Material name"], ["material_type", "Type", ["select", MAT_TYPES]], ["print_kind", "Printed or unprinted", ["select", ["Unprinted", "Printed"]]], ["supplier", "Supplier"], ["specification", "Specification / size"], ["unit", "Unit (pcs, kg…)"], ["stock_qty", "Stock in hand", "num"], ["reorder_level", "Reorder level", "num"], ["notes", "Notes", "area"], ["is_active", "Active", "bool"]];

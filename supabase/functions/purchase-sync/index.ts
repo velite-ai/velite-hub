@@ -47,7 +47,9 @@ Deno.serve(async (req) => {
       const c = classify(it.name, it.item_type);
       if (!c) { skipped++; continue; }
       const k = cleanName(it.name).toUpperCase();
-      if (!seen.has(k)) seen.set(k, { purchase_key: k, material_name: cleanName(it.name), material_type: c.type, print_kind: c.kind, unit: it.unit || "Pcs", source: "purchase", is_active: true, synced_at: now });
+      // the same item is listed once per company: add the stock of all of them
+      if (!seen.has(k)) seen.set(k, { purchase_key: k, material_name: cleanName(it.name), material_type: c.type, print_kind: c.kind, unit: it.unit || "Pcs", stock_qty: 0, source: "purchase", is_active: true, synced_at: now });
+      seen.get(k).stock_qty += Number(it.stock || 0);
     }
     const rows = [...seen.values()];
     if (rows.length < 100) return reply(502, { error: `Only ${rows.length} packing items came through; nothing was changed.` });
@@ -60,7 +62,7 @@ Deno.serve(async (req) => {
     }
     // items that disappeared from the Purchase app are switched off (not deleted)
     const off = await db.from("tpo_packing_materials").update({ is_active: false, synced_at: now }).eq("source", "purchase").lt("synced_at", now).eq("is_active", true).select("id");
-    return reply(200, { ok: true, items: rows.length, added: Math.max(0, rows.length - before), switched_off: off.data?.length || 0, left_out: skipped, printed: rows.filter((x) => x.print_kind === "Printed").length, unprinted: rows.filter((x) => x.print_kind === "Unprinted").length });
+    return reply(200, { ok: true, items: rows.length, added: Math.max(0, rows.length - before), switched_off: off.data?.length || 0, left_out: skipped, in_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Printed").length, unin_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Unprinted").length });
   } catch (e) {
     return reply(500, { error: String((e as Error)?.message || e) });
   }
