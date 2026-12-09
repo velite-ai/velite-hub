@@ -139,15 +139,15 @@ export function VeliteProducts() {
   </>);
 }
 
-const MAT_TYPES = ["Label", "Carton", "Tube", "Bottle", "Pump / Dropper", "Insert", "Shipper", "Other"];
+const MAT_TYPES = ["Label", "Carton", "Tube", "Bottle", "Jar", "Cap", "Pump / Dropper", "Tray", "Insert", "Hologram", "Shipper", "Other"];
 export function PackingMaterials() {
   const { tpoPackingMaterials, tpoPacking } = useData(); const [edit, setEdit] = useState(null);
   const used = useMemo(() => { const m = {}; tpoPacking.rows.forEach((p) => { const k = String(p.item_type || "").toLowerCase(); m[k] = (m[k] || 0) + 1; }); return m; }, [tpoPacking.rows]);
-  const F = [["material_name", "Material name"], ["material_type", "Type", ["select", MAT_TYPES]], ["supplier", "Supplier"], ["specification", "Specification / size"], ["unit", "Unit (pcs, kg…)"], ["stock_qty", "Stock in hand", "num"], ["reorder_level", "Reorder level", "num"], ["notes", "Notes", "area"], ["is_active", "Active", "bool"]];
+  const F = [["material_name", "Material name"], ["material_type", "Type", ["select", MAT_TYPES]], ["print_kind", "Printed or unprinted", ["select", ["Unprinted", "Printed"]]], ["supplier", "Supplier"], ["specification", "Specification / size"], ["unit", "Unit (pcs, kg…)"], ["stock_qty", "Stock in hand", "num"], ["reorder_level", "Reorder level", "num"], ["notes", "Notes", "area"], ["is_active", "Active", "bool"]];
   return (<>
     <List heading="packing materials" rows={tpoPackingMaterials.rows} total={tpoPackingMaterials.rows.length} search={(r) => `${r.material_name} ${r.material_type} ${r.supplier}`} onAdd={() => setEdit({})} onEdit={setEdit}
       note="Packing materials you buy. Names added here are offered when you add packing material to an order."
-      cols={[["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => used[String(r.material_name).toLowerCase()] || 0]]} />
+      cols={[["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => used[String(r.material_name).toLowerCase()] || 0]]} />
     {edit && <Editor title={edit.id ? edit.material_name : "New packing material"} table="tpo_packing_materials" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoPackingMaterials.reload} validate={(f) => (!String(f.material_name).trim() ? "Enter the material name." : null)} />}
   </>);
 }
