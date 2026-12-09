@@ -35,6 +35,38 @@ export function suggest(brand, pack, formulas, n = 5) {
 // one product's best guess is safe to pre-select only when it is clearly ahead
 export const confident = (s) => s.length > 0 && s[0].score >= 0.8 && s[0].sizeOk && (s.length === 1 || s[0].score - s[1].score >= 0.1);
 
+// "RVH- 117", "RVH-117" and "rvh 117" are the same approval
+export const normAp = (s) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+// a formula's name without its pack size, so the same product in another size can be found
+const baseKey = (name) => tokens(name).sort().join(" ");
+
+// What the order's approval number says about the formula: the approval's linked formula, or its pack-size sibling.
+// group.approvals = approval numbers on the group's orders; approvals = BOM approvals [{approval_no, formula_code, product_name}]
+export function approvalHint(group, approvals, formulas) {
+  const byNo = new Map(approvals.map((a) => [normAp(a.approval_no), a])), F = new Map(formulas.map((f) => [f.code, f]));
+  const sz = sizeOf(group.pack) ?? sizeOf(group.brand);
+  let first = null;
+  for (const no of group.approvals || []) {
+    const a = byNo.get(normAp(no)); if (!a) continue;
+    const names = String(a.product_name ?? "").replace(/\s+/g, " ").trim();
+    first = first || { approvalNo: a.approval_no, names, code: null };
+    const linked = a.formula_code && F.get(a.formula_code); if (!linked) continue;
+    const fs = (f) => Number(f.fill_ml) || sizeOf(f.name);
+    if (sz != null && fs(linked) != null && Math.abs(fs(linked) - sz) < 0.01) return { approvalNo: a.approval_no, names, code: linked.code, name: linked.name, sizeOk: true };
+    const sib = sz == null ? null : formulas.find((f) => baseKey(f.name) === baseKey(linked.name) && fs(f) != null && Math.abs(fs(f) - sz) < 0.01);
+    if (sib) return { approvalNo: a.approval_no, names, code: sib.code, name: sib.name, sizeOk: true, via: linked.code };
+    return { approvalNo: a.approval_no, names, code: linked.code, name: linked.name, sizeOk: sz == null };
+  }
+  return first;
+}
+// The chosen formula disagrees with what the approval says (a different product, or the right product in the wrong size)
+export function disagrees(hint, chosenCode, formulas) {
+  if (!hint?.code || !chosenCode || hint.code === chosenCode) return false;
+  const c = formulas.find((f) => f.code === chosenCode), h = formulas.find((f) => f.code === hint.code);
+  if (!c || !h) return false;
+  return hint.sizeOk || baseKey(c.name) !== baseKey(h.name);
+}
+
 const r3 = (x) => Math.round(x * 1000) / 1000;
 
 // lines: [{ key, brand, pack, qty, orders:[order ids] }] already grouped by product; map: product_key -> formula code
@@ -67,7 +99,8 @@ export function groupOrders(orders) {
   const m = new Map();
   for (const o of orders) {
     const key = keyOf(o.brand_name, o.pack_size);
-    const g = m.get(key) || { key, brand: String(o.brand_name ?? "").trim(), pack: o.pack_size || "", label: `${String(o.brand_name ?? "").trim()}${o.pack_size ? " · " + o.pack_size : ""}`, qty: 0, orders: [], noQty: 0 };
+    const g = m.get(key) || { key, brand: String(o.brand_name ?? "").trim(), pack: o.pack_size || "", label: `${String(o.brand_name ?? "").trim()}${o.pack_size ? " · " + o.pack_size : ""}`, qty: 0, orders: [], noQty: 0, approvals: [] };
+    const ap = String(o.retention_approval_number ?? "").trim(); if (ap && !g.approvals.includes(ap)) g.approvals.push(ap);
     const q = parseQty(o.order_qty); g.qty += q; if (!q) g.noQty++; g.orders.push(o.id); m.set(key, g);
   }
   return [...m.values()].sort((a, b) => a.label.localeCompare(b.label));

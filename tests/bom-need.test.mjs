@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { parseQty, keyOf, suggest, confident, computeNeed, groupOrders } from "../src/lib/bomNeed.js";
+import { parseQty, keyOf, suggest, confident, computeNeed, groupOrders, approvalHint, disagrees, normAp } from "../src/lib/bomNeed.js";
 import { qtyOf } from "../src/lib/tpOrders.js";
 
 // quantities
@@ -44,4 +44,18 @@ assert.equal(n.products.find((p) => p.code === "A").batches, 3);
 // grouping
 const g = groupOrders([{ id: 1, brand_name: "NIACYT SERUM", pack_size: "30ML", order_qty: "1500" }, { id: 2, brand_name: "Niacyt Serum", pack_size: "30 ML", order_qty: "500" }, { id: 3, brand_name: "NIACYT SERUM", pack_size: "10ML", order_qty: null }]);
 assert.equal(g.length, 2); assert.equal(g.find((x) => x.pack === "30ML").qty, 2000); assert.equal(g.find((x) => x.pack === "10ML").noQty, 1);
+// approvals
+assert.equal(normAp("RVH- 117"), normAp("rvh-117"));
+const AP = [{ approval_no: "RVH- 5", formula_code: "NIA30", product_name: "NIACYT SERUM\nNIAGLOW" }, { approval_no: "RVH-9", formula_code: null, product_name: "SOMETHING" }, { approval_no: "RVH-7", formula_code: "AZ30", product_name: "AZCYT" }];
+const FF = [{ code: "NIA30", name: "NIACYT SERUM 30ML", fill_ml: 30 }, { code: "NIA10", name: "NIACYT SERUM 10ML (SAMPLE)", fill_ml: 10 }, { code: "AZ30", name: "AZCYT SERUM 30ML", fill_ml: 30 }, { code: "ZZ", name: "OTHER CREAM 50GM", fill_ml: 50 }];
+const grp = (pack, approvals) => ({ brand: "NIACYT SERUM", pack, approvals });
+let h = approvalHint(grp("30ML", ["rvh-5"]), AP, FF); assert.equal(h.code, "NIA30"); assert.ok(h.sizeOk);
+h = approvalHint(grp("10ML", ["RVH-5"]), AP, FF); assert.equal(h.code, "NIA10"); assert.ok(h.sizeOk); assert.equal(h.via, "NIA30");   // same approval, other pack size
+h = approvalHint(grp("100ML", ["RVH-5"]), AP, FF); assert.equal(h.code, "NIA30"); assert.ok(!h.sizeOk);                              // no 100ML sibling
+h = approvalHint(grp("30ML", ["RVH-9"]), AP, FF); assert.equal(h.code, null); assert.equal(h.approvalNo, "RVH-9");               // approval known, no formula linked
+assert.equal(approvalHint(grp("30ML", ["RVH-404"]), AP, FF), null); assert.equal(approvalHint(grp("30ML", []), AP, FF), null);
+const hh = approvalHint(grp("10ML", ["RVH-5"]), AP, FF);
+assert.ok(!disagrees(hh, "NIA10", FF)); assert.ok(disagrees(hh, "NIA30", FF)); assert.ok(disagrees(hh, "ZZ", FF)); assert.ok(!disagrees(null, "ZZ", FF));
+assert.ok(!disagrees(approvalHint(grp("100ML", ["RVH-5"]), AP, FF), "NIA10", FF));   // right product, a size the approval cannot judge: not a conflict
+assert.deepEqual(groupOrders([{ id: 1, brand_name: "X", pack_size: "1G", order_qty: "1", retention_approval_number: " RVH-5 " }, { id: 2, brand_name: "X", pack_size: "1G", order_qty: "1", retention_approval_number: "RVH-5" }])[0].approvals, ["RVH-5"]);
 console.log("bom-need ok");

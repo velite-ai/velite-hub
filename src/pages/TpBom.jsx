@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { Empty, SearchBox } from "../components/ui";
 import { isOpen } from "../lib/tpOrders";
-import { keyOf, suggest, confident, computeNeed, groupOrders } from "../lib/bomNeed";
+import { keyOf, suggest, confident, computeNeed, groupOrders, approvalHint, disagrees } from "../lib/bomNeed";
 
 // Raw material needed for the pending third-party orders: BOM formulas (read-only copy) x ordered pieces. No wastage.
 const kg = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 });
@@ -21,6 +21,7 @@ export default function TpBom() {
   const formulas = useTable("bom_formulas", { order: "code", ascending: true });
   const rms = useTable("bom_raw_materials", { order: "name", ascending: true });
   const pms = useTable("bom_packing_items", { order: "name", ascending: true });
+  const aps = useTable("bom_approvals", { order: "approval_no", ascending: true });
   const maps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
   const log = useTable("bom_sync_log", { order: "synced_at", ascending: false });
   const [tab, setTab] = useState("need"); const [off, setOff] = useState([]);
@@ -41,8 +42,8 @@ export default function TpBom() {
       </div>
       {loading ? <div className="loading">Loading…</div>
         : empty && tab !== "data" ? <div className="nx-soon"><b>The BOM data has not been loaded yet</b><p>Open the “BOM data” tab and load the export file from the BOM app.</p><button className="nx-new" onClick={() => setTab("data")}>Go to BOM data</button></div>
-        : tab === "data" ? <Data formulas={formulas} rms={rms} pms={pms} log={log} />
-        : tab === "match" ? <Match groups={groups} map={map} maps={maps} formulas={formulas.rows} />
+        : tab === "data" ? <Data formulas={formulas} rms={rms} pms={pms} aps={aps} log={log} />
+        : tab === "match" ? <Match groups={groups} map={map} maps={maps} formulas={formulas.rows} aps={aps.rows} />
         : <Need need={need} groups={groups} statuses={statuses} off={off} setOff={setOff} unmatched={unmatched} goMatch={() => setTab("match")} nOrders={used.length} />}
     </div>
   );
@@ -87,41 +88,51 @@ function Need({ need, groups, statuses, off, setOff, unmatched, goMatch, nOrders
   </>);
 }
 
-function Match({ groups, map, maps, formulas }) {
-  const [q, setQ] = useState(""); const [onlyTodo, setOnlyTodo] = useState(true); const [busy, setBusy] = useState(false);
-  const rows = useMemo(() => groups.map((g) => ({ ...g, sug: suggest(g.brand, g.pack, formulas) })), [groups, formulas]);
-  const list = rows.filter((r) => (!onlyTodo || !map[r.key]) && (!q.trim() || r.label.toLowerCase().includes(q.trim().toLowerCase())));
+function Match({ groups, map, maps, formulas, aps }) {
+  const [q, setQ] = useState(""); const [mode, setMode] = useState("todo"); const [busy, setBusy] = useState(false);
+  const rows = useMemo(() => groups.map((g) => ({ ...g, sug: suggest(g.brand, g.pack, formulas), hint: approvalHint(g, aps, formulas) })), [groups, formulas, aps]);
+  const bad = useMemo(() => rows.filter((r) => map[r.key] && disagrees(r.hint, map[r.key], formulas)), [rows, map, formulas]);
+  const todo = rows.filter((r) => !map[r.key]).length;
+  const list = rows.filter((r) => (mode === "all" || (mode === "todo" ? !map[r.key] : bad.includes(r))) && (!q.trim() || r.label.toLowerCase().includes(q.trim().toLowerCase())));
   const save = async (g, code) => {
     const body = { product_key: g.key, brand_name: g.brand, pack_size: g.pack, formula_code: code || null };
     const r = await supabase.from("tpo_product_formula").upsert(body, { onConflict: "product_key" });
     if (r.error) toast(r.error.message, "err"); else maps.reload();
   };
-  const sure = rows.filter((r) => !map[r.key] && confident(r.sug));
+  // clear = the approval's formula in the right pack size, or one name+size match that is clearly ahead
+  const pick = (r) => (r.hint?.code && r.hint.sizeOk ? r.hint.code : confident(r.sug) ? r.sug[0].code : null);
+  const sure = rows.filter((r) => !map[r.key] && pick(r));
   const confirmAll = async () => {
     setBusy(true);
-    const r = await supabase.from("tpo_product_formula").upsert(sure.map((g) => ({ product_key: g.key, brand_name: g.brand, pack_size: g.pack, formula_code: g.sug[0].code })), { onConflict: "product_key" });
+    const r = await supabase.from("tpo_product_formula").upsert(sure.map((g) => ({ product_key: g.key, brand_name: g.brand, pack_size: g.pack, formula_code: pick(g) })), { onConflict: "product_key" });
     setBusy(false); if (r.error) toast(r.error.message, "err"); else { toast(`${sure.length} products matched`); maps.reload(); }
   };
+  const linked = aps.filter((a) => a.formula_code).length;
   return (<>
     <div className="nx-bar">
       <div className="rg-search" style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder="🔎 Search products" /></div>
-      <label className="chk"><input type="checkbox" checked={onlyTodo} onChange={(e) => setOnlyTodo(e.target.checked)} /> Only those still to match</label>
+      {[["todo", `Still to match (${todo})`], ["check", `Needs a check (${bad.length})`], ["all", "All"]].map(([k, l]) => <button key={k} className="btn-ghost sm" style={mode === k ? { fontWeight: 700, borderColor: "#4f46e5", color: "#4338ca" } : undefined} onClick={() => setMode(k)}>{l}</button>)}
       <button className="btn-primary sm" disabled={!sure.length || busy} onClick={confirmAll}>✔ Confirm {sure.length} clear matches</button>
     </div>
-    <div className="small-muted" style={{ marginBottom: 8 }}>Choose the BOM formula for each product once; it is remembered. “Clear matches” are products whose name and pack size agree with exactly one formula — check them, then confirm. If a product is not in the BOM, leave it blank.</div>
-    {list.length === 0 ? <Empty>{onlyTodo ? "Every product has a formula chosen. 🎉" : "Nothing matches."}</Empty> : (
+    <div className="small-muted" style={{ marginBottom: 8 }}>Choose the BOM formula for each product once; it is remembered. “Clear matches” are products whose approval number points to a formula in the right pack size, or whose name and pack size agree with exactly one formula — check them, then confirm. “Needs a check” lists products whose chosen formula disagrees with their approval number. {aps.length ? `${linked} of ${aps.length} BOM approvals have a formula linked.` : "The BOM approvals have not been loaded yet — load a new export on the BOM data tab."}</div>
+    {list.length === 0 ? <Empty>{mode === "todo" ? "Every product has a formula chosen. 🎉" : mode === "check" ? "No chosen formula disagrees with its approval number." : "Nothing matches."}</Empty> : (
       <div className="table-wrap"><table className="tbl nx-tbl"><thead><tr><th>Order product</th><th style={{ textAlign: "right" }}>Pending pcs</th><th>BOM formula</th><th>Best guess</th></tr></thead>
-        <tbody>{list.map((r) => { const cur = map[r.key] || ""; const known = formulas.find((f) => f.code === cur); return (
-          <tr key={r.key}><td><b>{r.brand}</b><small style={{ color: "#64748b" }}> · {r.pack || "no size"}</small></td><td style={{ textAlign: "right" }}>{r.qty.toLocaleString("en-IN")}</td>
+        <tbody>{list.map((r) => { const cur = map[r.key] || ""; const known = formulas.find((f) => f.code === cur); const wrong = cur && disagrees(r.hint, cur, formulas); return (
+          <tr key={r.key} style={wrong ? { background: "#fef2f2" } : undefined}><td><b>{r.brand}</b><small style={{ color: "#64748b" }}> · {r.pack || "no size"}</small>
+            {r.hint && <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>Approval <b>{r.hint.approvalNo}</b>{r.hint.names ? <> · covers {r.hint.names.slice(0, 110)}{r.hint.names.length > 110 ? "…" : ""}</> : null}{!r.hint.code && <em style={{ color: "#94a3b8" }}> · no formula linked in the BOM</em>}</div>}</td>
+            <td style={{ textAlign: "right" }}>{r.qty.toLocaleString("en-IN")}</td>
             <td><select className="form-inp" style={{ minWidth: 300 }} value={cur} onChange={(e) => save(r, e.target.value)}><option value="">— not chosen —</option>
-              {r.sug.length > 0 && <optgroup label="Suggested">{r.sug.map((s) => <option key={"s" + s.code} value={s.code}>{s.name} ({s.code}){s.validated ? " ✔" : ""}</option>)}</optgroup>}
+              {(r.hint?.code || r.sug.length > 0) && <optgroup label="Suggested">{r.hint?.code && <option value={r.hint.code}>{r.hint.name} ({r.hint.code}) — from approval</option>}{r.sug.filter((s) => s.code !== r.hint?.code).map((s) => <option key={"s" + s.code} value={s.code}>{s.name} ({s.code}){s.validated ? " ✔" : ""}</option>)}</optgroup>}
               <optgroup label="All formulas">{formulas.map((f) => <option key={f.code} value={f.code}>{f.name} ({f.code})</option>)}</optgroup></select>
               {known && <> <Badge ok={!!known.validated_at} /></>}</td>
-            <td>{!cur && r.sug[0] ? <button className="btn-ghost sm" onClick={() => save(r, r.sug[0].code)} title="Use this formula">{r.sug[0].name} · {Math.round(r.sug[0].score * 100)}%</button> : <span className="small-muted">{cur ? "chosen" : "no similar formula"}</span>}</td></tr>); })}</tbody></table></div>)}
+            <td>{wrong ? <button className="btn-ghost sm" style={{ color: "#b91c1c", borderColor: "#fca5a5" }} onClick={() => save(r, r.hint.code)} title="Use the formula the approval points to">⚠ Approval says {r.hint.name} — use it</button>
+              : !cur && r.hint?.code ? <button className="btn-ghost sm" onClick={() => save(r, r.hint.code)} title="The formula linked to this approval">From approval: {r.hint.name}{r.hint.sizeOk ? "" : " (other size!)"}</button>
+              : !cur && r.sug[0] ? <button className="btn-ghost sm" onClick={() => save(r, r.sug[0].code)} title="Use this formula">{r.sug[0].name} · {Math.round(r.sug[0].score * 100)}%</button>
+              : <span className="small-muted">{cur ? (r.hint?.code ? "agrees with approval" : "chosen") : "no similar formula"}</span>}</td></tr>); })}</tbody></table></div>)}
   </>);
 }
 
-function Data({ formulas, rms, pms, log }) {
+function Data({ formulas, rms, pms, aps, log }) {
   const { me } = useData();
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState("");
   const last = log.rows[0];
@@ -134,15 +145,16 @@ function Data({ formulas, rms, pms, log }) {
       const F = d.formulas.map((f) => ({ code: f.code, name: f.name, brand: f.brand || null, fill_ml: num(f.fill_ml), fill_unit: f.fill_unit || null, batch_kg: num(f.batch_kg) ?? 100, batch_pcs: num(f.batch_pcs), ingredients: f.ingredients || [], packing: f.packing || [], wastage_pct: num(f.wastage_pct), version: f.version ?? null, validated_at: f.validated_at || null, validated_by: f.validated_by || null, validated_version: f.validated_version ?? null, bom_updated_at: f.updated_at || null, synced_at: new Date().toISOString() }));
       const R = d.raw_materials.map((x) => ({ id: x.id, name: x.name, inci: x.inci || null, fn: x.fn || null, phase: x.phase || null, current_rate: num(x.current_rate), moq: num(x.moq), synced_at: new Date().toISOString() }));
       const P = (d.packing_materials || []).map((x) => ({ id: x.id, name: x.name, category: x.category || null, unit: x.unit || null, current_rate: num(x.current_rate), moq: num(x.moq), synced_at: new Date().toISOString() }));
-      for (const [table, rows, key] of [["bom_raw_materials", R, "id"], ["bom_packing_items", P, "id"], ["bom_formulas", F, "code"]]) {
+      const A = (d.approvals || []).map((x) => ({ approval_no: x.approval_no, entity: x.entity || null, cosmetic_name: x.cosmetic_name || null, product_name: x.product_name || null, category: x.category || null, formula_code: x.formula_code || null, synced_at: new Date().toISOString() }));
+      for (const [table, rows, key] of [["bom_raw_materials", R, "id"], ["bom_packing_items", P, "id"], ["bom_formulas", F, "code"], ["bom_approvals", A, "approval_no"]]) {
         for (let i = 0; i < rows.length; i += 100) {
           setMsg(`Saving ${table.replace("bom_", "").replace("_", " ")} ${Math.min(i + 100, rows.length)} of ${rows.length}…`);
           const r = await supabase.from(table).upsert(rows.slice(i, i + 100), { onConflict: key }); if (r.error) throw new Error(r.error.message);
         }
       }
-      await supabase.from("bom_sync_log").insert({ by_name: me?.full_name || null, exported_at: d.exported_at || null, formulas: F.length, raw_materials: R.length, packing_items: P.length });
-      setMsg(`Done: ${F.length} formulas, ${R.length} raw materials, ${P.length} packing items.`); toast("BOM data loaded");
-      formulas.reload(); rms.reload(); pms.reload(); log.reload();
+      await supabase.from("bom_sync_log").insert({ by_name: me?.full_name || null, exported_at: d.exported_at || null, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length });
+      setMsg(`Done: ${F.length} formulas, ${R.length} raw materials, ${P.length} packing items${A.length ? `, ${A.length} approvals (${A.filter((x) => x.formula_code).length} linked to a formula)` : " — no approvals in this file, download a new export"}.`); toast("BOM data loaded");
+      formulas.reload(); rms.reload(); pms.reload(); aps.reload(); log.reload();
     } catch (e) { setMsg(""); toast(e.message || "Could not read the file", "err"); }
     setBusy(false);
   };
@@ -152,7 +164,7 @@ function Data({ formulas, rms, pms, log }) {
       <h3>BOM data <small>a read-only copy of the BOM app (bom.velite.in)</small></h3>
       <div className="nx-facts">
         <div><small>Formulas</small><b>{formulas.rows.length}</b></div><div><small>Validated</small><b>{validated}</b></div>
-        <div><small>Raw materials</small><b>{rms.rows.length}</b></div><div><small>Packing items</small><b>{pms.rows.length}</b></div>
+        <div><small>Raw materials</small><b>{rms.rows.length}</b></div><div><small>Packing items</small><b>{pms.rows.length}</b></div><div><small>Approvals</small><b>{aps.rows.length}</b><small>{aps.rows.filter((a) => a.formula_code).length} linked to a formula</small></div>
         <div><small>Last loaded</small><b>{last ? new Date(last.synced_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "never"}</b>{last?.by_name && <small>by {last.by_name}</small>}</div>
       </div>
       <p>To refresh the formulas and rates, download the export file from the BOM app and choose it here. Nothing in the BOM app is changed.</p>
