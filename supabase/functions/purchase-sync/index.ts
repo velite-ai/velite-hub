@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
         try {
           const img = await fetch(p.url);
           const type = (img.headers.get("content-type") || "").split(";")[0];
-          if (!img.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type)) { failed++; continue; }
+          if (!img.ok || !/^image\/(jpeg|png|webp|gif|avif)$/.test(type)) { failed++; continue; }
           const buf = new Uint8Array(await img.arrayBuffer());
           if (buf.length > 5 * 1024 * 1024) { failed++; continue; }
           const h = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(p.key)))).map((b) => b.toString(16).padStart(2, "0")).join("");
