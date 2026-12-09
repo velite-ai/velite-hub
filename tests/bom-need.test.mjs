@@ -59,3 +59,16 @@ assert.ok(!disagrees(hh, "NIA10", FF)); assert.ok(disagrees(hh, "NIA30", FF)); a
 assert.ok(!disagrees(approvalHint(grp("100ML", ["RVH-5"]), AP, FF), "NIA10", FF));   // right product, a size the approval cannot judge: not a conflict
 assert.deepEqual(groupOrders([{ id: 1, brand_name: "X", pack_size: "1G", order_qty: "1", retention_approval_number: " RVH-5 " }, { id: 2, brand_name: "X", pack_size: "1G", order_qty: "1", retention_approval_number: "RVH-5" }])[0].approvals, ["RVH-5"]);
 console.log("bom-need ok");
+
+// spacing-tolerant matching and the formula search
+{
+  const { suggest: sg, findFormulas: ff, reconcile: rc } = await import("../src/lib/bomNeed.js");
+  const F = [{ code: "UVOIDNANOGEL", name: "UVOID NANO GEL -50 50GM", fill_ml: 50 }, { code: "UVP", name: "UV PRIME NANOGEL SUNSCREEN 50GM", fill_ml: 50 }];
+  const s = sg("UVPRIME NANO GEL", "50G", F);
+  assert.equal(s[0].code, "UVP");
+  assert.ok(s[0].score > s[1].score);
+  assert.deepEqual(rc(["UV", "PRIME", "X"], ["UVPRIME", "X"]), ["UVPRIME", "X"]);
+  assert.deepEqual(ff("uv prime", F).map((f) => f.code), ["UVP"]);
+  assert.deepEqual(ff("uvprime", F).map((f) => f.code), ["UVP"]);
+  assert.deepEqual(ff("", F), []);
+}

@@ -13,15 +13,30 @@ export function tokens(s) {
   return String(s ?? "").toUpperCase().replace(/®|™/g, "").replace(/FACEWASH/g, "FACE WASH").replace(/\bFW\b/g, "FACE WASH")
     .replace(/[^A-Z0-9.]+/g, " ").split(" ").filter((t) => t && !STOP.has(t) && !SIZE.test(t) && t !== "SPF");
 }
+// "UV PRIME" and "UVPRIME", "NANO GEL" and "NANOGEL": join neighbouring words of one side when the other side has them as one word
+export function reconcile(a, b) {
+  const bs = new Set(b), out = [];
+  for (let i = 0; i < a.length; i++) {
+    if (i + 1 < a.length && !bs.has(a[i]) && bs.has(a[i] + a[i + 1])) { out.push(a[i] + a[i + 1]); i++; } else out.push(a[i]);
+  }
+  return out;
+}
+// formulas whose name or code contains what was typed (spaces and punctuation ignored); used by the formula search box
+export const squash = (s) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+export function findFormulas(q, formulas, n = 30) {
+  const w = String(q ?? "").toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean); if (!w.length) return [];
+  return formulas.filter((f) => { const h = squash(f.name + f.code); return w.every((x) => h.includes(x)); }).slice(0, n);
+}
 export const sizeOf = (s) => { const m = String(s ?? "").toUpperCase().replace(/O/g, "0").match(/(\d+(?:\.\d+)?)\s*(ML|GMS?|G|GRAM)/); return m ? Number(m[1]) : null; };
 
 // Formulas that look like this order's product, best first. score 0..1 (word overlap, plus a bonus when the pack size agrees)
 export function suggest(brand, pack, formulas, n = 5) {
-  const a = new Set(tokens(brand)); if (!a.size) return [];
+  const aRaw = tokens(brand); if (!aRaw.length) return [];
   const sz = sizeOf(pack) ?? sizeOf(brand);
   const out = [];
   for (const f of formulas) {
-    const b = new Set(tokens(f.name)); if (!b.size) continue;
+    const bRaw = tokens(f.name); if (!bRaw.length) continue;
+    const a = new Set(reconcile(aRaw, bRaw)), b = new Set(reconcile(bRaw, aRaw));
     let inter = 0; a.forEach((t) => { if (b.has(t)) inter++; });
     if (!inter) continue;
     const jac = inter / (a.size + b.size - inter);
