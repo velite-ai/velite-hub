@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { photoUrl } from "../lib/photos";
+import { isOpen, BATCH_COLOR } from "../lib/tpOrders";
+import { fmtDate } from "../lib/dates";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Empty, Field, Modal, SearchBox } from "../components/ui";
@@ -147,10 +149,43 @@ export function Thumb({ path, size = 40 }) {
   return u ? <img src={u} alt="" loading="lazy" onClick={(e) => { e.stopPropagation(); window.open(u, "_blank", "noopener"); }} style={{ width: size, height: size, objectFit: "cover", borderRadius: 6, cursor: "zoom-in", background: "#eee" }} /> : <span style={{ display: "inline-block", width: size, height: size, borderRadius: 6, background: "#eee" }} />;
 }
 
+// Orders (and the products on them) that need one packing material
+function UsedOn({ mat, lines, onClose }) {
+  const [showClosed, setShowClosed] = useState(false);
+  const open = lines.filter((x) => isOpen(x.o)), closed = lines.filter((x) => !isOpen(x.o));
+  const byDate = (a, b) => String(b.o.actual_order_date || b.o.order_date || "").localeCompare(String(a.o.actual_order_date || a.o.order_date || ""));
+  const shown = [...open.sort(byDate), ...(showClosed ? closed.sort(byDate) : [])];
+  const need = open.filter((x) => !x.p.by_party).reduce((a, x) => a + Number(x.p.required_qty || 0), 0);
+  const stock = mat.stock_qty != null ? Math.max(0, Number(mat.stock_qty)) : null;
+  return (
+    <Modal title={mat.material_name} onClose={onClose} wide actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
+      <div className="small-muted" style={{ marginBottom: 8 }}>
+        Needed for <b>{open.length}</b> open order{open.length === 1 ? "" : "s"}: <b>{need.toLocaleString("en-IN")}</b> {mat.unit || "pcs"}{stock != null ? <> · In stock <b>{stock.toLocaleString("en-IN")}</b>{stock < need ? <b style={{ color: "#b91c1c" }}> · Short by {(need - stock).toLocaleString("en-IN")}</b> : <b style={{ color: "#15803d" }}> · Enough</b>}</> : null}
+      </div>
+      {shown.length === 0 ? <Empty>No open orders need this.</Empty> : (
+        <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Party</th><th>Product</th><th>Pack</th><th>Order qty</th><th>Needed</th><th>Order date</th><th>Status</th></tr></thead>
+          <tbody>{shown.map(({ o, p }) => (
+            <tr key={p.id} style={{ opacity: isOpen(o) ? 1 : 0.55 }}>
+              <td>{o.company_name || "—"}</td><td><b>{o.brand_name}</b></td><td>{o.pack_size || "—"}</td><td>{o.order_qty || "—"}</td>
+              <td>{Number(p.required_qty || 0).toLocaleString("en-IN")}{p.by_party ? <small> (by the party)</small> : null}</td>
+              <td>{fmtDate(o.actual_order_date || o.order_date) || "—"}</td>
+              <td><span className="tp-chip" style={{ background: BATCH_COLOR[o.batch_status] || "#94a3b8" }}>{isOpen(o) ? o.batch_status : o.order_status === "Cancelled" ? "Cancelled" : "Closed"}</span></td>
+            </tr>))}</tbody></table></div>)}
+      {closed.length > 0 && <div style={{ marginTop: 8 }}><button className="btn-ghost sm" onClick={() => setShowClosed(!showClosed)}>{showClosed ? "Hide" : "Show"} {closed.length} closed order{closed.length === 1 ? "" : "s"}</button></div>}
+    </Modal>
+  );
+}
+
 const MAT_TYPES = ["Label", "Carton", "Tube", "Bottle", "Jar", "Cap", "Pump", "Pump / Dropper", "Dropper", "Plug", "Tray", "Insert", "Hologram", "Sticker", "Box", "Shipper", "Other"];
 export function PackingMaterials() {
-  const { tpoPackingMaterials, tpoPacking } = useData(); const [edit, setEdit] = useState(null);
-  const used = useMemo(() => { const m = {}; tpoPacking.rows.forEach((p) => { const k = String(p.item_type || "").toLowerCase(); m[k] = (m[k] || 0) + 1; }); return m; }, [tpoPacking.rows]);
+  const { tpoPackingMaterials, tpoPacking, tpoOrders } = useData(); const [edit, setEdit] = useState(null); const [usedFor, setUsedFor] = useState(null);
+  // which orders (and so which products) need each material
+  const used = useMemo(() => {
+    const ord = new Map(tpoOrders.rows.filter((o) => !o.deleted_at).map((o) => [o.id, o]));
+    const m = {};
+    tpoPacking.rows.forEach((p) => { const o = ord.get(p.order_id); if (!o) return; const k = String(p.item_type || "").toLowerCase(); (m[k] = m[k] || []).push({ o, p }); });
+    return m;
+  }, [tpoPacking.rows, tpoOrders.rows]);
   const [busy, setBusy] = useState(false); const [msg, setMsg] = useState("");
   const last = tpoPackingMaterials.rows.reduce((m, r) => (r.synced_at && r.synced_at > m ? r.synced_at : m), "");
   const refresh = async () => {
@@ -170,7 +205,8 @@ export function PackingMaterials() {
     </div>
     <List heading="packing materials" rows={tpoPackingMaterials.rows} total={tpoPackingMaterials.rows.length} search={(r) => `${r.material_name} ${r.material_type} ${r.supplier}`} onAdd={() => setEdit({})} onEdit={setEdit}
       note="Packing materials you buy. Names added here are offered when you add packing material to an order."
-      cols={[["Photo", (r) => <Thumb path={r.photo_path} />], ["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => used[String(r.material_name).toLowerCase()] || 0]]} />
+      cols={[["Photo", (r) => <Thumb path={r.photo_path} />], ["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => { const u = used[String(r.material_name).toLowerCase()] || []; const open = u.filter((x) => isOpen(x.o)).length; return u.length ? <button className="btn-ghost sm" title="Show the orders and products" onClick={(e) => { e.stopPropagation(); setUsedFor(r); }}>{open} open{u.length > open ? ` · ${u.length - open} closed` : ""}</button> : 0; }]]} />
+    {usedFor && <UsedOn mat={usedFor} lines={used[String(usedFor.material_name).toLowerCase()] || []} onClose={() => setUsedFor(null)} />}
     {edit && <Editor title={edit.id ? edit.material_name : "New packing material"} table="tpo_packing_materials" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoPackingMaterials.reload} validate={(f) => (!String(f.material_name).trim() ? "Enter the material name." : null)} />}
   </>);
 }
