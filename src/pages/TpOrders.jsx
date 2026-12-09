@@ -140,6 +140,23 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
 }
 
 const DATE_FIELDS = ["order_date", "advance_received_date", "expected_dispatch_date"];
+// Searchable chooser for packing material (the master can hold thousands of names)
+function MatPicker({ value, names, onPick, onAdd }) {
+  const [open, setOpen] = useState(false); const [q, setQ] = useState("");
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = words.length ? names.filter((n) => { const l = n.toLowerCase(); return words.every((w) => l.includes(w)); }) : names;
+  return (
+    <div style={{ position: "relative", minWidth: 220 }}>
+      <input className="form-inp" placeholder="Search material (e.g. carton krizon)…" value={open ? q : value || ""} onFocus={() => { setOpen(true); setQ(""); }} onChange={(e) => setQ(e.target.value)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
+      {open && (
+        <div style={{ position: "absolute", zIndex: 30, left: 0, right: 0, top: "100%", maxHeight: 260, overflowY: "auto", background: "var(--card, #fff)", border: "1px solid var(--line, #ccc)", borderRadius: 8, boxShadow: "0 6px 18px rgba(0,0,0,.15)" }}>
+          <div className="small-muted" style={{ padding: "4px 8px" }}>{hits.length} match{hits.length === 1 ? "" : "es"}{hits.length > 40 ? " — type more to narrow" : ""}</div>
+          {hits.slice(0, 40).map((n) => <div key={n} style={{ padding: "6px 8px", cursor: "pointer", fontWeight: n === value ? 700 : 400 }} onMouseDown={(e) => { e.preventDefault(); onPick(n); setOpen(false); }}>{n}</div>)}
+          <div style={{ padding: "6px 8px", cursor: "pointer", borderTop: "1px solid var(--line, #ddd)", color: "var(--accent, #0a7)" }} onMouseDown={(e) => { e.preventDefault(); setOpen(false); onAdd(); }}>＋ Add a new type…</div>
+        </div>)}
+    </div>);
+}
+
 function OrderForm({ row, onClose }) {
   const d = useData();
   const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials, tpoDealingHands } = d;
@@ -270,10 +287,7 @@ function OrderForm({ row, onClose }) {
         <div key={key} className="tp-mat tp-mat2">
           {m._adding
             ? <div style={{ display: "flex", gap: 6 }}><input className="form-inp" autoFocus placeholder="Name of the new material" value={m._newName || ""} onChange={(e) => setMat(key, "_newName", e.target.value)} /><button className="btn-primary sm" onClick={() => addMatType(m, kind, m._newName)}>Add</button><button className="btn-ghost sm" onClick={() => setMat(key, "_adding", false)}>Cancel</button></div>
-            : <select className="form-inp" value={m.item_type} onChange={(e) => (e.target.value === "__add" ? setMat(key, "_adding", true) : setMat(key, "item_type", e.target.value))}>
-              <option value="">Choose the type…</option>{names.map((n) => <option key={n} value={n}>{n}</option>)}
-              {m.item_type && !names.includes(m.item_type) && <option value={m.item_type}>{m.item_type} (as typed)</option>}
-              <option value="__add">＋ Add a new type…</option></select>}
+            : <MatPicker value={m.item_type} names={names} onPick={(n) => setMat(key, "item_type", n)} onAdd={() => setMat(key, "_adding", true)} />}
           <input className="form-inp" placeholder="Quantity required" inputMode="numeric" value={m.required_qty} onChange={(e) => setMat(key, "required_qty", e.target.value)} />
           <input className="form-inp" placeholder="In stock" inputMode="numeric" value={m.available_qty} onChange={(e) => setMat(key, "available_qty", e.target.value)} />
           <Chip text={st} color={PACK_COLOR[st]} />
