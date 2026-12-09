@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { Empty, SearchBox } from "../components/ui";
@@ -34,6 +34,16 @@ export default function TpBom() {
   const loading = formulas.loading || maps.loading;
   const empty = !loading && formulas.rows.length === 0;
   const unmatched = groups.filter((g) => !map[g.key]).length;
+  // copy the BOM data by itself when this page is opened and the copy is more than an hour old
+  const auto = useRef(false);
+  useEffect(() => {
+    if (auto.current || log.loading) return; auto.current = true;
+    const last = log.rows[0]?.synced_at;
+    if (last && Date.now() - new Date(last).getTime() < 60 * 60 * 1000) return;
+    supabase.functions.invoke("bom-sync", { method: "POST", body: {} }).then(({ data, error }) => {
+      if (!error && data?.ok) { formulas.reload(); rms.reload(); pms.reload(); aps.reload(); log.reload(); }
+    }).catch(() => {});
+  }, [log.loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div>
@@ -176,6 +186,16 @@ function Data({ formulas, rms, pms, aps, log }) {
     } catch (e) { setMsg(""); toast(e.message || "Could not read the file", "err"); }
     setBusy(false);
   };
+  const refresh = async () => {
+    setBusy(true); setMsg("Asking the BOM app for the latest data…");
+    const { data, error } = await supabase.functions.invoke("bom-sync", { method: "POST", body: {} });
+    let err = data?.error || error?.message;
+    if (error?.context?.json) { try { err = (await error.context.json())?.error || err; } catch { /* keep message */ } }
+    if (err) { setMsg(""); toast(err, "err"); }
+    else { setMsg(`Done: ${data.formulas} formulas, ${data.raw_materials} raw materials, ${data.packing_items} packing items, ${data.approvals} approvals (${data.linked} linked to a formula).`); toast("BOM data refreshed");
+      formulas.reload(); rms.reload(); pms.reload(); aps.reload(); log.reload(); }
+    setBusy(false);
+  };
   const validated = formulas.rows.filter((f) => f.validated_at).length;
   return (
     <div className="nx-panel">
@@ -185,8 +205,10 @@ function Data({ formulas, rms, pms, aps, log }) {
         <div><small>Raw materials</small><b>{rms.rows.length}</b></div><div><small>Packing items</small><b>{pms.rows.length}</b></div><div><small>Approvals</small><b>{aps.rows.length}</b><small>{aps.rows.filter((a) => a.formula_code).length} linked to a formula</small></div>
         <div><small>Last loaded</small><b>{last ? new Date(last.synced_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "never"}</b>{last?.by_name && <small>by {last.by_name}</small>}</div>
       </div>
-      <p>To refresh the formulas and rates, download the export file from the BOM app and choose it here. Nothing in the BOM app is changed.</p>
-      <label className="btn-primary" style={{ display: "inline-block", cursor: busy ? "wait" : "pointer", opacity: busy ? 0.6 : 1 }}>⬆ Choose BOM export file (bom-export.json)
+      <p>Hub copies the BOM data by itself when this page is opened (at most once an hour). To get a new formula or rate at once, press the button. Nothing in the BOM app is changed.</p>
+      <button className="btn-primary" disabled={busy} onClick={refresh} style={{ marginRight: 10 }}>🔄 Refresh from the BOM app now</button>
+      <span className="small-muted">If that does not work, you can still load an export file: </span>
+      <label className="btn-primary" style={{ display: "inline-block", cursor: busy ? "wait" : "pointer", opacity: busy ? 0.6 : 1 }}>⬆ Choose a BOM export file
         <input type="file" accept=".json,application/json" style={{ display: "none" }} disabled={busy} onChange={(e) => { load(e.target.files?.[0]); e.target.value = ""; }} /></label>
       {msg && <div style={{ marginTop: 10 }}>{msg}</div>}
     </div>

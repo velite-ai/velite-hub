@@ -1,0 +1,49 @@
+// Copies the BOM app's formulas, raw materials, packing items and approvals into Hub's read-only copy.
+// The BOM export key lives only in the Supabase secret BOM_EXPORT_KEY; it never reaches the browser.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+
+const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Content-Type": "application/json" };
+const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: CORS });
+const num = (v: unknown) => (v == null || v === "" ? null : Number(v));
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    const url = Deno.env.get("SUPABASE_URL")!, svc = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, anon = Deno.env.get("SUPABASE_ANON_KEY")!;
+    const key = Deno.env.get("BOM_EXPORT_KEY"), src = Deno.env.get("BOM_EXPORT_URL") || "https://bom.velite.in/api/export/bom";
+    if (!key) return reply(500, { error: "BOM_EXPORT_KEY is not set in Supabase (Edge Functions → Secrets)." });
+
+    // only people who can use Third-Party Orders may refresh
+    const auth = req.headers.get("Authorization") || "";
+    const asUser = createClient(url, anon, { global: { headers: { Authorization: auth } } });
+    const who = await asUser.auth.getUser();
+    if (who.error || !who.data.user) return reply(401, { error: "Please sign in again." });
+    const ok = await asUser.rpc("hub_can_tpo");
+    if (ok.error || ok.data !== true) return reply(403, { error: "No access to Third-Party Orders." });
+
+    const r = await fetch(src, { headers: { "x-export-key": key } });
+    if (r.status === 401 || r.status === 404) return reply(502, { error: "The BOM app refused the key. Check BOM_EXPORT_KEY in Supabase matches the one in Coolify." });
+    if (!r.ok) return reply(502, { error: `The BOM app answered ${r.status}.` });
+    const d = await r.json();
+    if (!Array.isArray(d.formulas) || !Array.isArray(d.raw_materials)) return reply(502, { error: "The BOM app sent something that is not an export." });
+
+    const now = new Date().toISOString();
+    const F = d.formulas.map((f: any) => ({ code: f.code, name: f.name, brand: f.brand || null, fill_ml: num(f.fill_ml), fill_unit: f.fill_unit || null, batch_kg: num(f.batch_kg) ?? 100, batch_pcs: num(f.batch_pcs), ingredients: f.ingredients || [], packing: f.packing || [], wastage_pct: num(f.wastage_pct), version: f.version ?? null, validated_at: f.validated_at || null, validated_by: f.validated_by || null, validated_version: f.validated_version ?? null, bom_updated_at: f.updated_at || null, synced_at: now }));
+    const R = d.raw_materials.map((x: any) => ({ id: x.id, name: x.name, inci: x.inci || null, fn: x.fn || null, phase: x.phase || null, current_rate: num(x.current_rate), moq: num(x.moq), synced_at: now }));
+    const P = (d.packing_materials || []).map((x: any) => ({ id: x.id, name: x.name, category: x.category || null, unit: x.unit || null, current_rate: num(x.current_rate), moq: num(x.moq), synced_at: now }));
+    const A = (d.approvals || []).map((x: any) => ({ approval_no: x.approval_no, entity: x.entity || null, cosmetic_name: x.cosmetic_name || null, product_name: x.product_name || null, category: x.category || null, formula_code: x.formula_code || null, synced_at: now }));
+
+    const db = createClient(url, svc);
+    for (const [table, rows, onConflict] of [["bom_raw_materials", R, "id"], ["bom_packing_items", P, "id"], ["bom_formulas", F, "code"], ["bom_approvals", A, "approval_no"]] as const) {
+      for (let i = 0; i < rows.length; i += 200) {
+        const w = await db.from(table).upsert(rows.slice(i, i + 200), { onConflict });
+        if (w.error) return reply(500, { error: `${table}: ${w.error.message}` });
+      }
+    }
+    const name = (await db.from("hub_profiles").select("full_name").eq("id", who.data.user.id).maybeSingle()).data?.full_name || null;
+    await db.from("bom_sync_log").insert({ by_name: name ? `${name} (auto)` : "auto", exported_at: d.exported_at || null, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length });
+    return reply(200, { ok: true, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length, linked: A.filter((x: any) => x.formula_code).length });
+  } catch (e) {
+    return reply(500, { error: String((e as Error)?.message || e) });
+  }
+});
