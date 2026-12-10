@@ -128,17 +128,14 @@ function Match({ groups, map, maps, formulas, aps, initialQ = "" }) {
     </div>
     <div className="small-muted" style={{ marginBottom: 8 }}>Choose the BOM formula for each product once; it is remembered. “Clear matches” are products whose approval number points to a formula in the right pack size, or whose name and pack size agree with exactly one formula — check them, then confirm. “Needs a check” lists products whose chosen formula disagrees with their approval number. {aps.length ? `${linked} of ${aps.length} BOM approvals have a formula linked.` : "The BOM approvals have not been loaded yet — load a new export on the BOM data tab."}</div>
     {list.length === 0 ? <Empty>{mode === "todo" ? "Every product has a formula chosen. 🎉" : mode === "check" ? "No chosen formula disagrees with its approval number." : "Nothing matches."}</Empty> : (
-      <div className="table-wrap"><table className="tbl nx-tbl"><thead><tr><th>Order product</th><th style={{ textAlign: "right" }}>Pending pcs</th><th>BOM formula</th><th>Best guess</th></tr></thead>
+      <div className="table-wrap"><table className="tbl nx-tbl"><thead><tr><th>Order product</th><th style={{ textAlign: "right" }}>Pending pcs</th><th>BOM formula</th></tr></thead>
         <tbody>{list.map((r) => { const cur = map[r.key] || ""; const known = formulas.find((f) => f.code === cur); const wrong = cur && disagrees(r.hint, cur, formulas); return (
           <tr key={r.key} style={wrong ? { background: "#fef2f2" } : undefined}><td><b>{r.brand}</b><small style={{ color: "#64748b" }}> · {r.pack || "no size"}</small>
             {r.hint && <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>Approval <b>{r.hint.approvalNo}</b>{r.hint.names ? <> · covers {r.hint.names.slice(0, 110)}{r.hint.names.length > 110 ? "…" : ""}</> : null}{!r.hint.code && <em style={{ color: "#94a3b8" }}> · no formula linked in the BOM</em>}</div>}</td>
             <td style={{ textAlign: "right" }}>{r.qty.toLocaleString("en-IN")}</td>
             <td><FormulaPick formulas={formulas} cur={cur} known={known} hint={r.hint} sug={r.sug} onPick={(code) => save(r, code)} />
               {known && <> <Badge ok={!!known.validated_at} /></>}</td>
-            <td>{wrong ? <button className="btn-ghost sm" style={{ color: "#b91c1c", borderColor: "#fca5a5" }} onClick={() => save(r, r.hint.code)} title="Use the formula the approval points to">⚠ Approval says {r.hint.name} — use it</button>
-              : !cur && r.hint?.code ? <button className="btn-ghost sm" onClick={() => save(r, r.hint.code)} title="The formula linked to this approval">From approval: {r.hint.name}{r.hint.sizeOk ? "" : " (other size!)"}</button>
-              : !cur && r.sug[0] ? <button className="btn-ghost sm" onClick={() => save(r, r.sug[0].code)} title="Use this formula">{r.sug[0].name} · {Math.round(r.sug[0].score * 100)}%</button>
-              : <span className="small-muted">{cur ? (r.hint?.code ? "agrees with approval" : "chosen") : "no similar formula"}</span>}</td></tr>); })}</tbody></table></div>)}
+</tr>); })}</tbody></table></div>)}
   </>);
 }
 
