@@ -1184,3 +1184,7 @@ details.ac-legend summary{cursor:pointer;}
 .ac-tbl td:nth-child(3) .ac-cb,.ac-tbl td:nth-child(9) .ac-cb,.ac-tbl td:nth-child(10) .ac-cb{display:block;margin:0;}
 .ac-tbl .ac-act{white-space:normal;}
 .ac-tbl .ac-act .restore-btn{display:block;margin:0 0 3px;width:100%;}
+.ac-wrap{overflow:visible;}
+.ac-tbl thead th{position:sticky;top:var(--ac-top,0);z-index:5;background:#fff;box-shadow:0 1px 0 #e2e8f0;}
+@media(max-width:1100px){.ac-wrap{overflow-x:auto;} .ac-tbl thead th{position:static;}}
+.section:has(.ac-tbl){overflow:clip;}
