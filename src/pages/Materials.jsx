@@ -6,6 +6,7 @@ import { fmtDateTime, fmtDate, dueLabel, daysUntil, todayISO, timeAgo } from "..
 import Comments, { commentCount } from "../components/Comments";
 import { Modal, Field, Empty, SearchBox, useConfirm } from "../components/ui";
 import { FIRM_COLORS } from "./compliance/common";
+import { classifyPacking } from "../lib/packingRules";
 
 const FIRMS = ["VP", "VH", "VI", "VS"];
 const LISTS = {
@@ -13,6 +14,11 @@ const LISTS = {
   pm: { title: "Packing Materials", icon: "📦", color: "#6c3483", units: PM_UNITS, types: ["Packing Materials", "Cartons & Labels", "Tubes", "Others"] },
 };
 const ST = { pending: { label: "Waiting for PO", c: "#d97706" }, ordered: { label: "PO raised", c: "#2563eb" }, received: { label: "Arrived", c: "#16a34a" } };
+// Printed / unprinted sub-head of a packing material: the saved value, else worked out from the name with the same rules as the packing master
+const subOf = (m) => m.list_type !== "pm" ? null : m.sub_head || (classifyPacking(m.name)?.kind || "").toLowerCase() || null;
+const typeOf = (m) => m.list_type !== "pm" ? null : m.mat_type || classifyPacking(m.name)?.type || null;
+const SUBS = [["printed", "🖨️ Printed packing material"], ["unprinted", "🫙 Unprinted packing material"]];
+const PROOF = { checking: "Under checking", corrections: "Under corrections" };
 const ageDays = (ts) => Math.max(0, Math.floor((Date.now() - new Date(ts).getTime()) / 86400000));
 const isLate = (m) => m.status === "ordered" && m.po_info?.exp && daysUntil(m.po_info.exp) < 0;
 const fmtQty = (n) => (n === null || n === undefined ? "" : Number(n).toLocaleString("en-IN", { maximumFractionDigits: 3 }));
@@ -50,6 +56,8 @@ export default function Materials() {
   const [raisedOpen, setRaisedOpenRaw] = useState(() => { try { return localStorage.getItem("mt-raised-open") === "1"; } catch { return false; } });
   const setRaisedOpen = (v) => { setRaisedOpenRaw(v); try { localStorage.setItem("mt-raised-open", v ? "1" : "0"); } catch { /* ignore */ } };
   const [firm, setFirm] = useState("");
+  const [sub, setSub] = useState("");
+  const [mtype, setMtype] = useState("");
   const [q, setQ] = useState("");
   const [editing, setEditing] = useState(null);
   const [linking, setLinking] = useState(null);
@@ -62,7 +70,10 @@ export default function Materials() {
   useEffect(() => { supabase.from("hub_cmp_settings").select("v").eq("k", "pv_synced_at").maybeSingle().then(({ data }) => setSync(data?.v || null)); }, [materials.rows]);
 
   const all = materials.rows.filter((m) => !m.deleted_at);
-  const live = all.filter((m) => m.list_type === list && (!firm || m.firm_id === firm));
+  const inList = all.filter((m) => m.list_type === list && (!firm || m.firm_id === firm));
+  const subCount = (k) => inList.filter((m) => m.status !== "received" && subOf(m) === k).length;
+  const live = list === "pm" && sub ? inList.filter((m) => subOf(m) === sub && (!mtype || typeOf(m) === mtype)) : inList;
+  const typeChips = list === "pm" && sub ? Object.entries(inList.filter((m) => subOf(m) === sub).reduce((o, m) => { const t = typeOf(m) || "Other"; o[t] = (o[t] || 0) + (m.status !== "received" ? 1 : 0); return o; }, {})).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) : [];
   const open = live.filter((m) => m.status !== "received");
   const month = todayISO().slice(0, 7);
   const stats = {
@@ -162,6 +173,14 @@ export default function Materials() {
       {view === "insights" && isOwner ? <Insights all={all} /> : (
         <>
           <AddRow list={list} cfg={cfg} open={all.filter((m) => m.status !== "received")} onAdded={materials.reload} />
+          {list === "pm" && (
+            <div className="filter-bar" style={{ marginBottom: 4 }}>
+              <button className={`filter-btn ${!sub ? "active" : ""}`} onClick={() => { setSub(""); setMtype(""); }}>All packing</button>
+              {SUBS.map(([k, l]) => <button key={k} className={`filter-btn ${sub === k ? "active" : ""}`} onClick={() => { setSub(k); setMtype(""); }}>{l}<span className="fcount">{subCount(k)}</span></button>)}
+              {typeChips.length > 0 && <span className="small-muted" style={{ margin: "0 4px 0 10px" }}>Type:</span>}
+              {typeChips.map(([t, n]) => <button key={t} className={`filter-btn ${mtype === t ? "active" : ""}`} onClick={() => setMtype(mtype === t ? "" : t)}>{t}<span className="fcount">{n}</span></button>)}
+            </div>
+          )}
           <div className="filter-bar">
             {[["open", "All open", open.length], ["pending", "Waiting for PO", stats.waiting.length], ["ordered", "PO raised", stats.raised.length], ["late", "Late", stats.late.length], ["received", "Arrived", null]].map(([k, l, n]) => (
               <button key={k} className={`filter-btn ${stage === k ? "active" : ""} ${k === "late" && n ? "warn" : ""}`} onClick={() => setStage(k)}>{l}{n !== null && <span className="fcount">{n}</span>}</button>
@@ -304,6 +323,7 @@ function AddRow({ list, cfg, open, onAdded }) {
     const r = await run(supabase.from("hub_materials").insert({
       list_type: list, name: name.trim(), qty, unit: cfg.units.includes(unit) ? unit : cfg.units[0], required_by: reqBy || null, urgent,
       firm_id: firm || null, pv_item_id: pick?.id || null, for_product: forP.trim() || null,
+      ...(list === "pm" ? (() => { const c = classifyPacking(name.trim()); return { sub_head: c ? c.kind.toLowerCase() : null, mat_type: c?.type || null }; })() : {}),
     }), urgent ? "Added — purchase has been told (urgent)" : "Added — purchase has been told");
     setBusy(false);
     if (r.ok) { clear(); setQty(""); setReqBy(""); setUrgent(false); setForP(""); onAdded(); }
@@ -373,6 +393,8 @@ function MaterialCard({ m, pv, price, onOrder, onReceive, onBack, onEdit, onDele
       <div className="mt-meta">
         {age !== null && <span className={`mt-age ${age >= 7 ? "red" : age >= 3 ? "amber" : ""}`}>{m.status === "pending" ? `⏳ Waiting ${age} day${age === 1 ? "" : "s"}` : `🛒 PO ${age} day${age === 1 ? "" : "s"} ago`}</span>}
         {due && <span className={`due ${due.cls}`}>📅 Needed {due.text}</span>}
+        {subOf(m) && <span className="mt-tag">{subOf(m) === "printed" ? "🖨️ Printed" : "🫙 Unprinted"}{typeOf(m) ? ` · ${typeOf(m)}` : ""}</span>}
+        {m.proof_stage && <span className="mt-tag" style={{ background: "#fef3c7", color: "#92400e" }}>✏️ {PROOF[m.proof_stage]}</span>}
         {m.for_product && <span>🎯 For {m.for_product}</span>}
         <span>➕ {m.created_by_name || "—"} · {fmtDateTime(m.created_at)}</span>
       </div>
@@ -457,11 +479,12 @@ function EditMaterial({ m, cfg, onClose, onSaved }) {
   const [f, setF] = useState({
     name: m.name, qty: m.qty || "", unit: m.unit || cfg.units[0], required_by: m.required_by || "", urgent: m.urgent,
     firm_id: m.firm_id || "", for_product: m.for_product || "", notes: m.notes || "",
+    sub_head: m.sub_head || "", proof_stage: m.proof_stage || "",
   });
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
   const save = async () => {
     if (!f.name.trim()) return;
-    const r = await run(supabase.from("hub_materials").update({ ...f, name: f.name.trim(), required_by: f.required_by || null, firm_id: f.firm_id || null, for_product: f.for_product || null }).eq("id", m.id), "Saved");
+    const r = await run(supabase.from("hub_materials").update({ ...f, name: f.name.trim(), required_by: f.required_by || null, firm_id: f.firm_id || null, for_product: f.for_product || null, sub_head: f.sub_head || null, proof_stage: f.proof_stage || null }).eq("id", m.id), "Saved");
     if (r.ok) { onSaved(); onClose(); }
   };
   const units = cfg.units.includes(f.unit) ? cfg.units : [f.unit, ...cfg.units];
@@ -476,6 +499,10 @@ function EditMaterial({ m, cfg, onClose, onSaved }) {
         <Field label="Unit"><select className="form-inp" value={f.unit} onChange={set("unit")}>{units.map((u) => <option key={u}>{u}</option>)}</select></Field>
         <Field label="Needed by"><input className="form-inp" type="date" value={f.required_by} onChange={set("required_by")} /></Field>
       </div>
+      {m.list_type === "pm" && <div className="form-grid">
+        <Field label="Printed or unprinted" hint="Worked out from the name when left blank."><select className="form-inp" value={f.sub_head} onChange={set("sub_head")}><option value="">Automatic</option><option value="printed">Printed packing material</option><option value="unprinted">Unprinted packing material</option></select></Field>
+        <Field label="Proof stage" hint="For printed material sent for approval."><select className="form-inp" value={f.proof_stage} onChange={set("proof_stage")}><option value="">—</option><option value="checking">Under checking</option><option value="corrections">Under corrections</option></select></Field>
+      </div>}
       <Field label="For which product / batch"><input className="form-inp" value={f.for_product} onChange={set("for_product")} /></Field>
       <label className="chk" style={{ marginBottom: 12 }}><input type="checkbox" checked={f.urgent} onChange={set("urgent")} /> Urgent</label>
       <Field label="Notes"><textarea className="form-inp" value={f.notes} onChange={set("notes")} /></Field>

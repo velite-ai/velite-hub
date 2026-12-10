@@ -5,6 +5,22 @@ export const BATCH_STATUSES = [
   ["Can be processed", "#16a34a"], ["Under Production", "#db2777"], ["Urgently Required", "#7c3aed"], ["Order Closed", "#475569"],
 ];
 export const BATCH_COLOR = Object.fromEntries(BATCH_STATUSES);
+// The row colours of the Third-Party sheet (VH-NEW ORDER TRACKER): yellow = packing being printed, light green = packing all in, pink = batch running, blue = artwork / material not ready, white = not yet triaged.
+// [row background, text colour]. On Hold, Urgently Required and Order Closed have no colour in the sheet, so they keep a soft tint of their own.
+export const SHEET_ROW = {
+  "No Status": ["#ffffff", "#1e293b"], "Under Printing": ["#ffff00", "#1e293b"], "Can be processed": ["#b6d7a8", "#1e293b"], "Under Production": ["#f4cccc", "#1e293b"],
+  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fecaca", "#7f1d1d"], "Urgently Required": ["#ddd6fe", "#3b0764"], "Order Closed": ["#e2e8f0", "#64748b"],
+};
+export const ADVANCE_STATES = [["received", "Received", "#16a34a"], ["awaited", "Awaited", "#d97706"], ["hold", "On hold", "#dc2626"], ["na", "Not applicable", "#94a3b8"]];
+// What the sheet writes in the advance column -> our advance state. A date means received.
+export function advanceFromSheet(v) {
+  const t = String(v ?? "").trim().toUpperCase();
+  if (!t) return null;
+  if (t === "NA" || t === "N/A" || t === "NOT APPLICABLE") return "na";
+  if (t.startsWith("HOLD")) return "hold";
+  if (t.startsWith("ADVANCE AWA") || t.startsWith("AWAIT")) return "awaited";
+  return /\d/.test(t) ? "received" : null;
+}
 export const PACK_COLOR = { Available: "#16a34a", Partial: "#ca8a04", "Not Available": "#dc2626", "Not Added": "#94a3b8" };
 export const ORDER_TYPES = ["Cosmetics", "Drugs", "Export Orders"];
 export const PACK_ITEMS = ["Labels", "Cartons", "Tubes", "Bottles", "Pumps/Droppers", "Inserts"];
