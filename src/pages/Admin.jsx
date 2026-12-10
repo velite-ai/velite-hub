@@ -87,8 +87,8 @@ function Users() {
       {pending.map((p) => <PendingRow key={p.id} p={p} onApprove={(role) => setUser(p, role, "approved", `${p.full_name} approved`)}
         onReject={async () => { if (await ask({ title: `Reject ${p.full_name}?`, body: "They will not be able to use Velite Hub.", okText: "Reject", danger: true })) setUser(p, "member", "disabled", "Rejected"); }} />)}
 
-      <div className="ac-legend">
-        <b>Who can open what</b>
+      <details className="ac-legend">
+        <summary><b>Who can open what</b> (click to read)</summary>
         <div><span className="ac-chip ac-all">Opens everything</span> owners and managers see all of Materials, QC Release and Batch Detail. Nothing to tick.</div>
         <div><b>Materials:</b> tick Raw and/or Packing to show the list. No tick, no Materials tab.</div>
         <div><b>QC Release:</b> tick <i>Allow QC Release</i> for QC staff. They see, add and edit QC records. They also see Batch Detail, but only to look.</div>
@@ -99,112 +99,71 @@ function Users() {
         <div><b>Regulatory:</b> tick <i>Allow Regulatory</i> for the people who prepare MSDS. They see formulas, which are confidential, so tick it only where needed. Only owners can approve an MSDS.</div>
         <div><b>Batch Detail:</b> tick <i>Allow adding and editing</i> for production staff who enter batches. A person with no tick in QC Release or Batch Detail does not see the Batch Detail tab.</div>
         <div className="small-muted">Changes save at once. The person sees them after reloading the Hub.</div>
-      </div>
+      </details>
       <div className="day-block-title" style={{ marginTop: 18 }}>Team</div>
-      <div className="table-wrap">
-        <table className="tbl">
-          <thead><tr><th>Name</th><th>Email / mobile</th><th>Role</th><th>Materials<small className="ac-th">tick the lists they may open</small></th><th>QC Release<small className="ac-th">test results of materials, bulk and products</small></th><th>Batch Detail<small className="ac-th">production batches</small></th><th>Regulatory<small className="ac-th">MSDS, ingredients, formulas</small></th><th>Trademarks<small className="ac-th">marks, notices, undertakings</small></th><th>Export<small className="ac-th">parties, prices, export papers</small></th><th>NPD<small className="ac-th">projects, formulas, trials</small></th><th>Third-party orders<small className="ac-th">parties, rates, orders</small></th><th>Status</th><th>Approved</th><th></th></tr></thead>
+      <div className="table-wrap ac-wrap">
+        <table className="tbl ac-tbl">
+          <thead><tr>
+            <th className="ac-c-name">Person</th><th>Role</th>
+            <th title="Tick the lists they may open">Materials</th>
+            <th title="Test results of materials, bulk and products">QC Release</th>
+            <th title="Production batches. QC staff can look without this tick.">Batch Detail</th>
+            <th title="MSDS, ingredients, formulas">Regulatory</th>
+            <th title="Trademark records, notices, undertakings">Trademarks</th>
+            <th title="Buyers, prices and export papers. Even managers need this tick.">Export</th>
+            <th title="New-product projects and formulas">NPD</th>
+            <th title="Parties, rates, approvals and orders. Even managers need this tick. View = look only.">Third-party</th>
+            <th>Status</th><th>Actions</th>
+          </tr></thead>
           <tbody>
-            {others.map((p) => (
-              <tr key={p.id} className={p.status === "disabled" ? "row-off" : ""}>
-                <td><strong>{p.full_name}</strong>{p.id === me.id && <span className="small-muted"> (you)</span>}</td>
-                <td>{p.email}<div className="small-muted">{p.mobile}</div></td>
-                <td>
-                  <select className="inp inp-xs" value={p.role} disabled={p.id === me.id}
-                    onChange={(e) => setUser(p, e.target.value, p.status, "Role updated")}>
-                    {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-                  </select>
-                </td>
-                <td>
-                  {p.role === "owner" || p.role === "manager" ? <span className="ac-chip ac-all">Opens everything</span> : (
-                    <div title="Can see and add to these material lists. Without a tick, Materials is hidden for this person.">
-                      {(p.material_lists || []).length ? <span className="ac-chip ac-on">Can see and add</span> : <span className="ac-chip ac-off">Cannot open Materials</span>}
-                      {[["rm", "Raw"], ["pm", "Packing"]].map(([k, l]) => (
-                        <label key={k} style={{ display: "block", fontSize: 13 }}>
-                          <input type="checkbox" checked={(p.material_lists || []).includes(k)} onChange={() => setMaterials(p, k)} /> {l}
-                        </label>))}
-                    </div>)}
-                </td>
-                <td>
-                  {p.role === "owner" || p.role === "manager" ? <span className="ac-chip ac-all">Opens everything</span> : (
-                    <>
-                      {p.qc_access ? <span className="ac-chip ac-on">Can see, add and edit</span> : <span className="ac-chip ac-off">Cannot open</span>}
-                      <label style={{ fontSize: 13, display: "block" }} title="Tick to let this person use QC Release.">
-                        <input type="checkbox" checked={!!p.qc_access} onChange={() => setQc(p)} /> Allow QC Release
-                      </label>
-                    </>)}
-                </td>
-                <td>
-                  {p.role === "owner" || p.role === "manager" ? <span className="ac-chip ac-all">Opens everything</span> : (
-                    <>
-                      {p.batch_access ? <span className="ac-chip ac-on">Can add and edit</span> : p.qc_access ? <span className="ac-chip ac-view">View only (because of QC Release)</span> : <span className="ac-chip ac-off">Cannot open</span>}
-                      <label style={{ fontSize: 13, display: "block" }} title="Tick for production staff who enter batches. QC staff can already look at batches without this tick.">
-                        <input type="checkbox" checked={!!p.batch_access} onChange={() => setBatch(p)} /> Allow adding and editing
-                      </label>
-                    </>)}
-                </td>
-                <td>
-                  {p.role === "owner" || p.role === "manager" ? <span className="ac-chip ac-all">Opens everything</span> : (
-                    <>
-                      {p.reg_access ? <span className="ac-chip ac-on">Can see and edit</span> : <span className="ac-chip ac-off">Cannot open</span>}
-                      <label style={{ fontSize: 13, display: "block" }} title="Formulas are confidential. Tick only for people who prepare MSDS. Only owners can approve an MSDS.">
-                        <input type="checkbox" checked={!!p.reg_access} onChange={() => setReg(p)} /> Allow Regulatory
-                      </label>
-                    </>)}
-                </td>
-                <td>
-                  {p.role === "owner" || p.role === "manager" ? <span className="ac-chip ac-all">Opens everything</span> : (
-                    <>
-                      {p.ipr_access ? <span className="ac-chip ac-on">Can see and edit</span> : <span className="ac-chip ac-off">Cannot open</span>}
-                      <label style={{ fontSize: 13, display: "block" }} title="Trademark records, notices and brand undertakings. A person with this tick can add and change records; only owners restore deleted ones.">
-                        <input type="checkbox" checked={!!p.ipr_access} onChange={() => setIpr(p)} /> Allow Trademarks
-                      </label>
-                    </>)}
-                </td>
-                <td>
-                  {p.role === "owner" ? <span className="ac-chip ac-all">Opens everything</span> : (
-                    <>
-                      {p.export_access ? <span className="ac-chip ac-on">Can see and edit</span> : <span className="ac-chip ac-off">Cannot open</span>}
-                      <label style={{ fontSize: 13, display: "block" }} title="Export shows buyers, prices and export papers. Even managers need this tick.">
-                        <input type="checkbox" checked={!!p.export_access} onChange={() => setExport(p)} /> Allow Export
-                      </label>
-                    </>)}
-                </td>
-                <td>
-                  {p.role === "owner" ? <span className="ac-chip ac-all">Opens and edits everything</span> : (
-                    <>
-                      {p.npd_edit ? <span className="ac-chip ac-on">Can view and edit</span> : p.npd_access ? <span className="ac-chip ac-view">View only</span> : <span className="ac-chip ac-off">Cannot open</span>}
-                      <label style={{ fontSize: 13, display: "block" }} title="May look at NPD projects and formulas (not third-party projects unless named on them).">
-                        <input type="checkbox" checked={!!p.npd_access} onChange={() => setNpd(p, !p.npd_access, false)} /> View NPD
-                      </label>
-                      <label style={{ fontSize: 13, display: "block" }} title="May change NPD projects, formulas and trials.">
-                        <input type="checkbox" checked={!!p.npd_edit} onChange={() => setNpd(p, true, !p.npd_edit)} /> Edit NPD
-                      </label>
-                    </>)}
-                </td>
-                <td>
-                  {p.role === "owner" ? <span className="ac-chip ac-all">Opens everything</span> : (
-                    <>
-                      {p.tpo_access ? <span className="ac-chip ac-on">Can see and edit</span> : <span className="ac-chip ac-off">Cannot open</span>}
-                      <label style={{ fontSize: 13, display: "block" }} title="Third-party parties, agreed rates, approvals and orders. Even managers need this tick.">
-                        <input type="checkbox" checked={!!p.tpo_access} onChange={() => setTpo(p)} /> Allow Third-party orders
-                      </label>
-                      {!p.tpo_access && [["needs", "Raw material needed"], ["packing", "Packing Materials"]].map(([k, l]) => (
-                        <label key={k} style={{ fontSize: 13, display: "block" }} title="Look and download only. No other Third-Party screens, no rates or prices of orders, nothing can be changed.">
-                          <input type="checkbox" checked={(p.tpo_views || []).includes(k)} onChange={() => setTpoViews(p, k)} /> View only: {l}
-                        </label>))}
-                    </>)}
-                </td>
-                <td>{p.status}</td>
-                <td className="small-muted">{p.approved_by_name ? `${p.approved_by_name}, ${fmtDateTime(p.approved_at)}` : "—"}</td>
-                <td className="nowrap">
-                  {p.id !== me.id && (p.status === "approved"
-                    ? <button className="restore-btn" onClick={async () => { if (await ask({ title: `Switch off ${p.full_name}?`, body: "Their access stops immediately. Their past entries stay.", okText: "Switch off", danger: true })) setUser(p, p.role, "disabled", "Access switched off"); }}>Disable</button>
-                    : <button className="restore-btn" onClick={() => setUser(p, p.role, "approved", "Access restored")}>Enable</button>)}
-                  {" "}<button className="restore-btn" onClick={() => setResetFor(p)}>Reset password</button>
-                </td>
-              </tr>
-            ))}
+            {others.map((p) => {
+              const top = p.role === "owner" || p.role === "manager";
+              const owner = p.role === "owner";
+              const all = <span className="ac-chip ac-all">All</span>;
+              const cb = (checked, onChange, label, title) => (
+                <label className="ac-cb" title={title}><input type="checkbox" checked={checked} onChange={onChange} /> {label}</label>);
+              return (
+                <tr key={p.id} className={p.status === "disabled" ? "row-off" : ""}>
+                  <td className="ac-c-name" title={p.approved_by_name ? `Approved by ${p.approved_by_name}, ${fmtDateTime(p.approved_at)}` : ""}>
+                    <strong>{p.full_name}</strong>{p.id === me.id && <span className="small-muted"> (you)</span>}
+                    <div className="small-muted ac-sub">{p.email}{p.mobile ? ` · ${p.mobile}` : ""}</div>
+                  </td>
+                  <td>
+                    <select className="inp inp-xs" value={p.role} disabled={p.id === me.id}
+                      onChange={(e) => setUser(p, e.target.value, p.status, "Role updated")}>
+                      {ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                  </td>
+                  <td>{top ? all : <>
+                    {cb((p.material_lists || []).includes("rm"), () => setMaterials(p, "rm"), "Raw")}
+                    {cb((p.material_lists || []).includes("pm"), () => setMaterials(p, "pm"), "Pack")}
+                  </>}</td>
+                  <td>{top ? all : cb(!!p.qc_access, () => setQc(p), "", "Can see, add and edit QC Release. Also sees Batch Detail (view only).")}</td>
+                  <td>{top ? all : <>
+                    {cb(!!p.batch_access, () => setBatch(p), "", "For production staff who enter batches.")}
+                    {!p.batch_access && p.qc_access && <span className="ac-chip ac-view">View via QC</span>}
+                  </>}</td>
+                  <td>{top ? all : cb(!!p.reg_access, () => setReg(p), "", "Formulas are confidential. Only owners can approve an MSDS.")}</td>
+                  <td>{top ? all : cb(!!p.ipr_access, () => setIpr(p), "", "Can add and change trademark records; only owners restore deleted ones.")}</td>
+                  <td>{owner ? all : cb(!!p.export_access, () => setExport(p), "", "Export shows buyers, prices and export papers.")}</td>
+                  <td>{owner ? all : <>
+                    {cb(!!p.npd_access, () => setNpd(p, !p.npd_access, false), "View", "May look at NPD projects and formulas (not third-party projects unless named on them).")}
+                    {cb(!!p.npd_edit, () => setNpd(p, true, !p.npd_edit), "Edit", "May change NPD projects, formulas and trials.")}
+                  </>}</td>
+                  <td>{owner ? all : <>
+                    {cb(!!p.tpo_access, () => setTpo(p), "Full", "Parties, agreed rates, approvals and orders.")}
+                    {!p.tpo_access && [["needs", "View raw"], ["packing", "View pack"]].map(([k, l]) => (
+                      <span key={k}>{cb((p.tpo_views || []).includes(k), () => setTpoViews(p, k), l, "Look and download only. No rates or prices, nothing can be changed.")}</span>))}
+                  </>}</td>
+                  <td><span className={`ac-chip ${p.status === "approved" ? "ac-on" : "ac-off"}`}>{p.status}</span></td>
+                  <td className="ac-act">
+                    {p.id !== me.id && (p.status === "approved"
+                      ? <button className="restore-btn" onClick={async () => { if (await ask({ title: `Switch off ${p.full_name}?`, body: "Their access stops immediately. Their past entries stay.", okText: "Switch off", danger: true })) setUser(p, p.role, "disabled", "Access switched off"); }}>Switch off</button>
+                      : <button className="restore-btn" onClick={() => setUser(p, p.role, "approved", "Access restored")}>Enable</button>)}
+                    <button className="restore-btn" onClick={() => setResetFor(p)}>Reset password</button>
+                  </td>
+                </tr>);
+            })}
           </tbody>
         </table>
       </div>

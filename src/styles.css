@@ -1160,3 +1160,27 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield;}
 
 /* Order rows keep their sheet colour on hover (the generic table hover used to paint them near-white, hiding white text) */
 .nx-orow:hover td,.nx-ind .tbl tr.nx-orow:hover td,.nx-ind .nx-tbl tr.nx-orow:hover td,.qc-tbl tr.nx-orow:hover td{background:var(--bg,#fff);color:var(--fg,inherit);filter:brightness(.94)}
+
+/* Admin: compact access matrix that fits a PC screen */
+.ac-wrap{overflow-x:auto;}
+.ac-tbl{width:100%;table-layout:auto;font-size:13px;}
+.ac-tbl th{font-size:12px;padding:6px 8px;white-space:nowrap;vertical-align:bottom;}
+.ac-tbl td{padding:5px 8px;vertical-align:middle;line-height:1.25;}
+.ac-tbl .ac-c-name{min-width:200px;max-width:260px;}
+.ac-tbl .ac-sub{font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ac-cb{display:block;font-size:12.5px;white-space:nowrap;cursor:pointer;}
+.ac-cb input{margin-right:3px;}
+.ac-tbl .ac-chip{margin:0;padding:1px 8px;}
+.ac-tbl .ac-act{white-space:nowrap;}
+.ac-tbl .ac-act .restore-btn{margin-right:4px;padding:3px 8px;font-size:12px;}
+.page:has(.ac-tbl){max-width:1760px;}
+.ac-tbl .ac-cb{display:inline-block;margin-right:8px;}
+.ac-tbl td{white-space:nowrap;}
+.ac-tbl .ac-c-name{white-space:normal;}
+details.ac-legend summary{cursor:pointer;}
+.ac-tbl th{letter-spacing:0;text-transform:none;font-size:12.5px;}
+.ac-tbl select.inp-xs{width:96px;padding:3px 4px;}
+.ac-tbl .ac-c-name{min-width:170px;max-width:210px;}
+.ac-tbl td:nth-child(3) .ac-cb,.ac-tbl td:nth-child(9) .ac-cb,.ac-tbl td:nth-child(10) .ac-cb{display:block;margin:0;}
+.ac-tbl .ac-act{white-space:normal;}
+.ac-tbl .ac-act .restore-btn{display:block;margin:0 0 3px;width:100%;}
