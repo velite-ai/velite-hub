@@ -11,7 +11,7 @@ import {
 } from "../lib/tpOrders";
 import { Thumb } from "./TpMasters";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
-import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
+import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
 
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
 const txt = (v) => { const s = String(v ?? "").trim(); return s || null; };
@@ -153,7 +153,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
             return (
               <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8", "--bg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[0], "--fg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[1] }} onClick={() => setOpenId(o.id)}>
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(o.id)} onChange={(e) => setSel((x) => { const n = new Set(x); if (e.target.checked) n.add(o.id); else n.delete(o.id); return n; })} /></td><td>{fmtDate(o.actual_order_date)}</td><td>{isOpen(o) && ageDays(o, today) != null ? <span className={`nx-age ${ageDays(o, today) > 90 ? "r" : ageDays(o, today) > 60 ? "o" : ageDays(o, today) > 30 ? "y" : "g"}`}>{ageDays(o, today)}d</span> : "—"}</td><td><b>{o.company_name}</b>{o.order_status !== "New" && <small className="small-muted"> · {o.order_status}</small>}</td>
-                <td>{o.brand_name}</td><td>{eqName[o.equivalent_product_id] || "—"}</td><td>{o.order_type ? splitTypes(o.order_type).map((t) => <span key={t} className={`nx-type t-${t.split(" ")[0].toLowerCase()}`} style={{ marginRight: 3 }}>{t}</span>) : "—"}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.order_price || "—"}</td><td>{o.order_value ? inr(o.order_value) : "—"}</td>
+                <td>{o.brand_name}{o.remarks && <div className="small-muted" style={{ fontSize: 12, fontStyle: "italic", maxWidth: 260 }} title={o.remarks}>📝 {String(o.remarks).length > 90 ? `${String(o.remarks).slice(0, 90)}…` : o.remarks}</div>}</td><td>{eqName[o.equivalent_product_id] || "—"}</td><td>{o.order_type ? splitTypes(o.order_type).map((t) => <span key={t} className={`nx-type t-${t.split(" ")[0].toLowerCase()}`} style={{ marginRight: 3 }}>{t}</span>) : "—"}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.order_price || "—"}</td><td>{o.order_value ? inr(o.order_value) : "—"}</td>
                 <td style={late ? { color: "#b91c1c", fontWeight: 700 } : undefined}>{o.expected_dispatch_date ? fmtDate(o.expected_dispatch_date) : "—"}{late ? " ⚠" : ""}</td>
                 <td onClick={(e) => e.stopPropagation()}>
                   <select className="tp-sel" style={{ background: BATCH_COLOR[o.batch_status] || "#94a3b8" }} value={o.batch_status} onChange={(e) => setBatchStatus(o, e.target.value)}>
@@ -283,7 +283,11 @@ function OrderForm({ row, onClose }) {
     const hit = products.find((p) => normName(p.brand_name) === normName(f.brand_name) && p.pack_size === v);
     if (hit) applyProduct(hit); else setF((x) => ({ ...x, pack_size: v }));
   };
-  const setQty = (e) => { const v = e.target.value; setF((x) => ({ ...x, order_qty: v })); setMats((m) => scaleLines(m, v)); };
+  const setQty = (e) => {
+    const v = e.target.value;
+    if (/[^0-9,\s]/.test(v)) { toast("Quantity takes numbers only. Write anything else, like 3100 + 1434, in Remarks.", "err"); return; }
+    setF((x) => ({ ...x, order_qty: v })); setMats((m) => scaleLines(m, v));
+  };
   const setMat = (key, k, v) => setMats((m) => m.map((x) => ((x.id || x.key) === key ? { ...x, [k]: v, _copied: false, ...(k === "required_qty" ? { auto: false } : {}) } : x)));
   const addMat = (kind) => setMats((m) => [...m, { key: Math.random().toString(36).slice(2), item_type: "", kind, by_party: false, required_qty: "", available_qty: "", remarks: "" }]);
   const matNames = (kind) => [...new Set(tpoPackingMaterials.rows.filter((m) => m.is_active && (m.print_kind ? m.print_kind.toLowerCase() : kindOf(m.material_name)) === kind).map((m) => m.material_name))];
@@ -304,6 +308,7 @@ function OrderForm({ row, onClose }) {
     if (busy) return;
     if (!f.company_name.trim()) { toast("Enter the party (company) name.", "err"); return; }
     if (!f.brand_name.trim()) { toast("Enter the brand.", "err"); return; }
+    if (String(f.order_qty || "").trim() && /[^0-9,\s]/.test(f.order_qty)) { toast("Quantity takes numbers only. Write anything else in Remarks.", "err"); return; }
     if (f.tm_registered === "No" && f.tm_affidavit_received === "No" && f.tm_party_informed === "No" && !f.tm_reason.trim()) { toast("Write the reason the party was not informed.", "err"); return; }
     const body = { ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, DATE_FIELDS.includes(k) ? (v || null) : typeof v === "string" ? txt(v) : v])),
       company_name: f.company_name.trim(), brand_name: f.brand_name.trim(), order_value: nm(f.order_value) ?? 0, advance_amount: nm(f.advance_amount), qty: qtyOf(f.order_qty) || null, rate_checked: f.rate_checked || "No",
@@ -386,7 +391,7 @@ function OrderForm({ row, onClose }) {
             ? <select className="form-inp" value={packSizes.includes(f.pack_size) ? f.pack_size : f.pack_size ? "__other" : ""} onChange={(e) => pickPack(e.target.value)}><option value="">Choose…</option>{packSizes.map((v) => <option key={v}>{v}</option>)}<option value="__other">Other size…</option></select>
             : <input className="form-inp" value={f.pack_size} onChange={(e) => { const v = e.target.value; setF((x) => ({ ...x, pack_size: v })); }} onBlur={() => autoFill(null, f.brand_name, f.pack_size, f.order_qty)} placeholder="e.g. 30 ML" />}
           {packSizes.length > 0 && !packSizes.includes(f.pack_size) && f.pack_size && !otherPack && <input className="form-inp" style={{ marginTop: 6 }} value={f.pack_size} onChange={(e) => setF((x) => ({ ...x, pack_size: e.target.value }))} />}</Field>
-        <Field label="Quantity (pcs)"><input className="form-inp" inputMode="numeric" value={f.order_qty} onChange={setQty} /></Field>
+        <Field label="Quantity (pcs)" hint="Numbers only. Put any note in Remarks."><input className="form-inp" inputMode="numeric" value={f.order_qty} onChange={setQty} /></Field>
         <Field label="Order type" hint="Tick one, or two (an Export order may also be Drugs or Cosmetics)."><div className="nx-chips" style={{ margin: 0 }}>{ORDER_TYPES.map((t) => <button type="button" key={t} className={types.includes(t) ? "on" : ""} style={{ "--c": "#4f46e5" }} onClick={() => toggleType(t)}>{t}</button>)}</div></Field>
         {T("MRP", "mrp")}
       </div>
@@ -446,6 +451,7 @@ function ImportCsv({ onClose }) {
       const prods = tpoProducts.rows.filter((x) => normName(x.brand_name) === normName(o.brand_name));
       const prod = prods.find((x) => (x.party_legacy_ids || []).includes(party?.legacy_id)) || (prods.length === 1 ? prods[0] : null);
       const od = asDate(o.order_date), adv = asDate(o.advance_received_date);
+      const sq = splitQty(o.order_qty); o.order_qty = sq.qty || undefined; if (sq.note) o.remarks = [o.remarks, sq.note].filter(Boolean).join(" · ");
       const body = { ...o, order_date: od, advance_received_date: adv, expected_dispatch_date: asDate(o.expected_dispatch_date), actual_order_date: actualOrderDate(od, adv), order_value: nm(o.order_value) ?? 0, qty: qtyOf(o.order_qty) || null,
         order_status: ORDER_STATUSES.includes(o.order_status) ? o.order_status : "New", batch_status: BATCH_STATUSES.some(([v]) => v === o.batch_status) ? o.batch_status : "No Status", party_id: party?.id || null, product_id: prod?.id || null };
       if (repeatedOrder(tpoOrders.rows, body)) { skip.push(`Row ${i + 2}: ${o.company_name} · ${o.brand_name} already exists`); return; }

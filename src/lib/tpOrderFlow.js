@@ -43,6 +43,16 @@ export function suggestBomApprovals(approvals, brand_name) {
   return out.slice(0, 5);
 }
 
+// Quantity holds a number only. Text typed or imported there is turned into a number plus a remark:
+// "3100 + 1434" -> 4534 with the original as the remark; other text -> no quantity, the text goes to the remark
+export function splitQty(text) {
+  const t = String(text ?? "").trim();
+  if (!t) return { qty: "", note: "" };
+  if (/^\d[\d,\s]*$/.test(t)) return { qty: t.replace(/[^0-9]/g, ""), note: "" };
+  if (/^\d[\d,]*(\s*\+\s*\d[\d,]*)+$/.test(t)) return { qty: String(t.split("+").reduce((a, x) => a + Number(x.replace(/[^0-9]/g, "")), 0)), note: `Quantity: ${t.replace(/\s+/g, " ")}` };
+  return { qty: "", note: `Quantity: ${t.replace(/\s+/g, " ")}` };
+}
+
 // that order's packing lines as ratios (pieces of packing per piece of product), so the next order scales with its own quantity
 export function linesFromOrder(order, packRows) {
   const q = qtyOf(order.order_qty) || Number(order.qty) || 0;
