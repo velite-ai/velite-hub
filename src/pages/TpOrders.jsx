@@ -6,7 +6,7 @@ import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
 import {
   ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability,
-  isOpen, dashboardOf, repeatedOrder, insightsOf, ageDays, MISSING,
+  isOpen, dashboardOf, repeatedOrder, insightsOf, ageDays, MISSING, SHEET_ROW, ADVANCE_STATES,
 } from "../lib/tpOrders";
 import { Thumb } from "./TpMasters";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
@@ -123,14 +123,14 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
           <tbody>{rows.slice(0, limit).map((o) => {
             const late = isOpen(o) && o.expected_dispatch_date && o.expected_dispatch_date < today && o.order_status !== "Dispatched";
             return (
-              <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8" }} onClick={() => setOpenId(o.id)}>
+              <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8", "--bg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[0], "--fg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[1] }} onClick={() => setOpenId(o.id)}>
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(o.id)} onChange={(e) => setSel((x) => { const n = new Set(x); if (e.target.checked) n.add(o.id); else n.delete(o.id); return n; })} /></td><td>{fmtDate(o.actual_order_date)}</td><td>{isOpen(o) && ageDays(o, today) != null ? <span className={`nx-age ${ageDays(o, today) > 90 ? "r" : ageDays(o, today) > 60 ? "o" : ageDays(o, today) > 30 ? "y" : "g"}`}>{ageDays(o, today)}d</span> : "—"}</td><td><b>{o.company_name}</b>{o.order_status !== "New" && <small className="small-muted"> · {o.order_status}</small>}</td>
                 <td>{o.brand_name}</td><td>{eqName[o.equivalent_product_id] || "—"}</td><td>{o.order_type ? splitTypes(o.order_type).map((t) => <span key={t} className={`nx-type t-${t.split(" ")[0].toLowerCase()}`} style={{ marginRight: 3 }}>{t}</span>) : "—"}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.order_price || "—"}</td><td>{o.order_value ? inr(o.order_value) : "—"}</td>
                 <td style={late ? { color: "#b91c1c", fontWeight: 700 } : undefined}>{o.expected_dispatch_date ? fmtDate(o.expected_dispatch_date) : "—"}{late ? " ⚠" : ""}</td>
                 <td onClick={(e) => e.stopPropagation()}>
                   <select className="tp-sel" style={{ background: BATCH_COLOR[o.batch_status] || "#94a3b8" }} value={o.batch_status} onChange={(e) => setBatchStatus(o, e.target.value)}>
                     {BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></td>
-                <td><Chip text={o.packing_overall_status} color={PACK_COLOR[o.packing_overall_status]} /></td><td>{o.retention_approval_number ? <>{o.retention_approval_number}{o.upload_url && <a href={o.upload_url} target="_blank" rel="noreferrer" title="Open the uploaded file" onClick={(e) => e.stopPropagation()}> 📎</a>}</> : "—"}</td>
+                <td><Chip text={o.packing_overall_status} color={PACK_COLOR[o.packing_overall_status]} />{o.packing_notes && <span title={o.packing_notes} style={{ marginLeft: 5, cursor: "help" }}>📝</span>}</td><td>{o.retention_approval_number ? <>{o.retention_approval_number}{o.upload_url && <a href={o.upload_url} target="_blank" rel="noreferrer" title="Open the uploaded file" onClick={(e) => e.stopPropagation()}> 📎</a>}</> : "—"}</td>
               </tr>);
           })}</tbody></table>
           {rows.length > limit && <div style={{ padding: 8 }}><button className="btn-ghost" onClick={() => setLimit(limit + 200)}>Show more ({rows.length - limit} left)</button></div>}
@@ -173,6 +173,7 @@ function OrderForm({ row, onClose }) {
   const [f, setF] = useState(() => ({
     order_date: row?.order_date || todayISO(), advance_received_date: row?.advance_received_date || "", expected_dispatch_date: row?.expected_dispatch_date || "",
     company_name: row?.company_name || "", dealing_hand: row?.dealing_hand || "", brand_name: row?.brand_name || "", pack_size: row?.pack_size || "", order_qty: row?.order_qty || "",
+    advance_state: row?.advance_state || (row?.advance_received_date ? "received" : ""), packing_notes: row?.packing_notes || "",
     advance_amount: row?.advance_amount ?? "", advance_remarks: row?.advance_remarks || "", dispatch_remarks: row?.dispatch_remarks || "",
     email_address: row?.email_address || "", contact_no: row?.contact_no || "", billing_address: row?.billing_address || "", delivery_address: row?.delivery_address || "",
     delivery_type: row?.delivery_type || "", dispatch_through: row?.dispatch_through || "", composition: row?.composition || "", instruction: row?.instruction || "",
@@ -269,6 +270,7 @@ function OrderForm({ row, onClose }) {
       tm_party_informed: f.tm_registered === "No" && f.tm_affidavit_received === "No" ? f.tm_party_informed || null : null,
       tm_reason: f.tm_registered === "No" && f.tm_affidavit_received === "No" && f.tm_party_informed === "No" ? txt(f.tm_reason) : null,
       tm_status: f.tm_status || null, tm_app_no: f.tm_app_no || null, tm_source_id: f.tm_source_id || null,
+      advance_state: f.advance_state || (f.advance_received_date ? "received" : null), packing_notes: txt(f.packing_notes),
       order_status: f.order_status, batch_status: f.batch_status, actual_order_date: actualOrderDate(f.order_date, f.advance_received_date),
       ppc_id: ppc?.id || f.ppc_id || null, default_rate_per_unit_ex_gst: ppc?.rate_per_unit_ex_gst ?? null, default_primary_pack: ppc?.primary_pack || null, default_shipper_with_box: ppc?.shipper_with_box_name || null };
     if (isNew) {
@@ -285,7 +287,7 @@ function OrderForm({ row, onClose }) {
     for (const m of mats) {
       if (!String(m.item_type || "").trim()) continue;
       const req = Math.round(nm(m.required_qty) || 0), av = Math.round(nm(m.available_qty) || 0);
-      const mb = { order_id: id, item_type: m.item_type.trim(), kind: m.kind, by_party: !!m.by_party, required_qty: req, available_qty: av, availability_status: availability(req, av), remarks: txt(m.remarks) };
+      const mb = { order_id: id, item_type: m.item_type.trim(), kind: m.kind, by_party: !!m.by_party, required_qty: req, available_qty: av, availability_status: availability(req, av), remarks: txt(m.remarks), expected_date: m.expected_date || null };
       const w = m.id ? await run(supabase.from("tpo_packing").update(mb).eq("id", m.id)) : await run(supabase.from("tpo_packing").insert(mb));
       if (!w.ok) { setBusy(false); return; }
     }
@@ -314,6 +316,7 @@ function OrderForm({ row, onClose }) {
           <input className="form-inp" placeholder="Quantity required" inputMode="numeric" value={m.required_qty} onChange={(e) => setMat(key, "required_qty", e.target.value)} />
           <input className="form-inp" placeholder="In stock" inputMode="numeric" value={m.available_qty} onChange={(e) => setMat(key, "available_qty", e.target.value)} />
           <Chip text={st} color={PACK_COLOR[st]} />
+          <input className="form-inp" type="date" title="Expected on (when the material is due to arrive)" style={{ maxWidth: 140 }} value={m.expected_date || ""} onChange={(e) => setMat(key, "expected_date", e.target.value)} />
           <label className="small-muted" style={{ display: "flex", gap: 4, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={!!m.by_party} onChange={(e) => setMat(key, "by_party", e.target.checked)} />Supplied by the party</label>
           <button className="icon-btn" onClick={() => setMats((x) => x.filter((y) => (y.id || y.key) !== key))} title="Remove">✕</button>
         </div>); })}
@@ -348,12 +351,15 @@ function OrderForm({ row, onClose }) {
       </div>
       <h4 className="tp-h">Advance payment</h4>
       <div className="form-grid">
+        <Field label="Advance"><div className="nx-chips" style={{ margin: 0 }}>{ADVANCE_STATES.map(([v, label, c]) => <button type="button" key={v} className={f.advance_state === v ? "on" : ""} style={{ "--c": c }} onClick={() => setF((x) => ({ ...x, advance_state: x.advance_state === v ? "" : v }))}>{label}</button>)}</div></Field>
         {T("Advance amount (₹)", "advance_amount", { inputMode: "decimal" })}{T("Advance receipt date", "advance_received_date", { type: "date" })}
         <Field label="Remarks on the advance payment"><input className="form-inp" value={f.advance_remarks} onChange={set("advance_remarks")} /></Field>
       </div>
       {copied && <div className="rg-note grey" style={{ marginBottom: 8 }}>Packing material, approval number and Eq. product were copied from the last order of this product ({copied.party}{copied.date ? `, ${fmtDate(copied.date)}` : ""}). Quantities follow this order's quantity. Change anything that is different.</div>}
       <PackPart kind="unprinted" title="Unprinted packing material" hint="Bottle, jar, cap, pump, dropper… A product can need more than one." />
       <PackPart kind="printed" title="Printed packing material" hint="Carton, label, tube, insert, hologram… A product can need more than one." />
+      <h4 className="tp-h">Packing notes</h4>
+      <Field label="Notes on the packing material for this order" hint="For example: use old-old and new-new, new packing material only, tube dispatch 13.12, label to dispatch Tuesday."><textarea className="form-inp" rows={2} value={f.packing_notes} onChange={set("packing_notes")} /></Field>
       <h4 className="tp-h">Approval and product</h4>
       <div className="form-grid">
         <Field label="Approval number" hint={approval ? `${approval.cosmetic_name || ""} · ${approval.category}` : "Filled in from the product or its last order."}>
