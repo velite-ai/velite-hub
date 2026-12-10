@@ -52,6 +52,11 @@ function Users() {
     const r = await run(supabase.rpc("hub_admin_set_tpo", { p_user: p.id, p_on: !p.tpo_access }), "Third-party orders access updated");
     if (r.ok) profiles.reload();
   };
+  const setTpoViews = async (p, key) => {
+    const cur = p.tpo_views || []; const next = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
+    const r = await run(supabase.rpc("hub_admin_set_tpo_views", { p_user: p.id, p_views: next }), "View-only access updated");
+    if (r.ok) profiles.reload();
+  };
   const setIpr = async (p) => {
     const r = await run(supabase.rpc("hub_admin_set_ipr", { p_user: p.id, p_on: !p.ipr_access }), "Trademarks access updated");
     if (r.ok) profiles.reload();
@@ -184,6 +189,10 @@ function Users() {
                       <label style={{ fontSize: 13, display: "block" }} title="Third-party parties, agreed rates, approvals and orders. Even managers need this tick.">
                         <input type="checkbox" checked={!!p.tpo_access} onChange={() => setTpo(p)} /> Allow Third-party orders
                       </label>
+                      {!p.tpo_access && [["needs", "Raw material needed"], ["packing", "Packing Materials"]].map(([k, l]) => (
+                        <label key={k} style={{ fontSize: 13, display: "block" }} title="Look and download only. No other Third-Party screens, no rates or prices of orders, nothing can be changed.">
+                          <input type="checkbox" checked={(p.tpo_views || []).includes(k)} onChange={() => setTpoViews(p, k)} /> View only: {l}
+                        </label>))}
                     </>)}
                 </td>
                 <td>{p.status}</td>

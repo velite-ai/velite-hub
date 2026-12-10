@@ -7,6 +7,28 @@ import { Parties, Products, Commercials, Approvals, EqProducts, VeliteProducts, 
 import Analytics from "./TpAnalytics";
 import TpBom from "./TpBom";
 
+// Read-only planning view for the people an owner ticked in Admin: only the reports they need, nothing else of the Third-Party module
+export function TpoViewer() {
+  const { tpoViews, tpoOrders } = useData();
+  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"]].filter((t) => tpoViews.includes(t[0]));
+  const [view, setView] = useState(TABS[0]?.[0]);
+  const cur = TABS.find((t) => t[0] === view) || TABS[0];
+  if (!cur) return null;
+  return (
+    <div className="nx nx-ind">
+      <aside className="nx-side">
+        <div className="nx-brand"><span className="nx-logo">📋</span><div><b>Material planning</b><small>View only</small></div></div>
+        {TABS.map((t) => <button key={t[0]} className={`nx-link${cur[0] === t[0] ? " on" : ""}`} onClick={() => setView(t[0])}><span>{t[1]}</span>{t[2]}</button>)}
+        <div className="nx-side-foot">You can look and download. Changes are made by the owner.</div>
+      </aside>
+      <div className="nx-main">
+        <div className="nx-top"><div><h2>{cur[2]}</h2><p>{cur[3]}</p></div></div>
+        {tpoOrders.loading ? <div className="loading">Loading…</div> : cur[0] === "needs" ? <TpBom readOnly /> : <PackingMaterials readOnly />}
+      </div>
+    </div>
+  );
+}
+
 // Third-party orders: orders of the third-party parties (replaces the Emergent "Velite Order Tracker"), with their parties, products, agreed rates and approvals.
 export default function ThirdParty() {
   const { tpoOrders, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials } = useData();

@@ -47,13 +47,13 @@ function List({ heading, rows, cols, search, onEdit, onAdd, total, extraFilters,
         <div className="rg-search" style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder={`🔎 Search ${heading.toLowerCase()}`} /></div>
         {extraFilters?.ui}
         <label className="chk"><input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} /> Show switched-off</label>
-        <button className="btn-primary sm" onClick={onAdd}>＋ Add</button>
+        {onAdd && <button className="btn-primary sm" onClick={onAdd}>＋ Add</button>}
       </div>
       {note && <div className="small-muted" style={{ marginBottom: 6 }}>{note}</div>}
       <div className="small-muted" style={{ marginBottom: 6 }}>{list.length} of {total}</div>
       {list.length === 0 ? <Empty>Nothing matches.</Empty> : (
         <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr>{cols.map((c) => <th key={c[0]}>{c[0]}</th>)}</tr></thead>
-          <tbody>{list.slice(0, limit).map((r) => <tr key={r.id} style={{ cursor: "pointer", opacity: r.is_active === false ? 0.5 : 1 }} onClick={() => onEdit(r)}>{cols.map((c) => <td key={c[0]}>{c[1](r)}</td>)}</tr>)}</tbody></table>
+          <tbody>{list.slice(0, limit).map((r) => <tr key={r.id} style={{ cursor: onEdit ? "pointer" : "default", opacity: r.is_active === false ? 0.5 : 1 }} onClick={onEdit ? () => onEdit(r) : undefined}>{cols.map((c) => <td key={c[0]}>{c[1](r)}</td>)}</tr>)}</tbody></table>
           {list.length > limit && <div style={{ padding: 8 }}><button className="btn-ghost" onClick={() => setLimit(limit + 300)}>Show more ({list.length - limit} left)</button></div>}</div>)}
     </>
   );
@@ -177,7 +177,7 @@ function UsedOn({ mat, lines, onClose }) {
 }
 
 const MAT_TYPES = ["Label", "Carton", "Tube", "Bottle", "Jar", "Cap", "Pump", "Pump / Dropper", "Dropper", "Plug", "Tray", "Insert", "Hologram", "Sticker", "Box", "Shipper", "Other"];
-export function PackingMaterials() {
+export function PackingMaterials({ readOnly = false }) {
   const { tpoPackingMaterials, tpoPacking, tpoOrders } = useData(); const [edit, setEdit] = useState(null); const [usedFor, setUsedFor] = useState(null);
   // which orders (and so which products) need each material
   const used = useMemo(() => {
@@ -200,13 +200,13 @@ export function PackingMaterials() {
   const F = [["material_name", "Material name"], ["material_type", "Type", ["select", MAT_TYPES]], ["print_kind", "Printed or unprinted", ["select", ["Unprinted", "Printed"]]], ["supplier", "Supplier"], ["specification", "Specification / size"], ["unit", "Unit (pcs, kg…)"], ["stock_qty", "Stock in hand", "num"], ["reorder_level", "Reorder level", "num"], ["notes", "Notes", "area"], ["is_active", "Active", "bool"]];
   return (<>
     <div className="qc-filters" style={{ marginBottom: 8, alignItems: "center" }}>
-      <button className="btn-primary sm" disabled={busy} onClick={refresh}>🔄 Refresh from the Purchase app</button>
+      {!readOnly && <button className="btn-primary sm" disabled={busy} onClick={refresh}>🔄 Refresh from the Purchase app</button>}
       <span className="small-muted">{msg || (last ? `Last refreshed ${new Date(last).toLocaleString("en-IN")}` : "Not loaded from the Purchase app yet.")}</span>
     </div>
-    <List heading="packing materials" rows={tpoPackingMaterials.rows} total={tpoPackingMaterials.rows.length} search={(r) => `${r.material_name} ${r.material_type} ${r.supplier}`} onAdd={() => setEdit({})} onEdit={setEdit}
+    <List heading="packing materials" rows={tpoPackingMaterials.rows} total={tpoPackingMaterials.rows.length} search={(r) => `${r.material_name} ${r.material_type} ${r.supplier}`} onAdd={readOnly ? null : () => setEdit({})} onEdit={readOnly ? null : setEdit}
       note="Packing materials you buy. Names added here are offered when you add packing material to an order."
       cols={[["Photo", (r) => <Thumb path={r.photo_path} />], ["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => { const u = used[String(r.material_name).toLowerCase()] || []; const open = u.filter((x) => isOpen(x.o)).length; return u.length ? <button className="btn-ghost sm" title="Show the orders and products" onClick={(e) => { e.stopPropagation(); setUsedFor(r); }}>{open} open{u.length > open ? ` · ${u.length - open} closed` : ""}</button> : 0; }]]} />
     {usedFor && <UsedOn mat={usedFor} lines={used[String(usedFor.material_name).toLowerCase()] || []} onClose={() => setUsedFor(null)} />}
-    {edit && <Editor title={edit.id ? edit.material_name : "New packing material"} table="tpo_packing_materials" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoPackingMaterials.reload} validate={(f) => (!String(f.material_name).trim() ? "Enter the material name." : null)} />}
+    {!readOnly && edit && <Editor title={edit.id ? edit.material_name : "New packing material"} table="tpo_packing_materials" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoPackingMaterials.reload} validate={(f) => (!String(f.material_name).trim() ? "Enter the material name." : null)} />}
   </>);
 }

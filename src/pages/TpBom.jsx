@@ -16,7 +16,7 @@ function download(name, rows) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-export default function TpBom() {
+export default function TpBom({ readOnly = false }) {
   const { tpoOrders } = useData();
   const formulas = useTable("bom_formulas", { order: "code", ascending: true });
   const rms = useTable("bom_raw_materials", { order: "name", ascending: true });
@@ -37,7 +37,7 @@ export default function TpBom() {
   // copy the BOM data by itself when this page is opened and the copy is more than an hour old
   const auto = useRef(false);
   useEffect(() => {
-    if (auto.current || log.loading) return; auto.current = true;
+    if (readOnly || auto.current || log.loading) return; auto.current = true;
     const last = log.rows[0]?.synced_at;
     if (last && Date.now() - new Date(last).getTime() < 60 * 60 * 1000) return;
     supabase.functions.invoke("bom-sync", { method: "POST", body: {} }).then(({ data, error }) => {
@@ -48,13 +48,13 @@ export default function TpBom() {
   return (
     <div>
       <div className="nx-tabs">
-        {[["need", "🧪 Raw material needed"], ["match", `🔗 Match products${unmatched ? ` (${unmatched} to do)` : ""}`], ["data", "⬆️ BOM data"]].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+        {(readOnly ? [["need", "🧪 Raw material needed"]] : [["need", "🧪 Raw material needed"], ["match", `🔗 Match products${unmatched ? ` (${unmatched} to do)` : ""}`], ["data", "⬆️ BOM data"]]).map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       {loading ? <div className="loading">Loading…</div>
-        : empty && tab !== "data" ? <div className="nx-soon"><b>The BOM data has not been loaded yet</b><p>Open the “BOM data” tab and load the export file from the BOM app.</p><button className="nx-new" onClick={() => setTab("data")}>Go to BOM data</button></div>
+        : empty && tab !== "data" ? <div className="nx-soon"><b>The BOM data has not been loaded yet</b>{readOnly ? <p>Ask the owner to load it.</p> : <><p>Open the “BOM data” tab and load the export file from the BOM app.</p><button className="nx-new" onClick={() => setTab("data")}>Go to BOM data</button></>}</div>
         : tab === "data" ? <Data formulas={formulas} rms={rms} pms={pms} aps={aps} log={log} />
         : tab === "match" ? <Match groups={groups} map={map} maps={maps} formulas={formulas.rows} aps={aps.rows} />
-        : <Need need={need} groups={groups} statuses={statuses} off={off} setOff={setOff} unmatched={unmatched} goMatch={() => setTab("match")} nOrders={used.length} />}
+        : <Need need={need} groups={groups} statuses={statuses} off={off} setOff={setOff} unmatched={unmatched} goMatch={readOnly ? null : () => setTab("match")} nOrders={used.length} />}
     </div>
   );
 }
@@ -87,7 +87,7 @@ function Need({ need, groups, statuses, off, setOff, unmatched, goMatch, nOrders
       <div className="nx-stat" style={{ borderTop: "4px solid #9333ea" }}><div><small>Material cost</small><b style={{ fontSize: 24 }}>{inr(need.rmCost + need.pmCost)}</b><small>raw {inr(need.rmCost)} · packing {inr(need.pmCost)}</small><em>Amount needed for the ordered pieces, at the BOM’s current rates</em></div><span style={{ background: "#f3e8ff" }}>₹</span></div>
     </div>
     <div className="small-muted" style={{ marginBottom: 10 }}>“Needed” is the exact amount for the ordered pieces (formula × pieces ÷ batch pieces). “If full batches” is what is used when whole batches are made. No wastage is added. Click a row to see which products need it. Costs use the BOM’s current rates.</div>
-    {unmatched > 0 && <div className="nx-panel" style={{ borderLeft: "4px solid #dc2626" }}><b>{unmatched} {unmatched === 1 ? "product has" : "products have"} no formula chosen yet.</b> They are not in the totals. <button className="btn-primary sm" onClick={goMatch}>Match them now</button></div>}
+    {unmatched > 0 && <div className="nx-panel" style={{ borderLeft: "4px solid #dc2626" }}><b>{unmatched} {unmatched === 1 ? "product has" : "products have"} no formula chosen yet.</b> They are not in the totals. {goMatch && <button className="btn-primary sm" onClick={goMatch}>Match them now</button>}</div>}
     <Tbl title="🧪 Raw materials" rows={need.rm} unit="kg" kind="r" cost={need.rmCost} fullCost={need.rmFullCost} />
     <Tbl title="📦 Packing materials" rows={need.pm} unit="pcs" kind="p" cost={need.pmCost} fullCost={need.pmFullCost} />
     <div className="nx-panel"><h3>Product by product <small>{need.products.length}</small></h3>
