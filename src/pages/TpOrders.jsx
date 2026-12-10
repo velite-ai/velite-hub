@@ -117,7 +117,12 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
       && (!pk || (pk === "issue" ? ["Not Available", "Partial"].includes(o.packing_overall_status) : o.packing_overall_status === pk))
       && (!dueIds || dueIds.has(o.id)) && (!lateIds || lateIds.has(o.id))
       && (!f.missing || MISSING[f.missing][1](o)) && (f.ageMin == null || (ageDays(o, today) ?? -1) > f.ageMin) && (f.ageMax == null || (ageDays(o, today) ?? 0) <= f.ageMax) && (!f.party || o.company_name === f.party))
-      .sort((a, b) => ((a.actual_order_date || "") < (b.actual_order_date || "") ? -1 : 1) * (sort === "oldest" ? 1 : -1));
+      .sort((a, b) => { // same date as the Age column; orders with no date always go last; ties keep a stable order
+        const da = a.actual_order_date || a.order_date || "", db = b.actual_order_date || b.order_date || "";
+        if (!da !== !db) return da ? -1 : 1;
+        if (da !== db) return (da < db ? -1 : 1) * (sort === "oldest" ? 1 : -1);
+        return String(a.created_at || "").localeCompare(String(b.created_at || ""));
+      });
   }, [tpoOrders.rows, q, show, batch, type, pack, sort, preset, today]); // eslint-disable-line
   const setBatchStatus = async (o, v) => { const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Batch status updated"); if (r.ok) tpoOrders.reload(); };
   const edit = openId === "new" ? { draft: true } : openId ? { row: tpoOrders.rows.find((o) => o.id === openId) } : null;
