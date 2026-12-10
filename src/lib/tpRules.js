@@ -1,0 +1,66 @@
+// Third-party orders, phase 1 rules (Dec 2026): what an order needs before it moves on or closes, the BOM price lookup and the change-log wording.
+// The database enforces the same two rules in supabase/tpo_phase1_v1.sql (tpo_orders_guard); keep the two in step.
+import { keyOf } from "./bomNeed";
+import { qtyOf, ageDays, isOpen, MISSING } from "./tpOrders";
+
+const blank = (v) => v == null || String(v).trim() === "";
+// a price is there when order_price holds a non-zero digit, or the order value is above zero (older orders hold a value but no price)
+export const hasPrice = (o) => /[1-9]/.test(String(o.order_price ?? "")) || Number(o.order_value) > 0;
+export const hasQty = (o) => Number(o.qty) > 0 || qtyOf(o.order_qty) > 0;
+
+// batch statuses that come after "Under Designing" (and the closed state)
+export const PAST_DESIGNING = ["Under Printing", "Can be processed", "Under Production", "Order Closed"];
+
+// What is missing for the move from `prev` to `next` (rows of tpo_orders). Only a CHANGE of status is checked, so old orders can still be edited. [] = fine.
+export function moveBlockers(prev, next) {
+  const out = [];
+  const to = next.batch_status, was = prev?.batch_status;
+  if (PAST_DESIGNING.includes(to) && was !== to) {
+    const m = [!hasQty(next) && "quantity", !hasPrice(next) && "price"].filter(Boolean);
+    if (m.length) out.push({ title: "Cannot move on from Under Designing yet", fill: m });
+  }
+  const closing = (to === "Order Closed" && was !== "Order Closed") || (next.order_status === "Closed" && prev?.order_status !== "Closed");
+  if (closing) {
+    const m = [blank(next.dispatch_date) && "dispatch date", blank(next.invoice_no) && "invoice number", !(Number(next.dispatched_qty) > 0) && "dispatched quantity"].filter(Boolean);
+    if (m.length) out.push({ title: "Cannot close this order yet", fill: m });
+  }
+  return out;
+}
+export const blockText = (blockers) => blockers.map((b) => `${b.title}. Fill in: ${b.fill.join(", ")}.`).join(" ");
+
+// Things that make an open order unreliable. Used by the Needs attention list.
+export const ISSUES = {
+  approval: MISSING.approval, eq: MISSING.eq, advDispatch: MISSING.advDispatch, value: MISSING.value,
+  old: ["Older than 60 days", (o, today) => (ageDays(o, today) ?? 0) > 60],
+};
+export const issuesOf = (o, today) => Object.entries(ISSUES).filter(([, [, fn]]) => fn(o, today)).map(([k]) => k);
+export const attentionRows = (orders, today) => orders.filter(isOpen).map((o) => ({ o, issues: issuesOf(o, today) })).filter((x) => x.issues.length)
+  .sort((a, b) => b.issues.length - a.issues.length || (ageDays(b.o, today) ?? 0) - (ageDays(a.o, today) ?? 0));
+
+// BOM selling price for a product: through the formula chosen in Match products, else the formula linked to its approval number.
+// maps = tpo_product_formula rows, aps = bom_approvals rows, prices = bom_formula_prices rows. Returns {price, code, via, date, mrp} or null.
+export function bomPriceFor({ brand, pack, approval }, maps, aps, prices) {
+  if (!String(brand || "").trim()) return null;
+  const chosen = maps.find((m) => m.product_key === keyOf(brand, pack) && m.formula_code)?.formula_code;
+  const ap = String(approval || "").trim().toUpperCase();
+  const viaApproval = chosen || !ap ? null : aps.find((a) => a.formula_code && String(a.approval_no || "").trim().toUpperCase() === ap)?.formula_code;
+  const code = chosen || viaApproval; const row = code ? prices.find((x) => x.code === code) : null;
+  const price = row && Number(row.sell_price) > 0 ? String(Number(row.sell_price)) : "";
+  return price ? { price, code, via: chosen ? "" : ", via approval", date: row.sell_price_date, mrp: Number(row.mrp) > 0 ? Number(row.mrp) : null } : null;
+}
+export const valueOf = (qty, price) => { const q = qtyOf(qty), p = Number(String(price ?? "").replace(/,/g, "")); return q > 0 && p > 0 ? Math.round(q * p * 100) / 100 : null; };
+
+// change log wording
+export const FIELD_LABELS = {
+  order_created: "Order created", order_date: "Order date", advance_received_date: "Advance receipt date", expected_dispatch_date: "Expected dispatch date", actual_order_date: "Counted from",
+  company_name: "Party", dealing_hand: "Dealing hand", brand_name: "Brand", pack_size: "Pack size", order_qty: "Quantity", qty: "Quantity (number)", order_price: "Price per piece", order_value: "Order value",
+  mrp: "MRP", retention_approval_number: "Approval number", equivalent_product_id: "Equivalent product", batch_status: "Batch status", order_status: "Order status", packing_overall_status: "Packing status",
+  advance_state: "Advance", advance_amount: "Advance amount", advance_remarks: "Advance remarks", dispatch_remarks: "Dispatch remarks", dispatch_date: "Dispatch date", invoice_no: "Invoice number", dispatched_qty: "Dispatched quantity",
+  remarks: "Remarks", packing_notes: "Packing notes", order_type: "Order type", classification: "Category", email_address: "Email", contact_no: "Contact no.", billing_address: "Billing address", delivery_address: "Delivery address",
+  delivery_type: "Delivery type", dispatch_through: "Dispatch through", gst_no: "GST no.", deleted_at: "Removed", deleted_by_name: "Removed by", upload_url: "File link", composition: "Composition", instruction: "Instruction",
+  party_id: "Linked party", product_id: "Linked product", ppc_id: "Agreed rate row", default_rate_per_unit_ex_gst: "Agreed rate", default_primary_pack: "Primary pack", default_shipper_with_box: "Shipper",
+  tm_registered: "Trademark registered", tm_affidavit_received: "Trademark affidavit", tm_party_informed: "Party informed (trademark)", tm_reason: "Trademark reason", tm_status: "Trademark status", tm_app_no: "Trademark app no.",
+};
+export const fieldLabel = (k) => FIELD_LABELS[k] || k.replace(/_/g, " ");
+// fields that are only links or copies; hidden from the log unless "show all" is ticked
+export const QUIET_FIELDS = new Set(["party_id", "product_id", "ppc_id", "default_rate_per_unit_ex_gst", "default_primary_pack", "default_shipper_with_box", "tm_source_id", "actual_order_date", "qty", "packing_overall_status"]);
