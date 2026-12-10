@@ -81,7 +81,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
   const [pack, setPack] = useState(""); const [sort, setSort] = useState("oldest"); const [limit, setLimit] = useState(150);
   const [appr, setAppr] = useState(null);
   const apprKey = (v) => String(v || "").trim().toUpperCase();
-  const apprRows = useMemo(() => appr ? tpoOrders.rows.filter((o) => !o.deleted_at && apprKey(o.retention_approval_number) === apprKey(appr)).sort((a, b) => ((a.actual_order_date || "") < (b.actual_order_date || "") ? -1 : 1)) : [], [appr, tpoOrders.rows]);
+  const apprRows = useMemo(() => appr ? tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o) && apprKey(o.retention_approval_number) === apprKey(appr)).sort((a, b) => ((a.actual_order_date || "") < (b.actual_order_date || "") ? -1 : 1)) : [], [appr, tpoOrders.rows]);
   const today = todayISO();
   const f = preset || {};
   const rows = useMemo(() => {
@@ -142,7 +142,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
       {importing && <ImportCsv onClose={() => setImporting(false)} />}
       {appr && (
         <Modal wide title={`Orders with approval number: ${appr.trim()}`} onClose={() => setAppr(null)} actions={<button className="btn-ghost" onClick={() => setAppr(null)}>Close</button>}>
-          <div className="small-muted" style={{ marginBottom: 8 }}>All orders sharing the same approval number, open and closed. Found {apprRows.length} {apprRows.length === 1 ? "order" : "orders"}.</div>
+          <div className="small-muted" style={{ marginBottom: 8 }}>Active orders sharing the same approval number (closed orders are left out). Found {apprRows.length} active {apprRows.length === 1 ? "order" : "orders"}.</div>
           <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Date</th><th>Company</th><th>Brand</th><th>Pack</th><th>Qty</th><th>Batch status</th><th>Packing</th></tr></thead>
             <tbody>{apprRows.map((o) => (
               <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8", "--bg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[0], "--fg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[1] }} onClick={() => { setAppr(null); setOpenId(o.id); }}>
