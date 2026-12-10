@@ -1157,3 +1157,6 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield;}
 .tp-more>summary{cursor:pointer;padding:8px 0;list-style:revert}
 
 .mt-tag{display:inline-block;background:#ede9fe;color:#5b21b6;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600}
+
+/* Order rows keep their sheet colour on hover (the generic table hover used to paint them near-white, hiding white text) */
+.nx-orow:hover td,.nx-ind .tbl tr.nx-orow:hover td,.nx-ind .nx-tbl tr.nx-orow:hover td,.qc-tbl tr.nx-orow:hover td{background:var(--bg,#fff);color:var(--fg,inherit);filter:brightness(.94)}
