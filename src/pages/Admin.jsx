@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { ROLES } from "../lib/constants";
@@ -28,6 +28,13 @@ function Users() {
   const [ask, dialog] = useConfirm();
   const [resetFor, setResetFor] = useState(null);
   const [adding, setAdding] = useState(false);
+  const wrapRef = useRef(null);
+  // Keep the table header just under the (sticky) page header, whatever height that has.
+  useEffect(() => {
+    const set = () => { const h = document.querySelector(".header")?.getBoundingClientRect().height || 0; wrapRef.current?.style.setProperty("--ac-top", `${Math.round(h)}px`); };
+    set(); window.addEventListener("resize", set); const t = setTimeout(set, 500);
+    return () => { window.removeEventListener("resize", set); clearTimeout(t); };
+  }, [profiles.rows.length]);
   const pending = profiles.rows.filter((p) => p.status === "pending");
   const others = profiles.rows.filter((p) => p.status !== "pending");
 
@@ -101,7 +108,7 @@ function Users() {
         <div className="small-muted">Changes save at once. The person sees them after reloading the Hub.</div>
       </details>
       <div className="day-block-title" style={{ marginTop: 18 }}>Team</div>
-      <div className="table-wrap ac-wrap">
+      <div className="table-wrap ac-wrap" ref={wrapRef}>
         <table className="tbl ac-tbl">
           <thead><tr>
             <th className="ac-c-name">Person</th><th>Role</th>
