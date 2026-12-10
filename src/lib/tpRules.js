@@ -61,6 +61,25 @@ export const FIELD_LABELS = {
   party_id: "Linked party", product_id: "Linked product", ppc_id: "Agreed rate row", default_rate_per_unit_ex_gst: "Agreed rate", default_primary_pack: "Primary pack", default_shipper_with_box: "Shipper",
   tm_registered: "Trademark registered", tm_affidavit_received: "Trademark affidavit", tm_party_informed: "Party informed (trademark)", tm_reason: "Trademark reason", tm_status: "Trademark status", tm_app_no: "Trademark app no.",
 };
-export const fieldLabel = (k) => FIELD_LABELS[k] || k.replace(/_/g, " ");
+export const fieldLabel = (k) => FIELD_LABELS[k] || (k.startsWith("stage_") ? `Stage: ${STAGE_LABEL[k.slice(6)] || k.slice(6)}` : k.replace(/_/g, " "));
 // fields that are only links or copies; hidden from the log unless "show all" is ticked
 export const QUIET_FIELDS = new Set(["party_id", "product_id", "ppc_id", "default_rate_per_unit_ex_gst", "default_primary_pack", "default_shipper_with_box", "tm_source_id", "actual_order_date", "qty", "packing_overall_status"]);
+
+// ---- stages (phase 2b) ----
+export const STAGES = [["formula", "Formula approved"], ["artwork", "Artwork approved"], ["packing", "Packing material ready"], ["production", "Production"], ["qc", "QC release"], ["dispatch", "Dispatch"]];
+export const STAGE_LABEL = Object.fromEntries(STAGES);
+// suggested number of days BEFORE the expected dispatch date by which each stage should be done (editable per order)
+export const STAGE_LEAD = { formula: 25, artwork: 20, packing: 10, production: 5, qc: 2, dispatch: 0 };
+const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export const suggestDue = (dispatchISO) => (dispatchISO ? Object.fromEntries(STAGES.map(([k]) => [k, addDays(dispatchISO, -STAGE_LEAD[k])])) : {});
+// the stage an order is at: the first one (in pipeline order) that is not done and has a due date; late when that date has passed
+export function nextStage(stages) {
+  const by = Object.fromEntries((stages || []).map((x) => [x.stage, x]));
+  for (const [k] of STAGES) { const x = by[k]; if (x && x.due_date && !x.done_date) return x; }
+  return null;
+}
+export const lateDays = (x, today) => (x && x.due_date && !x.done_date && x.due_date < today ? Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${x.due_date}T00:00:00Z`)) / 86400000) : 0);
+// every late stage of the open orders, longest late first
+export function lateStages(stageRows, openOrderIds, today) {
+  return stageRows.filter((x) => openOrderIds.has(x.order_id) && lateDays(x, today) > 0).map((x) => ({ ...x, late: lateDays(x, today) })).sort((a, b) => b.late - a.late);
+}
