@@ -16,6 +16,8 @@ import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggest
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
 const txt = (v) => { const s = String(v ?? "").trim(); return s || null; };
 const nm = (v) => { const s = String(v ?? "").replace(/,/g, "").trim(); if (!s) return null; const n = Number(s); return Number.isFinite(n) ? n : null; };
+// order value = quantity x price per piece (blank when either is missing)
+const calcValue = (qty, price) => { const q = qtyOf(qty), p = Number(String(price ?? "").replace(/,/g, "")); return q > 0 && p > 0 ? String(Math.round(q * p * 100) / 100) : null; };
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const Chip = ({ text, color }) => <span className="tp-chip" style={{ background: color || "#94a3b8" }}>{text}</span>;
 
@@ -286,8 +288,13 @@ function OrderForm({ row, onClose }) {
   const setQty = (e) => {
     const v = e.target.value;
     if (/[^0-9,\s]/.test(v)) { toast("Quantity takes numbers only. Write anything else, like 3100 + 1434, in Remarks.", "err"); return; }
-    setF((x) => ({ ...x, order_qty: v })); setMats((m) => scaleLines(m, v));
+    setF((x) => ({ ...x, order_qty: v, order_value: calcValue(v, x.order_price) ?? x.order_value })); setMats((m) => scaleLines(m, v));
   };
+  const setPrice = (v) => setF((x) => ({ ...x, order_price: v, order_value: calcValue(x.order_qty, v) ?? x.order_value }));
+  const agreedRate = ppc?.rate_per_unit_ex_gst != null && Number(ppc.rate_per_unit_ex_gst) > 0 ? String(Number(ppc.rate_per_unit_ex_gst)) : "";
+  // a new order starts with the agreed rate of this party and product
+  useEffect(() => { if (isNew && agreedRate && !String(f.order_price || "").trim()) setPrice(agreedRate); }, [agreedRate]); // eslint-disable-line react-hooks/exhaustive-deps
+  const impliedPrice = !String(f.order_price || "").trim() && qtyOf(f.order_qty) > 0 && Number(f.order_value) > 0 ? Math.round((Number(f.order_value) / qtyOf(f.order_qty)) * 100) / 100 : null;
   const setMat = (key, k, v) => setMats((m) => m.map((x) => ((x.id || x.key) === key ? { ...x, [k]: v, _copied: false, ...(k === "required_qty" ? { auto: false } : {}) } : x)));
   const addMat = (kind) => setMats((m) => [...m, { key: Math.random().toString(36).slice(2), item_type: "", kind, by_party: false, required_qty: "", available_qty: "", remarks: "" }]);
   const matNames = (kind) => [...new Set(tpoPackingMaterials.rows.filter((m) => m.is_active && (m.print_kind ? m.print_kind.toLowerCase() : kindOf(m.material_name)) === kind).map((m) => m.material_name))];
@@ -392,6 +399,8 @@ function OrderForm({ row, onClose }) {
             : <input className="form-inp" value={f.pack_size} onChange={(e) => { const v = e.target.value; setF((x) => ({ ...x, pack_size: v })); }} onBlur={() => autoFill(null, f.brand_name, f.pack_size, f.order_qty)} placeholder="e.g. 30 ML" />}
           {packSizes.length > 0 && !packSizes.includes(f.pack_size) && f.pack_size && !otherPack && <input className="form-inp" style={{ marginTop: 6 }} value={f.pack_size} onChange={(e) => setF((x) => ({ ...x, pack_size: e.target.value }))} />}</Field>
         <Field label="Quantity (pcs)" hint="Numbers only. Put any note in Remarks."><input className="form-inp" inputMode="numeric" value={f.order_qty} onChange={setQty} /></Field>
+        <Field label="Price per piece (₹, ex GST)" hint={agreedRate && String(f.order_price) !== agreedRate ? <span>Agreed rate for this party and product: <b>₹{agreedRate}</b>. <button type="button" className="btn-ghost sm" onClick={() => setPrice(agreedRate)}>Use ₹{agreedRate}</button></span> : impliedPrice ? <span>The saved value works out to <b>₹{impliedPrice}</b> a piece. <button type="button" className="btn-ghost sm" onClick={() => setPrice(String(impliedPrice))}>Use as price</button></span> : "Order value = quantity × price."}><input className="form-inp" inputMode="decimal" value={f.order_price} onChange={(e) => setPrice(e.target.value)} /></Field>
+        <Field label="Order value (₹)" hint="Worked out from quantity × price. You can type a different value."><input className="form-inp" inputMode="decimal" value={f.order_value} onChange={set("order_value")} /></Field>
         <Field label="Order type" hint="Tick one, or two (an Export order may also be Drugs or Cosmetics)."><div className="nx-chips" style={{ margin: 0 }}>{ORDER_TYPES.map((t) => <button type="button" key={t} className={types.includes(t) ? "on" : ""} style={{ "--c": "#4f46e5" }} onClick={() => toggleType(t)}>{t}</button>)}</div></Field>
         {T("MRP", "mrp")}
       </div>
