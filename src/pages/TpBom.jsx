@@ -103,13 +103,19 @@ function Need({ need, groups, statuses, off, setOff, unmatched, goMatch, nOrders
 function Match({ groups, map, maps, formulas, aps, initialQ = "" }) {
   const [q, setQ] = useState(initialQ); const [mode, setMode] = useState("todo"); const [busy, setBusy] = useState(false);
   const rows = useMemo(() => groups.map((g) => ({ ...g, sug: suggest(g.brand, g.pack, formulas), hint: approvalHint(g, aps, formulas) })), [groups, formulas, aps]);
-  const bad = useMemo(() => rows.filter((r) => map[r.key] && disagrees(r.hint, map[r.key], formulas)), [rows, map, formulas]);
+  // confirmed = a person marked the chosen formula as correct; it counts only while it is still the chosen formula
+  const confirmed = useMemo(() => new Set(maps.rows.filter((m) => m.formula_code && m.confirmed_formula === m.formula_code).map((m) => m.product_key)), [maps.rows]);
+  const bad = useMemo(() => rows.filter((r) => map[r.key] && !confirmed.has(r.key) && disagrees(r.hint, map[r.key], formulas)), [rows, map, formulas, confirmed]);
   const todo = rows.filter((r) => !map[r.key]).length;
   const list = rows.filter((r) => (mode === "all" || (mode === "todo" ? !map[r.key] : bad.includes(r))) && (!q.trim() || r.label.toLowerCase().includes(q.trim().toLowerCase())));
   const save = async (g, code) => {
     const body = { product_key: g.key, brand_name: g.brand, pack_size: g.pack, formula_code: code || null };
     const r = await supabase.from("tpo_product_formula").upsert(body, { onConflict: "product_key" });
     if (r.error) toast(r.error.message, "err"); else maps.reload();
+  };
+  const confirmCorrect = async (g, on) => {
+    const r = await supabase.from("tpo_product_formula").update({ confirmed_formula: on ? map[g.key] : null }).eq("product_key", g.key);
+    if (r.error) toast(r.error.message, "err"); else { toast(on ? "Marked as correct" : "Mark removed"); maps.reload(); }
   };
   // clear = the approval's formula in the right pack size, or one name+size match that is clearly ahead
   const pick = (r) => (r.hint?.code && r.hint.sizeOk ? r.hint.code : confident(r.sug) ? r.sug[0].code : null);
@@ -129,12 +135,14 @@ function Match({ groups, map, maps, formulas, aps, initialQ = "" }) {
     <div className="small-muted" style={{ marginBottom: 8 }}>Choose the BOM formula for each product once; it is remembered. “Clear matches” are products whose approval number points to a formula in the right pack size, or whose name and pack size agree with exactly one formula — check them, then confirm. “Needs a check” lists products whose chosen formula disagrees with their approval number. {aps.length ? `${linked} of ${aps.length} BOM approvals have a formula linked.` : "The BOM approvals have not been loaded yet — load a new export on the BOM data tab."}</div>
     {list.length === 0 ? <Empty>{mode === "todo" ? "Every product has a formula chosen. 🎉" : mode === "check" ? "No chosen formula disagrees with its approval number." : "Nothing matches."}</Empty> : (
       <div className="table-wrap"><table className="tbl nx-tbl"><thead><tr><th>Order product</th><th style={{ textAlign: "right" }}>Pending pcs</th><th>BOM formula</th></tr></thead>
-        <tbody>{list.map((r) => { const cur = map[r.key] || ""; const known = formulas.find((f) => f.code === cur); const wrong = cur && disagrees(r.hint, cur, formulas); return (
+        <tbody>{list.map((r) => { const cur = map[r.key] || ""; const known = formulas.find((f) => f.code === cur); const ok = confirmed.has(r.key); const wrong = cur && !ok && disagrees(r.hint, cur, formulas); return (
           <tr key={r.key} style={wrong ? { background: "#fef2f2" } : undefined}><td><b>{r.brand}</b><small style={{ color: "#64748b" }}> · {r.pack || "no size"}</small>
             {r.hint && <div style={{ fontSize: 12, color: "#475569", marginTop: 2 }}>Approval <b>{r.hint.approvalNo}</b>{r.hint.names ? <> · covers {r.hint.names.slice(0, 110)}{r.hint.names.length > 110 ? "…" : ""}</> : null}{!r.hint.code && <em style={{ color: "#94a3b8" }}> · no formula linked in the BOM</em>}</div>}</td>
             <td style={{ textAlign: "right" }}>{r.qty.toLocaleString("en-IN")}</td>
             <td><FormulaPick formulas={formulas} cur={cur} known={known} hint={r.hint} sug={r.sug} onPick={(code) => save(r, code)} />
-              {known && <> <Badge ok={!!known.validated_at} /></>}</td>
+              {known && <> <Badge ok={!!known.validated_at} /></>}
+              {wrong && <div style={{ marginTop: 4 }}><button className="btn-ghost sm" style={{ color: "#15803d", borderColor: "#86efac" }} title="The approval points to a different formula, but the chosen one is right" onClick={() => confirmCorrect(r, true)}>✔ Confirmed correct</button></div>}
+              {ok && <div style={{ marginTop: 4 }}><span className="nx-chip" style={{ color: "#15803d", background: "#dcfce7", borderColor: "#86efac" }}>✔ Confirmed correct</span> <button className="btn-ghost sm" onClick={() => confirmCorrect(r, false)}>Undo</button></div>}</td>
 </tr>); })}</tbody></table></div>)}
   </>);
 }
