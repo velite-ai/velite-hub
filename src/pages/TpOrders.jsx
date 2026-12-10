@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
-import { useData, run, toast } from "../lib/data";
+import { useData, useTable, run, toast } from "../lib/data";
+import { groupOrders, computeNeed } from "../lib/bomNeed";
 import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
@@ -18,8 +19,16 @@ const nm = (v) => { const s = String(v ?? "").replace(/,/g, "").trim(); if (!s) 
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const Chip = ({ text, color }) => <span className="tp-chip" style={{ background: color || "#94a3b8" }}>{text}</span>;
 
-export function Dashboard({ openOrder, goOrders }) {
+export function Dashboard({ openOrder, goOrders, goBom }) {
   const { tpoOrders } = useData();
+  // products whose raw / packing material cannot be worked out yet: the owner fixes them one by one
+  const bomFormulas = useTable("bom_formulas", { order: "code", ascending: true }); const bomMaps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
+  const gaps = useMemo(() => {
+    if (bomFormulas.loading || bomMaps.loading || bomFormulas.rows.length === 0) return [];
+    const map = Object.fromEntries(bomMaps.rows.filter((m) => m.formula_code).map((m) => [m.product_key, m.formula_code]));
+    const g = groupOrders(tpoOrders.rows.filter(isOpen));
+    return computeNeed(g, map, bomFormulas.rows, [], []).skipped;
+  }, [tpoOrders.rows, bomFormulas.rows, bomFormulas.loading, bomMaps.rows, bomMaps.loading]);
   const today = todayISO();
   const [fl, setFl] = useState({ type: "", cls: "", brand: "" });
   const all = tpoOrders.rows.filter((o) => !o.deleted_at);
@@ -47,6 +56,17 @@ export function Dashboard({ openOrder, goOrders }) {
         {card("Due in 7 days", d.due.length, "by dispatch date", "📅", "#ca8a04", "#fef3c7", { due: true })}
         {card("Delayed", d.delayed.length, "past dispatch date", "🚨", "#ea580c", "#ffedd5", { delayed: true })}
       </div>
+      {gaps.length > 0 && goBom && <div className="nx-panel" style={{ borderLeft: "4px solid #dc2626" }}>
+        <h3>🧪 Raw and packing material cannot be worked out for {gaps.length} {gaps.length === 1 ? "product" : "products"} <small>Gurmeet and Digvijay cannot plan these until you fix them</small></h3>
+        {gaps.slice(0, 8).map((s) => (
+          <div key={s.key} className="nx-li" style={{ cursor: "default" }}>
+            <span><b>{s.label}</b><small>{s.qty ? `${s.qty.toLocaleString("en-IN")} pcs pending` : "no quantity"}</small></span>
+            <span><span style={{ color: "#dc2626", marginRight: 8 }}>{s.reason}</span>
+              {/formula/i.test(s.reason) ? <button className="btn-primary sm" onClick={() => goBom(s.label)}>Choose formula →</button>
+                : /quantity/i.test(s.reason) && s.orders?.[0] ? <button className="btn-primary sm" onClick={() => openOrder({ id: s.orders[0] })}>Add quantity →</button> : null}</span>
+          </div>))}
+        <div style={{ marginTop: 8 }}><button className="btn-ghost sm" onClick={() => goBom("")}>{gaps.length > 8 ? `Resolve all ${gaps.length} one by one →` : "Open Match products →"}</button></div>
+      </div>}
       {attention.length > 0 && <div className="nx-panel nx-attn"><h3>Needs attention <small>click to see the orders</small></h3><div className="nx-attn-grid">{attention.map(([k, text, , filter, ic]) => <button key={k} onClick={() => goOrders(filter)}><span>{ic}</span>{text}<i>→</i></button>)}</div>
         {ins.missing.dispatch.rows.length === ins.open.length && ins.open.length > 0 && <div className="rg-note amber" style={{ marginTop: 8 }}>No open order has a dispatch date, so "Due in 7 days" and "Delayed" cannot work. Add the expected dispatch date in each order, or use the ageing view below.</div>}</div>}
       <div className="nx-two">

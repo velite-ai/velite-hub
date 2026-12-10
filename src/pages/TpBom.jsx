@@ -16,15 +16,16 @@ function download(name, rows) {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-export default function TpBom() {
+export default function TpBom({ readOnly = false, focus = null, openOrder = null }) {
   const { tpoOrders } = useData();
   const formulas = useTable("bom_formulas", { order: "code", ascending: true });
-  const rms = useTable("bom_raw_materials", { order: "name", ascending: true });
-  const pms = useTable("bom_packing_items", { order: "name", ascending: true });
+  const rms = useTable(readOnly ? "bom_raw_materials_lite" : "bom_raw_materials", { order: "name", ascending: true });
+  const pms = useTable(readOnly ? "bom_packing_items_lite" : "bom_packing_items", { order: "name", ascending: true });
   const aps = useTable("bom_approvals", { order: "approval_no", ascending: true });
   const maps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
   const log = useTable("bom_sync_log", { order: "synced_at", ascending: false });
-  const [tab, setTab] = useState("need"); const [off, setOff] = useState([]);
+  const [tab, setTab] = useState(focus?.tab || "need"); const [off, setOff] = useState([]); const [matchQ, setMatchQ] = useState(focus?.q || "");
+  useEffect(() => { if (focus && !readOnly) { setTab(focus.tab || "need"); setMatchQ(focus.q || ""); } }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = useMemo(() => tpoOrders.rows.filter(isOpen), [tpoOrders.rows]);
   const statuses = useMemo(() => [...new Set(open.map((o) => o.batch_status || "No Status"))].sort(), [open]);
   const used = useMemo(() => open.filter((o) => !off.includes(o.batch_status || "No Status")), [open, off]);
@@ -37,7 +38,7 @@ export default function TpBom() {
   // copy the BOM data by itself when this page is opened and the copy is more than an hour old
   const auto = useRef(false);
   useEffect(() => {
-    if (auto.current || log.loading) return; auto.current = true;
+    if (readOnly || auto.current || log.loading) return; auto.current = true;
     const last = log.rows[0]?.synced_at;
     if (last && Date.now() - new Date(last).getTime() < 60 * 60 * 1000) return;
     supabase.functions.invoke("bom-sync", { method: "POST", body: {} }).then(({ data, error }) => {
@@ -48,31 +49,32 @@ export default function TpBom() {
   return (
     <div>
       <div className="nx-tabs">
-        {[["need", "🧪 Raw material needed"], ["match", `🔗 Match products${unmatched ? ` (${unmatched} to do)` : ""}`], ["data", "⬆️ BOM data"]].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+        {(readOnly ? [["need", "🧪 Raw material needed"]] : [["need", "🧪 Raw material needed"], ["match", `🔗 Match products${unmatched ? ` (${unmatched} to do)` : ""}`], ["data", "⬆️ BOM data"]]).map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       {loading ? <div className="loading">Loading…</div>
-        : empty && tab !== "data" ? <div className="nx-soon"><b>The BOM data has not been loaded yet</b><p>Open the “BOM data” tab and load the export file from the BOM app.</p><button className="nx-new" onClick={() => setTab("data")}>Go to BOM data</button></div>
+        : empty && tab !== "data" ? <div className="nx-soon"><b>The BOM data has not been loaded yet</b>{readOnly ? <p>Ask the owner to load it.</p> : <><p>Open the “BOM data” tab and load the export file from the BOM app.</p><button className="nx-new" onClick={() => setTab("data")}>Go to BOM data</button></>}</div>
         : tab === "data" ? <Data formulas={formulas} rms={rms} pms={pms} aps={aps} log={log} />
-        : tab === "match" ? <Match groups={groups} map={map} maps={maps} formulas={formulas.rows} aps={aps.rows} />
-        : <Need need={need} groups={groups} statuses={statuses} off={off} setOff={setOff} unmatched={unmatched} goMatch={() => setTab("match")} nOrders={used.length} />}
+        : tab === "match" ? <Match key={matchQ} initialQ={matchQ} groups={groups} map={map} maps={maps} formulas={formulas.rows} aps={aps.rows} />
+        : <Need need={need} groups={groups} statuses={statuses} off={off} setOff={setOff} unmatched={unmatched} goMatch={readOnly ? null : (q) => { setMatchQ(typeof q === "string" ? q : ""); setTab("match"); }} nOrders={used.length} readOnly={readOnly} openOrder={openOrder} />}
     </div>
   );
 }
 
-function Need({ need, groups, statuses, off, setOff, unmatched, goMatch, nOrders }) {
+function Need({ need, groups, statuses, off, setOff, unmatched, goMatch, nOrders, readOnly, openOrder }) {
   const [openRow, setOpenRow] = useState(null);
   const noFormula = need.skipped.filter((x) => /formula/i.test(x.reason)).length, noQty = need.skipped.filter((x) => /quantity/i.test(x.reason)).length;
   const toggle = (s) => setOff(off.includes(s) ? off.filter((x) => x !== s) : [...off, s]);
+  const strip = (r) => (readOnly ? r.filter((_, i) => ![5, 6, 7].includes(i)) : r); // view-only people get no rates or costs
   const exportCsv = () => download("raw-material-needed.csv", [
-    ["Type", "Item", "Needed (prorated)", "Unit", "If full batches are made", "Rate", "Cost (prorated)", "Cost (full batches)", "From validated formulas only?"],
-    ...need.rm.map((x) => ["Raw material", x.name, x.prorated, "kg", x.full, x.rate, x.cost, x.fullCost, x.unvalidated ? "No" : "Yes"]),
-    ...need.pm.map((x) => ["Packing", x.name, x.prorated, x.unit || "pcs", x.full, x.rate, x.cost, x.fullCost, x.unvalidated ? "No" : "Yes"])]);
+    ...[["Type", "Item", "Needed (prorated)", "Unit", "If full batches are made", "Rate", "Cost (prorated)", "Cost (full batches)", "From validated formulas only?"]].map(strip),
+    ...need.rm.map((x) => strip(["Raw material", x.name, x.prorated, "kg", x.full, x.rate, x.cost, x.fullCost, x.unvalidated ? "No" : "Yes"])),
+    ...need.pm.map((x) => strip(["Packing", x.name, x.prorated, x.unit || "pcs", x.full, x.rate, x.cost, x.fullCost, x.unvalidated ? "No" : "Yes"]))]);
   const Tbl = ({ title, rows, unit, kind, cost, fullCost }) => (
-    <div className="nx-panel"><h3>{title} <small>{rows.length} items · {inr(cost)} (full batches {inr(fullCost)})</small></h3>
-      {rows.length === 0 ? <Empty>Nothing yet.</Empty> : <div className="table-wrap"><table className="tbl nx-tbl"><thead><tr><th>Item</th><th style={{ textAlign: "right" }}>Needed</th><th style={{ textAlign: "right" }}>If full batches</th><th style={{ textAlign: "right" }}>Rate</th><th style={{ textAlign: "right" }}>Cost</th></tr></thead>
+    <div className="nx-panel"><h3>{title} <small>{rows.length} items{readOnly ? "" : ` · ${inr(cost)} (full batches ${inr(fullCost)})`}</small></h3>
+      {rows.length === 0 ? <Empty>Nothing yet.</Empty> : <div className="table-wrap"><table className="tbl nx-tbl"><thead><tr><th>Item</th><th style={{ textAlign: "right" }}>Needed</th><th style={{ textAlign: "right" }}>If full batches</th>{!readOnly && <><th style={{ textAlign: "right" }}>Rate</th><th style={{ textAlign: "right" }}>Cost</th></>}</tr></thead>
         <tbody>{rows.map((x) => { const k = kind + x.id; return (<Fragment key={k}>
-          <tr className="clickable" onClick={() => setOpenRow(openRow === k ? null : k)}><td><b>{x.name}</b></td><td style={{ textAlign: "right" }}><b>{kg(x.prorated)}</b> {x.unit || unit}</td><td style={{ textAlign: "right", color: "#64748b" }}>{kg(x.full)} {x.unit || unit}</td><td style={{ textAlign: "right" }}>{x.rate ? inr(x.rate) : "—"}</td><td style={{ textAlign: "right" }}>{inr(x.cost)}</td></tr>
-          {openRow === k && <tr><td colSpan={5} style={{ background: "#f8fafc" }}><div className="small-muted" style={{ marginBottom: 4 }}>Needed for:</div>{x.used.map((u, i) => <div key={i} style={{ display: "flex", gap: 12, justifyContent: "space-between", maxWidth: 640 }}><span>{u.product}</span><span>{kg(u.qty)} <small style={{ color: "#64748b" }}>· full batch {kg(u.full)}</small></span></div>)}</td></tr>}</Fragment>); })}</tbody></table></div>}
+          <tr className="clickable" onClick={() => setOpenRow(openRow === k ? null : k)}><td><b>{x.name}</b></td><td style={{ textAlign: "right" }}><b>{kg(x.prorated)}</b> {x.unit || unit}</td><td style={{ textAlign: "right", color: "#64748b" }}>{kg(x.full)} {x.unit || unit}</td>{!readOnly && <><td style={{ textAlign: "right" }}>{x.rate ? inr(x.rate) : "—"}</td><td style={{ textAlign: "right" }}>{inr(x.cost)}</td></>}</tr>
+          {openRow === k && <tr><td colSpan={readOnly ? 3 : 5} style={{ background: "#f8fafc" }}><div className="small-muted" style={{ marginBottom: 4 }}>Needed for:</div>{x.used.map((u, i) => <div key={i} style={{ display: "flex", gap: 12, justifyContent: "space-between", maxWidth: 640 }}><span>{u.product}</span><span>{kg(u.qty)} <small style={{ color: "#64748b" }}>· full batch {kg(u.full)}</small></span></div>)}</td></tr>}</Fragment>); })}</tbody></table></div>}
     </div>);
   return (<>
     <div className="nx-bar">
@@ -84,22 +86,22 @@ function Need({ need, groups, statuses, off, setOff, unmatched, goMatch, nOrders
       <div className="nx-stat" style={{ borderTop: "4px solid #4f46e5" }}><div><small>Open orders</small><b>{nOrders}</b><small>for {groups.length} different products</small><em>Orders not yet closed, with the batch statuses ticked above</em></div><span style={{ background: "#e0e7ff" }}>📋</span></div>
       <div className="nx-stat" style={{ borderTop: "4px solid #16a34a" }}><div><small>Products worked out</small><b>{need.products.length} <i>of {groups.length}</i></b><small>{need.products.length - need.unvalidated} formula validated · {need.unvalidated} not yet validated</small><em>Formula chosen and quantity known. These make up the totals below.</em></div><span style={{ background: "#dcfce7" }}>🧪</span></div>
       <div className="nx-stat" style={{ borderTop: need.skipped.length ? "4px solid #dc2626" : "4px solid #16a34a" }}><div><small>Products left out</small><b>{need.skipped.length}</b>{need.skipped.length ? <small>{noFormula} without a formula · {noQty} without a quantity</small> : <small>None. Every product is counted.</small>}<em>{need.skipped.length ? "Listed at the bottom with the reason. Fix it and they join the totals." : "Nothing is missing from the totals."}</em></div><span style={{ background: "#fee2e2" }}>⚠️</span></div>
-      <div className="nx-stat" style={{ borderTop: "4px solid #9333ea" }}><div><small>Material cost</small><b style={{ fontSize: 24 }}>{inr(need.rmCost + need.pmCost)}</b><small>raw {inr(need.rmCost)} · packing {inr(need.pmCost)}</small><em>Amount needed for the ordered pieces, at the BOM’s current rates</em></div><span style={{ background: "#f3e8ff" }}>₹</span></div>
+      {!readOnly && <div className="nx-stat" style={{ borderTop: "4px solid #9333ea" }}><div><small>Material cost</small><b style={{ fontSize: 24 }}>{inr(need.rmCost + need.pmCost)}</b><small>raw {inr(need.rmCost)} · packing {inr(need.pmCost)}</small><em>Amount needed for the ordered pieces, at the BOM’s current rates</em></div><span style={{ background: "#f3e8ff" }}>₹</span></div>}
     </div>
-    <div className="small-muted" style={{ marginBottom: 10 }}>“Needed” is the exact amount for the ordered pieces (formula × pieces ÷ batch pieces). “If full batches” is what is used when whole batches are made. No wastage is added. Click a row to see which products need it. Costs use the BOM’s current rates.</div>
-    {unmatched > 0 && <div className="nx-panel" style={{ borderLeft: "4px solid #dc2626" }}><b>{unmatched} {unmatched === 1 ? "product has" : "products have"} no formula chosen yet.</b> They are not in the totals. <button className="btn-primary sm" onClick={goMatch}>Match them now</button></div>}
+    <div className="small-muted" style={{ marginBottom: 10 }}>“Needed” is the exact amount for the ordered pieces (formula × pieces ÷ batch pieces). “If full batches” is what is used when whole batches are made. No wastage is added. Click a row to see which products need it.{readOnly ? "" : " Costs use the BOM’s current rates."}</div>
+    {unmatched > 0 && <div className="nx-panel" style={{ borderLeft: "4px solid #dc2626" }}><b>{unmatched} {unmatched === 1 ? "product has" : "products have"} no formula chosen yet.</b> They are not in the totals. {goMatch && <button className="btn-primary sm" onClick={goMatch}>Match them now</button>}</div>}
     <Tbl title="🧪 Raw materials" rows={need.rm} unit="kg" kind="r" cost={need.rmCost} fullCost={need.rmFullCost} />
     <Tbl title="📦 Packing materials" rows={need.pm} unit="pcs" kind="p" cost={need.pmCost} fullCost={need.pmFullCost} />
     <div className="nx-panel"><h3>Product by product <small>{need.products.length}</small></h3>
       <div className="table-wrap"><table className="tbl nx-tbl"><thead><tr><th>Product</th><th style={{ textAlign: "right" }}>Ordered</th><th>Formula</th><th style={{ textAlign: "right" }}>Batch</th><th style={{ textAlign: "right" }}>Batches</th><th>Status</th></tr></thead>
         <tbody>{need.products.map((p) => <tr key={p.key}><td><b>{p.label}</b>{p.noQty > 0 && <small style={{ color: "#b45309" }}> · {p.noQty} order(s) without quantity</small>}</td><td style={{ textAlign: "right" }}>{p.qty.toLocaleString("en-IN")}</td><td>{p.formulaName} <small style={{ color: "#64748b" }}>({p.code})</small></td><td style={{ textAlign: "right" }}>{p.batchPcs.toLocaleString("en-IN")} pcs</td><td style={{ textAlign: "right" }}>{kg(p.share)} <small style={{ color: "#64748b" }}>({p.batches} full)</small></td><td><Badge ok={p.validated} /></td></tr>)}</tbody></table></div></div>
     {need.skipped.length > 0 && <div className="nx-panel"><h3>Not in the totals <small>{need.skipped.length}</small></h3>
-      {need.skipped.map((s) => <div key={s.key} className="nx-li" style={{ cursor: "default" }}><span><b>{s.label}</b><small>{s.qty ? `${s.qty.toLocaleString("en-IN")} pcs` : "no quantity"}</small></span><span style={{ color: "#dc2626" }}>{s.reason}</span></div>)}</div>}
+      {need.skipped.map((s) => <div key={s.key} className="nx-li" style={{ cursor: "default" }}><span><b>{s.label}</b><small>{s.qty ? `${s.qty.toLocaleString("en-IN")} pcs` : "no quantity"}</small></span><span style={{ color: "#dc2626" }}>{s.reason}{!readOnly && (/formula/i.test(s.reason) && goMatch ? <button className="btn-primary sm" style={{ marginLeft: 8 }} onClick={() => goMatch(s.label)}>Choose formula →</button> : /quantity/i.test(s.reason) && openOrder && s.orders?.[0] ? <button className="btn-primary sm" style={{ marginLeft: 8 }} onClick={() => openOrder(s.orders[0])}>Add quantity →</button> : null)}</span></div>)}</div>}
   </>);
 }
 
-function Match({ groups, map, maps, formulas, aps }) {
-  const [q, setQ] = useState(""); const [mode, setMode] = useState("todo"); const [busy, setBusy] = useState(false);
+function Match({ groups, map, maps, formulas, aps, initialQ = "" }) {
+  const [q, setQ] = useState(initialQ); const [mode, setMode] = useState("todo"); const [busy, setBusy] = useState(false);
   const rows = useMemo(() => groups.map((g) => ({ ...g, sug: suggest(g.brand, g.pack, formulas), hint: approvalHint(g, aps, formulas) })), [groups, formulas, aps]);
   const bad = useMemo(() => rows.filter((r) => map[r.key] && disagrees(r.hint, map[r.key], formulas)), [rows, map, formulas]);
   const todo = rows.filter((r) => !map[r.key]).length;
