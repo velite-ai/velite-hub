@@ -124,7 +124,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
   const clear = () => setPreset(null);
   // a filter that is not at its normal setting is shown highlighted, so it is clear what is narrowing the list
   const fon = (v, normal = "") => `inp inp-filter${v !== normal ? " fon" : ""}`;
-  const nOn = [q.trim() !== "", show !== "open", !!batch, !!pack, !!type, sort !== "oldest"].filter(Boolean).length;
+  const nOn = [q.trim() !== "", show !== "open", !!batch, !!pack, !!type, sort !== "oldest", !!preset].filter(Boolean).length;
   const resetAll = () => { setQ(""); setShow("open"); setBatch(""); setPack(""); setType(""); setSort("oldest"); clear(); };
   return (
     <>
@@ -135,7 +135,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
         <select className={fon(pack)} value={pack} onChange={(e) => { setPack(e.target.value); clear(); }}><option value="">Any packing status</option><option value="issue">Packing problems</option>{["Available", "Partial", "Not Available", "Not Added"].map((v) => <option key={v}>{v}</option>)}</select>
         <select className={fon(type)} value={type} onChange={(e) => setType(e.target.value)}><option value="">Any type</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select>
         <select className={fon(sort, "oldest")} value={sort} onChange={(e) => setSort(e.target.value)}><option value="oldest">Oldest first</option><option value="newest">Newest first</option></select>
-        {nOn > 0 && <button className="btn-ghost" style={{ borderColor: "#4f46e5", color: "#4338ca", fontWeight: 700 }} onClick={resetAll} title="Back to open orders, no filters">✕ Clear {nOn} {nOn === 1 ? "filter" : "filters"}</button>}<button className="btn-ghost" onClick={() => setImporting(true)}>⬆ Import CSV</button><button className="nx-new" onClick={() => setOpenId("new")}>＋ New order</button>
+        <button className="btn-primary" style={{ fontWeight: 800, background: nOn ? "#dc2626" : "#94a3b8", borderColor: nOn ? "#dc2626" : "#94a3b8", opacity: nOn ? 1 : 0.7 }} onClick={resetAll} disabled={!nOn} title="Back to open orders, no filters">✕ Remove all filters{nOn ? ` (${nOn})` : ""}</button><button className="btn-ghost" onClick={() => setImporting(true)}>⬆ Import CSV</button><button className="nx-new" onClick={() => setOpenId("new")}>＋ New order</button>
       </div>
       <div className="nx-chips">{BATCH_STATUSES.filter(([v]) => show === "open" ? v !== "Order Closed" : true).map(([v, c]) => { const n = tpoOrders.rows.filter((o) => !o.deleted_at && (show === "all" || (show === "open" ? isOpen(o) : !isOpen(o))) && o.batch_status === v).length; if (!n && batch !== v) return null; return <button key={v} className={batch === v ? "on" : ""} style={{ "--c": c }} onClick={() => { setBatch(batch === v ? "" : v); clear(); }}><i />{v}<b>{n}</b></button>; })}</div>
       {preset && Object.keys(preset).length > 0 && <div className="rg-note grey" style={{ marginBottom: 8 }}>Showing the orders you picked on the dashboard{preset.missing ? `: ${MISSING[preset.missing][0].toLowerCase()}` : preset.party ? `: ${preset.party}` : preset.ageMin != null ? ": older orders" : ""}. <button className="btn-ghost sm" onClick={clear}>Show all open orders</button></div>}
