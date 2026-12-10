@@ -11,7 +11,7 @@ import {
 } from "../lib/tpOrders";
 import { Thumb } from "./TpMasters";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
-import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, suggestApproval, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
+import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
 
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
 const txt = (v) => { const s = String(v ?? "").trim(); return s || null; };
@@ -260,6 +260,8 @@ function OrderForm({ row, onClose }) {
   };
   const apSuggest = useMemo(() => (f.retention_approval_number.trim() || !String(f.brand_name || "").trim() ? null
     : suggestApproval(tpoOrders.rows, { product_id: f.product_id || null, brand_name: f.brand_name, pack_size: f.pack_size, exceptId: row?.id })), [tpoOrders.rows, f.retention_approval_number, f.brand_name, f.pack_size, f.product_id, row?.id]);
+  const bomAps = useTable("bom_approvals", { order: "approval_no", ascending: true });
+  const bomSuggest = useMemo(() => (f.retention_approval_number.trim() || apSuggest ? [] : suggestBomApprovals(bomAps.rows, f.brand_name)), [bomAps.rows, f.retention_approval_number, f.brand_name, apSuggest]);
   const applyProduct = (hit) => {
     setF((x) => ({ ...x, brand_name: hit.brand_name, product_id: hit.id, ppc_id: null, pack_size: hit.pack_size || x.pack_size, composition: x.composition || hit.composition || "", instruction: x.instruction || hit.instruction || "",
       classification: x.classification || hit.classification || "", retention_approval_number: x.retention_approval_number || hit.approval_number || "" }));
@@ -396,7 +398,7 @@ function OrderForm({ row, onClose }) {
       <Field label="Notes on the packing material for this order" hint="For example: use old-old and new-new, new packing material only, tube dispatch 13.12, label to dispatch Tuesday."><textarea className="form-inp" rows={2} value={f.packing_notes} onChange={set("packing_notes")} /></Field>
       <h4 className="tp-h">Approval and product</h4>
       <div className="form-grid">
-        <Field label="Approval number" hint={approval ? `${approval.cosmetic_name || ""} · ${approval.category}` : apSuggest ? <span>Earlier order of this product used <b>{apSuggest.number}</b>{apSuggest.date ? ` (${apSuggest.date})` : ""}. <button type="button" className="btn-ghost sm" onClick={() => setF((x) => ({ ...x, retention_approval_number: apSuggest.number }))}>Use {apSuggest.number}</button></span> : "Filled in from the product or its last order."}>
+        <Field label="Approval number" hint={approval ? `${approval.cosmetic_name || ""} · ${approval.category}` : apSuggest ? <span>Earlier order of this product used <b>{apSuggest.number}</b>{apSuggest.date ? ` (${apSuggest.date})` : ""}. <button type="button" className="btn-ghost sm" onClick={() => setF((x) => ({ ...x, retention_approval_number: apSuggest.number }))}>Use {apSuggest.number}</button></span> : bomSuggest.length ? <span>The BOM approval list has: {bomSuggest.map((b) => <button key={b.number} type="button" className="btn-ghost sm" style={{ marginRight: 4 }} title={b.cosmetic} onClick={() => setF((x) => ({ ...x, retention_approval_number: b.number }))}>Use {b.number}</button>)} Please check it before saving.</span> : "Filled in from the product or its last order."}>
           <input className="form-inp" list="tp-approvals" value={f.retention_approval_number} onChange={set("retention_approval_number")} /><datalist id="tp-approvals">{tpoApprovals.rows.filter((a) => a.is_active).map((a) => <option key={a.id} value={a.approval_number}>{a.cosmetic_name}</option>)}</datalist></Field>
         <Field label="Equivalent (Eq.) product" hint="Filled in from this product's last order."><select className="form-inp" value={f.equivalent_product_id} onChange={set("equivalent_product_id")}><option value="">—</option>{tpoEqProducts.rows.filter((e) => e.is_active !== false).map((e) => <option key={e.id} value={e.id}>{e.product_name}</option>)}</select></Field>
       </div>

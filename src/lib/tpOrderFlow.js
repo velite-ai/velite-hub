@@ -27,6 +27,22 @@ export function suggestApproval(orders, { product_id, brand_name, pack_size, exc
   return hit ? { number: String(hit.retention_approval_number).trim(), date: hit.actual_order_date || hit.order_date || null, party: hit.company_name } : null;
 }
 
+// second option: approvals from the BOM app (bom_approvals). Each approval lists several product names, often with a date in front ("11.9.2024 CLEARSCURF AD SERUM").
+// A product matches when its name equals one of them, or one contains the other as whole words (the shorter having at least two words). Several matches are all returned.
+const bomWords = (t) => String(t || "").toUpperCase().replace(/[®™©]/g, " ").replace(/\b\d+(\.\d+)?\s*(ML|GM|G|KG|L|MG)\b/g, " ").replace(/[^A-Z0-9]+/g, " ").trim();
+const bomNames = (txt) => String(txt || "").split(/[\n,;]+/).map((x) => bomWords(x.replace(/^\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*/, ""))).filter(Boolean);
+const inWords = (long, short) => ` ${long} `.includes(` ${short} `);
+export function suggestBomApprovals(approvals, brand_name) {
+  const b = bomWords(brand_name);
+  if (!b) return [];
+  const out = [];
+  for (const a of approvals || []) {
+    const hit = bomNames(a.product_name).some((n) => n === b || (n.split(" ").length >= 2 && inWords(b, n)) || (b.split(" ").length >= 2 && inWords(n, b)));
+    if (hit && a.approval_no) out.push({ number: String(a.approval_no).trim(), cosmetic: a.cosmetic_name || "" });
+  }
+  return out.slice(0, 5);
+}
+
 // that order's packing lines as ratios (pieces of packing per piece of product), so the next order scales with its own quantity
 export function linesFromOrder(order, packRows) {
   const q = qtyOf(order.order_qty) || Number(order.qty) || 0;
