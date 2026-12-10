@@ -28,7 +28,7 @@ function Editor({ title, table, row, fields, defaults, onClose, onSaved, extraBo
   return (
     <Modal wide title={title} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
       {children?.(f, setF)}
-      <div className="form-grid">{fields.map(([k, label, kind]) => (kind === "bool"
+      <div className="form-grid">{fields.map(([k, label, kind]) => (kind === "hidden" ? null : kind === "bool"
         ? <label key={k} className="chk" style={{ alignSelf: "end", marginBottom: 10 }}><input type="checkbox" checked={!!f[k]} onChange={set(k)} /> {label}</label>
         : <Field key={k} label={label}>{kind === "area" ? <textarea className="form-inp" rows={3} value={f[k]} onChange={set(k)} />
           : Array.isArray(kind) ? <select className="form-inp" value={f[k]} onChange={set(k)}><option value="">—</option>{kind[1].map((o) => <option key={o}>{o}</option>)}</select>
@@ -73,14 +73,16 @@ export function Parties() {
 }
 
 export function Products() {
-  const { tpoProducts, tpoOrders } = useData(); const [edit, setEdit] = useState(null);
+  const { tpoProducts, tpoOrders, tpoEqProducts } = useData(); const [edit, setEdit] = useState(null);
+  const eqName = useMemo(() => Object.fromEntries(tpoEqProducts.rows.map((e) => [e.id, e.product_name])), [tpoEqProducts.rows]);
   const count = useMemo(() => { const m = {}; tpoOrders.rows.forEach((o) => { if (o.product_id && !o.deleted_at) m[o.product_id] = (m[o.product_id] || 0) + 1; }); return m; }, [tpoOrders.rows]);
   const F = [["brand_name", "Brand"], ["pack_size", "Pack size"], ["classification", "Classification"], ["approval_number", "Approval number"], ["mrp", "MRP"], ["comparative_product_name", "Comparative (Velite) product"],
-    ["composition", "Composition", "area"], ["instruction", "Instruction", "area"], ["is_active", "Active", "bool"]];
+    ["composition", "Composition", "area"], ["instruction", "Instruction", "area"], ["equivalent_product_id", "", "hidden"], ["is_active", "Active", "bool"]];
   return (<>
     <List heading="products" rows={tpoProducts.rows} total={tpoProducts.rows.length} search={(r) => `${r.brand_name} ${r.pack_size} ${r.classification} ${r.approval_number}`} onAdd={() => setEdit({})} onEdit={setEdit}
-      cols={[["Brand", (r) => <b>{r.brand_name}</b>], ["Pack", (r) => r.pack_size || "—"], ["Classification", (r) => r.classification || "—"], ["Approval", (r) => r.approval_number || "—"], ["Orders", (r) => count[r.id] || 0]]} />
+      cols={[["Brand", (r) => <b>{r.brand_name}</b>], ["Pack", (r) => r.pack_size || "—"], ["Classification", (r) => r.classification || "—"], ["Approval", (r) => r.approval_number || "—"], ["Eq. product", (r) => eqName[r.equivalent_product_id] || "—"], ["Orders", (r) => count[r.id] || 0]]} />
     {edit && <Editor title={edit.id ? edit.brand_name : "New product"} table="tpo_products" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoProducts.reload}
+      children={(f, setF) => <Field label="Equivalent (Eq.) product" hint="New orders of this product pick it up automatically."><select className="form-inp" value={f.equivalent_product_id || ""} onChange={(e) => setF((x) => ({ ...x, equivalent_product_id: e.target.value }))}><option value="">—</option>{tpoEqProducts.rows.filter((e) => e.is_active !== false).map((e) => <option key={e.id} value={e.id}>{e.product_name}</option>)}</select></Field>}
       validate={(f) => (!String(f.brand_name).trim() ? "Enter the brand." : null)} extraBody={(f) => ({ brand_norm: norm(f.brand_name) })} />}
   </>);
 }

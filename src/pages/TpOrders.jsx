@@ -253,7 +253,7 @@ function OrderForm({ row, onClose }) {
   const autoFill = (prod, brand, pack, qty) => {
     if (!isNew || !String(brand || "").trim() || !String(pack || "").trim()) return;
     const last = lastOrderFor(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack });
-    setF((x) => ({ ...x, retention_approval_number: x.retention_approval_number || prod?.approval_number || last?.retention_approval_number || suggestApproval(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack })?.number || "", equivalent_product_id: x.equivalent_product_id || last?.equivalent_product_id || "" }));
+    setF((x) => ({ ...x, retention_approval_number: x.retention_approval_number || prod?.approval_number || last?.retention_approval_number || suggestApproval(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack })?.number || "", equivalent_product_id: x.equivalent_product_id || prod?.equivalent_product_id || last?.equivalent_product_id || "" }));
     if (!last) { setCopied(null); return; }
     setMats((cur) => (cur.every((m) => !String(m.item_type || "").trim() || m._copied) ? scaleLines(linesFromOrder(last, tpoPacking.rows).map((l, i) => ({ ...l, key: `c${i}${Date.now()}`, available_qty: "", remarks: "", _copied: true })), qty) : cur));
     setCopied({ date: last.actual_order_date || last.order_date, party: last.company_name });
