@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
-import { groupOrders, computeNeed } from "../lib/bomNeed";
+import { groupOrders, computeNeed, keyOf } from "../lib/bomNeed";
 import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
@@ -291,10 +291,28 @@ function OrderForm({ row, onClose }) {
     setF((x) => ({ ...x, order_qty: v, order_value: calcValue(v, x.order_price) ?? x.order_value })); setMats((m) => scaleLines(m, v));
   };
   const setPrice = (v) => setF((x) => ({ ...x, order_price: v, order_value: calcValue(x.order_qty, v) ?? x.order_value }));
+  // BOM selling price: through the formula chosen for this product (Raw material needed > Match products), else the formula linked to its approval number
+  const fMaps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
+  const fPrices = useTable("bom_formula_prices", { order: "code", ascending: true });
+  const bomPrice = useMemo(() => {
+    if (!String(f.brand_name || "").trim()) return null;
+    const chosen = fMaps.rows.find((m) => m.product_key === keyOf(f.brand_name, f.pack_size) && m.formula_code)?.formula_code;
+    const viaApproval = chosen ? null : bomAps.rows.find((a) => a.formula_code && String(a.approval_no || "").trim().toUpperCase() === String(f.retention_approval_number || "").trim().toUpperCase())?.formula_code;
+    const code = chosen || viaApproval; const row = code ? fPrices.rows.find((x) => x.code === code) : null;
+    const price = row && Number(row.sell_price) > 0 ? String(Number(row.sell_price)) : "";
+    return price ? { price, code, via: chosen ? "" : ", via approval", date: row.sell_price_date, mrp: Number(row.mrp) > 0 ? Number(row.mrp) : null } : null;
+  }, [fMaps.rows, fPrices.rows, bomAps.rows, f.brand_name, f.pack_size, f.retention_approval_number]);
   const agreedRate = ppc?.rate_per_unit_ex_gst != null && Number(ppc.rate_per_unit_ex_gst) > 0 ? String(Number(ppc.rate_per_unit_ex_gst)) : "";
   // a new order starts with the agreed rate of this party and product
-  useEffect(() => { if (isNew && agreedRate && !String(f.order_price || "").trim()) setPrice(agreedRate); }, [agreedRate]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const start = bomPrice?.price || agreedRate; if (isNew && start && !String(f.order_price || "").trim()) setPrice(start); }, [agreedRate, bomPrice?.price]); // eslint-disable-line react-hooks/exhaustive-deps
   const impliedPrice = !String(f.order_price || "").trim() && qtyOf(f.order_qty) > 0 && Number(f.order_value) > 0 ? Math.round((Number(f.order_value) / qtyOf(f.order_qty)) * 100) / 100 : null;
+  const useBtn = (v) => <button type="button" className="btn-ghost sm" style={{ marginLeft: 4 }} onClick={() => setPrice(v)}>Use ₹{v}</button>;
+  const priceHint = (bomPrice && String(f.order_price) !== bomPrice.price) || (agreedRate && String(f.order_price) !== agreedRate) || impliedPrice
+    ? <span>
+      {bomPrice && String(f.order_price) !== bomPrice.price && <div>BOM selling price: <b>₹{bomPrice.price}</b> <small>(formula {bomPrice.code}{bomPrice.via}{bomPrice.date ? `, set ${String(bomPrice.date).slice(0, 10)}` : ""})</small>{useBtn(bomPrice.price)}</div>}
+      {agreedRate && String(f.order_price) !== agreedRate && <div>Agreed rate for this party and product: <b>₹{agreedRate}</b>{useBtn(agreedRate)}</div>}
+      {impliedPrice && <div>The saved value works out to <b>₹{impliedPrice}</b> a piece{useBtn(String(impliedPrice))}</div>}
+    </span> : "Order value = quantity × price.";
   const setMat = (key, k, v) => setMats((m) => m.map((x) => ((x.id || x.key) === key ? { ...x, [k]: v, _copied: false, ...(k === "required_qty" ? { auto: false } : {}) } : x)));
   const addMat = (kind) => setMats((m) => [...m, { key: Math.random().toString(36).slice(2), item_type: "", kind, by_party: false, required_qty: "", available_qty: "", remarks: "" }]);
   const matNames = (kind) => [...new Set(tpoPackingMaterials.rows.filter((m) => m.is_active && (m.print_kind ? m.print_kind.toLowerCase() : kindOf(m.material_name)) === kind).map((m) => m.material_name))];
@@ -399,7 +417,7 @@ function OrderForm({ row, onClose }) {
             : <input className="form-inp" value={f.pack_size} onChange={(e) => { const v = e.target.value; setF((x) => ({ ...x, pack_size: v })); }} onBlur={() => autoFill(null, f.brand_name, f.pack_size, f.order_qty)} placeholder="e.g. 30 ML" />}
           {packSizes.length > 0 && !packSizes.includes(f.pack_size) && f.pack_size && !otherPack && <input className="form-inp" style={{ marginTop: 6 }} value={f.pack_size} onChange={(e) => setF((x) => ({ ...x, pack_size: e.target.value }))} />}</Field>
         <Field label="Quantity (pcs)" hint="Numbers only. Put any note in Remarks."><input className="form-inp" inputMode="numeric" value={f.order_qty} onChange={setQty} /></Field>
-        <Field label="Price per piece (₹, ex GST)" hint={agreedRate && String(f.order_price) !== agreedRate ? <span>Agreed rate for this party and product: <b>₹{agreedRate}</b>. <button type="button" className="btn-ghost sm" onClick={() => setPrice(agreedRate)}>Use ₹{agreedRate}</button></span> : impliedPrice ? <span>The saved value works out to <b>₹{impliedPrice}</b> a piece. <button type="button" className="btn-ghost sm" onClick={() => setPrice(String(impliedPrice))}>Use as price</button></span> : "Order value = quantity × price."}><input className="form-inp" inputMode="decimal" value={f.order_price} onChange={(e) => setPrice(e.target.value)} /></Field>
+        <Field label="Price per piece (₹, ex GST)" hint={priceHint}><input className="form-inp" inputMode="decimal" value={f.order_price} onChange={(e) => setPrice(e.target.value)} /></Field>
         <Field label="Order value (₹)" hint="Worked out from quantity × price. You can type a different value."><input className="form-inp" inputMode="decimal" value={f.order_value} onChange={set("order_value")} /></Field>
         <Field label="Order type" hint="Tick one, or two (an Export order may also be Drugs or Cosmetics)."><div className="nx-chips" style={{ margin: 0 }}>{ORDER_TYPES.map((t) => <button type="button" key={t} className={types.includes(t) ? "on" : ""} style={{ "--c": "#4f46e5" }} onClick={() => toggleType(t)}>{t}</button>)}</div></Field>
         {T("MRP", "mrp")}

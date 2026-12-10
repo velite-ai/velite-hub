@@ -1,4 +1,4 @@
-// Copies the BOM app's formulas, raw materials, packing items and approvals into Hub's read-only copy.
+// Copies the BOM app's formulas, raw materials, packing items and approvals (and the selling price of each formula, in a separate table) into Hub's read-only copy.
 // The BOM export key lives only in the Supabase secret BOM_EXPORT_KEY; it never reaches the browser.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 
@@ -33,8 +33,11 @@ Deno.serve(async (req) => {
     const P = (d.packing_materials || []).map((x: any) => ({ id: x.id, name: x.name, category: x.category || null, unit: x.unit || null, current_rate: num(x.current_rate), moq: num(x.moq), synced_at: now }));
     const A = (d.approvals || []).map((x: any) => ({ approval_no: x.approval_no, entity: x.entity || null, cosmetic_name: x.cosmetic_name || null, product_name: x.product_name || null, category: x.category || null, formula_code: x.formula_code || null, synced_at: now }));
 
+    // selling price + MRP: only when the BOM app sends them (an older export has none and must not wipe what is stored)
+    const PRC = d.formulas.filter((f: any) => f.sell_price !== undefined).map((f: any) => ({ code: f.code, sell_price: num(f.sell_price), mrp: num(f.mrp), sell_price_date: f.sell_price_date ? String(f.sell_price_date).slice(0, 10) : null, synced_at: now }));
+
     const db = createClient(url, svc);
-    for (const [table, rows, onConflict] of [["bom_raw_materials", R, "id"], ["bom_packing_items", P, "id"], ["bom_formulas", F, "code"], ["bom_approvals", A, "approval_no"]] as const) {
+    for (const [table, rows, onConflict] of [["bom_raw_materials", R, "id"], ["bom_packing_items", P, "id"], ["bom_formulas", F, "code"], ["bom_approvals", A, "approval_no"], ["bom_formula_prices", PRC, "code"]] as const) {
       for (let i = 0; i < rows.length; i += 200) {
         const w = await db.from(table).upsert(rows.slice(i, i + 200), { onConflict });
         if (w.error) return reply(500, { error: `${table}: ${w.error.message}` });
@@ -42,7 +45,7 @@ Deno.serve(async (req) => {
     }
     const name = (await db.from("hub_profiles").select("full_name").eq("id", who.data.user.id).maybeSingle()).data?.full_name || null;
     await db.from("bom_sync_log").insert({ by_name: name ? `${name} (auto)` : "auto", exported_at: d.exported_at || null, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length });
-    return reply(200, { ok: true, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length, linked: A.filter((x: any) => x.formula_code).length });
+    return reply(200, { ok: true, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length, prices: PRC.length, linked: A.filter((x: any) => x.formula_code).length });
   } catch (e) {
     return reply(500, { error: String((e as Error)?.message || e) });
   }
