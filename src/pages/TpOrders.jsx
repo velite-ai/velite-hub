@@ -79,6 +79,9 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
   const [sel, setSel] = useState(() => new Set()); const [importing, setImporting] = useState(false);
   const [q, setQ] = useState(""); const [show, setShow] = useState("open"); const [batch, setBatch] = useState(""); const [type, setType] = useState("");
   const [pack, setPack] = useState(""); const [sort, setSort] = useState("oldest"); const [limit, setLimit] = useState(150);
+  const [appr, setAppr] = useState(null);
+  const apprKey = (v) => String(v || "").trim().toUpperCase();
+  const apprRows = useMemo(() => appr ? tpoOrders.rows.filter((o) => !o.deleted_at && apprKey(o.retention_approval_number) === apprKey(appr)).sort((a, b) => ((a.actual_order_date || "") < (b.actual_order_date || "") ? -1 : 1)) : [], [appr, tpoOrders.rows]);
   const today = todayISO();
   const f = preset || {};
   const rows = useMemo(() => {
@@ -130,13 +133,22 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
                 <td onClick={(e) => e.stopPropagation()}>
                   <select className="tp-sel" style={{ background: BATCH_COLOR[o.batch_status] || "#94a3b8" }} value={o.batch_status} onChange={(e) => setBatchStatus(o, e.target.value)}>
                     {BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></td>
-                <td><Chip text={o.packing_overall_status} color={PACK_COLOR[o.packing_overall_status]} />{o.packing_notes && <span title={o.packing_notes} style={{ marginLeft: 5, cursor: "help" }}>📝</span>}</td><td>{o.retention_approval_number ? <>{o.retention_approval_number}{o.upload_url && <a href={o.upload_url} target="_blank" rel="noreferrer" title="Open the uploaded file" onClick={(e) => e.stopPropagation()}> 📎</a>}</> : "—"}</td>
+                <td><Chip text={o.packing_overall_status} color={PACK_COLOR[o.packing_overall_status]} />{o.packing_notes && <span title={o.packing_notes} style={{ marginLeft: 5, cursor: "help" }}>📝</span>}</td><td>{o.retention_approval_number ? <><button type="button" className="nx-link" title="Show every order with this approval number" onClick={(e) => { e.stopPropagation(); setAppr(o.retention_approval_number); }} style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "inherit", textDecoration: "underline", cursor: "pointer" }}>{o.retention_approval_number}</button>{o.upload_url && <a href={o.upload_url} target="_blank" rel="noreferrer" title="Open the uploaded file" onClick={(e) => e.stopPropagation()}> 📎</a>}</> : "—"}</td>
               </tr>);
           })}</tbody></table>
           {rows.length > limit && <div style={{ padding: 8 }}><button className="btn-ghost" onClick={() => setLimit(limit + 200)}>Show more ({rows.length - limit} left)</button></div>}
         </div>)}
       {edit && (edit.draft || edit.row) && <OrderForm row={edit.row} onClose={() => setOpenId(null)} />}
       {importing && <ImportCsv onClose={() => setImporting(false)} />}
+      {appr && (
+        <Modal wide title={`Orders with approval number: ${appr.trim()}`} onClose={() => setAppr(null)} actions={<button className="btn-ghost" onClick={() => setAppr(null)}>Close</button>}>
+          <div className="small-muted" style={{ marginBottom: 8 }}>All orders sharing the same approval number, open and closed. Found {apprRows.length} {apprRows.length === 1 ? "order" : "orders"}.</div>
+          <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Date</th><th>Company</th><th>Brand</th><th>Pack</th><th>Qty</th><th>Batch status</th><th>Packing</th></tr></thead>
+            <tbody>{apprRows.map((o) => (
+              <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8", "--bg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[0], "--fg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[1] }} onClick={() => { setAppr(null); setOpenId(o.id); }}>
+                <td>{fmtDate(o.actual_order_date)}</td><td>{o.company_name}</td><td>{o.brand_name}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.batch_status}</td><td><Chip text={o.packing_overall_status} color={PACK_COLOR[o.packing_overall_status]} /></td>
+              </tr>))}</tbody></table></div>
+        </Modal>)}
     </>
   );
 }
