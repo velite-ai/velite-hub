@@ -17,6 +17,16 @@ export function lastOrderFor(orders, { product_id, brand_name, pack_size, except
   return orders.filter(same).sort((x, y) => String(y.actual_order_date || y.order_date || y.created_at || "").localeCompare(String(x.actual_order_date || x.order_date || x.created_at || "")))[0] || null;
 }
 
+// approval number to suggest when an order has none: taken from the newest earlier order of the same product (id, or brand + pack, or brand alone) that has one
+export function suggestApproval(orders, { product_id, brand_name, pack_size, exceptId }) {
+  const b = normName(brand_name), p = normName(pack_size);
+  const has = (o) => !o.deleted_at && o.id !== exceptId && String(o.retention_approval_number || "").trim();
+  const newest = (list) => list.sort((x, y) => String(y.actual_order_date || y.order_date || y.created_at || "").localeCompare(String(x.actual_order_date || x.order_date || x.created_at || "")))[0] || null;
+  const hit = newest(orders.filter((o) => has(o) && ((product_id && o.product_id === product_id) || (b && normName(o.brand_name) === b && normName(o.pack_size) === p))))
+    || (b ? newest(orders.filter((o) => has(o) && normName(o.brand_name) === b)) : null);
+  return hit ? { number: String(hit.retention_approval_number).trim(), date: hit.actual_order_date || hit.order_date || null, party: hit.company_name } : null;
+}
+
 // that order's packing lines as ratios (pieces of packing per piece of product), so the next order scales with its own quantity
 export function linesFromOrder(order, packRows) {
   const q = qtyOf(order.order_qty) || Number(order.qty) || 0;
