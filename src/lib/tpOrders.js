@@ -99,6 +99,8 @@ export const MISSING = {
   value: ["No order value", (o) => !(Number(o.order_value) > 0)],
   advance: ["No advance date", (o) => blank(o.advance_received_date)],
   approval: ["No approval number", (o) => blank(o.retention_approval_number)],
+  eq: ["No equivalent product", (o) => blank(o.equivalent_product_id)],
+  advDispatch: ["Advance received, no dispatch date", (o) => (!blank(o.advance_received_date) || o.advance_state === "received") && blank(o.expected_dispatch_date)],
 };
 export function insightsOf(orders, today) {
   const open = orders.filter(isOpen);
