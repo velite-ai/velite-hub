@@ -12,6 +12,7 @@ import {
 import { Thumb } from "./TpMasters";
 import TpOrderLog from "../components/TpOrderLog";
 import TpValueGaps from "./TpValueGaps";
+import { proofUrl, uploadProof } from "../lib/proofs";
 import { moveBlockers, blockText, bomPriceFor, attentionRows, ISSUES } from "../lib/tpRules";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
@@ -45,7 +46,7 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
     <button className="nx-stat nx-click" style={{ "--c": c }} onClick={() => goOrders(filter)}><div><small>{label}</small><b>{n}</b>{sub && <em>{sub}</em>}</div><span style={{ background: bg }}>{ic}</span></button>);
   const attn = useMemo(() => attentionRows(rows, today), [rows, today]); const fixFirst = attn.slice(0, 8);
   const maxB = Math.max(1, ...ins.byBatch.map((x) => x.n)), maxA = Math.max(1, ...ins.ageing.map((x) => x.n)), maxP = Math.max(1, ...ins.topParties.map((x) => x.value || x.n));
-  const attention = [["packing", `${d.packingIssues.length} orders waiting for packing material`, d.packingIssues.length, { packing: "issue" }, "📦"], ...Object.entries(ins.missing).map(([k, m]) => [k, `${m.rows.length} open orders: ${m.label.toLowerCase()}`, m.rows.length, { missing: k }, k === "dispatch" ? "📅" : k === "value" ? "💰" : k === "advance" ? "🏦" : k === "eq" ? "🔁" : k === "advDispatch" ? "🚚" : "📑"]), ["old", `${ins.over60.length} open orders older than 60 days`, ins.over60.length, { ageMin: 60 }, "⏳"]].filter((x) => x[2] > 0);
+  const attention = [["packing", `${d.packingIssues.length} orders waiting for packing material`, d.packingIssues.length, { packing: "issue" }, "📦"], ...Object.entries(ins.missing).map(([k, m]) => [k, `${m.rows.length} open orders: ${m.label.toLowerCase()}`, m.rows.length, { missing: k }, k === "dispatch" ? "📅" : k === "value" ? "💰" : k === "advance" ? "🏦" : k === "eq" ? "🔁" : k === "advDispatch" ? "🚚" : k === "noLr" ? "🧾" : k === "notDelivered" ? "📬" : "📑"]), ["old", `${ins.over60.length} open orders older than 60 days`, ins.over60.length, { ageMin: 60 }, "⏳"]].filter((x) => x[2] > 0);
   return (
     <>
       <div className="nx-bar">
@@ -166,7 +167,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
               <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8", "--bg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[0], "--fg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[1] }} onClick={() => setOpenId(o.id)}>
                 <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(o.id)} onChange={(e) => setSel((x) => { const n = new Set(x); if (e.target.checked) n.add(o.id); else n.delete(o.id); return n; })} /></td><td>{fmtDate(o.actual_order_date)}</td><td>{isOpen(o) && ageDays(o, today) != null ? <span className={`nx-age ${ageDays(o, today) > 90 ? "r" : ageDays(o, today) > 60 ? "o" : ageDays(o, today) > 30 ? "y" : "g"}`}>{ageDays(o, today)}d</span> : "—"}</td><td><b>{o.company_name}</b>{o.order_status !== "New" && <small className="small-muted"> · {o.order_status}</small>}</td>
                 <td>{o.brand_name}{o.remarks && <div className="small-muted" style={{ fontSize: 12, fontStyle: "italic", maxWidth: 260 }} title={o.remarks}>📝 {String(o.remarks).length > 90 ? `${String(o.remarks).slice(0, 90)}…` : o.remarks}</div>}</td><td>{eqName[o.equivalent_product_id] || "—"}</td><td>{o.order_type ? splitTypes(o.order_type).map((t) => <span key={t} className={`nx-type t-${t.split(" ")[0].toLowerCase()}`} style={{ marginRight: 3 }}>{t}</span>) : "—"}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.order_price || "—"}</td><td>{o.order_value ? inr(o.order_value) : "—"}</td>
-                <td style={late ? { color: "#b91c1c", fontWeight: 700 } : undefined}>{o.expected_dispatch_date ? fmtDate(o.expected_dispatch_date) : "—"}{late ? " ⚠" : ""}</td>
+                <td style={late ? { color: "#b91c1c", fontWeight: 700 } : undefined}>{o.expected_dispatch_date ? fmtDate(o.expected_dispatch_date) : "—"}{late ? " ⚠" : ""}{o.dispatch_date && <div className="small-muted" style={{ fontSize: 12, fontWeight: 400, color: "inherit" }}>🚚 {fmtDate(o.dispatch_date)}{o.lr_no ? ` · LR ${o.lr_no}` : ""}{o.delivered_date ? " · ✔ delivered" : ""}</div>}</td>
                 <td onClick={(e) => e.stopPropagation()}>
                   <select className="tp-sel" style={{ background: BATCH_COLOR[o.batch_status] || "#94a3b8" }} value={o.batch_status} onChange={(e) => setBatchStatus(o, e.target.value)}>
                     {BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></td>
@@ -191,7 +192,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
   );
 }
 
-const DATE_FIELDS = ["order_date", "advance_received_date", "expected_dispatch_date", "dispatch_date"];
+const DATE_FIELDS = ["order_date", "advance_received_date", "expected_dispatch_date", "dispatch_date", "delivered_date"];
 // Searchable chooser for packing material (the master can hold thousands of names)
 function MatPicker({ value, names, onPick, onAdd }) {
   const [open, setOpen] = useState(false); const [q, setQ] = useState("");
@@ -222,7 +223,7 @@ function OrderForm({ row, onClose }) {
   const isNew = !row;
   const [f, setF] = useState(() => ({
     order_date: row?.order_date || todayISO(), advance_received_date: row?.advance_received_date || "", expected_dispatch_date: row?.expected_dispatch_date || "",
-    dispatch_date: row?.dispatch_date || "", invoice_no: row?.invoice_no || "", dispatched_qty: row?.dispatched_qty ?? "",
+    dispatch_date: row?.dispatch_date || "", invoice_no: row?.invoice_no || "", transporter: row?.transporter || "", lr_no: row?.lr_no || "", tracking_url: row?.tracking_url || "", delivered_date: row?.delivered_date || "", proof_path: row?.proof_path || "", dispatched_qty: row?.dispatched_qty ?? "",
     company_name: row?.company_name || "", dealing_hand: row?.dealing_hand || "", brand_name: row?.brand_name || "", pack_size: row?.pack_size || "", order_qty: row?.order_qty || "",
     advance_state: row?.advance_state || (row?.advance_received_date ? "received" : ""), packing_notes: row?.packing_notes || "",
     advance_amount: row?.advance_amount ?? "", advance_remarks: row?.advance_remarks || "", dispatch_remarks: row?.dispatch_remarks || "",
@@ -335,11 +336,22 @@ function OrderForm({ row, onClose }) {
     setF((x) => ({ ...x, dealing_hand: have || n })); setAddHand(null);
   };
 
+  const [upBusy, setUpBusy] = useState(false);
+  const pickProof = async (file) => {
+    if (!file || !row) return; setUpBusy(true);
+    const r = await uploadProof(row.id, file); setUpBusy(false);
+    if (r.error) { toast(r.error, "err"); return; }
+    const w = await supabase.from("tpo_orders").update({ proof_path: r.path }).eq("id", row.id);
+    if (w.error) { toast(w.error.message, "err"); return; }
+    setF((x) => ({ ...x, proof_path: r.path })); tpoOrders.reload(); toast("Proof of delivery saved");
+  };
+  const openProof = async () => { const u = await proofUrl(f.proof_path); if (u) window.open(u, "_blank", "noopener"); else toast("Could not open the file.", "err"); };
   const save = async () => {
     if (busy) return;
     if (!f.company_name.trim()) { toast("Enter the party (company) name.", "err"); return; }
     if (!f.brand_name.trim()) { toast("Enter the brand.", "err"); return; }
     if (String(f.order_qty || "").trim() && /[^0-9,\s]/.test(f.order_qty)) { toast("Quantity takes numbers only. Write anything else in Remarks.", "err"); return; }
+    if (f.tracking_url.trim() && !/^https?:\/\//i.test(f.tracking_url.trim())) { toast("The tracking link must start with http:// or https://", "err"); return; }
     if (f.tm_registered === "No" && f.tm_affidavit_received === "No" && f.tm_party_informed === "No" && !f.tm_reason.trim()) { toast("Write the reason the party was not informed.", "err"); return; }
     const body = { ...Object.fromEntries(Object.entries(f).map(([k, v]) => [k, DATE_FIELDS.includes(k) ? (v || null) : typeof v === "string" ? txt(v) : v])),
       company_name: f.company_name.trim(), brand_name: f.brand_name.trim(), order_value: nm(f.order_value) ?? 0, advance_amount: nm(f.advance_amount), dispatched_qty: nm(f.dispatched_qty), qty: qtyOf(f.order_qty) || null, rate_checked: f.rate_checked || "No",
@@ -461,6 +473,13 @@ function OrderForm({ row, onClose }) {
       <div className="form-grid">{T("Expected dispatch date", "expected_dispatch_date", { type: "date" })}<Field label="Remarks on dispatch"><input className="form-inp" value={f.dispatch_remarks} onChange={set("dispatch_remarks")} /></Field></div>
       <div className="small-muted" style={{ margin: "6px 0" }}>When the goods leave: fill these three before the order can be closed.</div>
       <div className="form-grid">{T("Dispatch date (actual)", "dispatch_date", { type: "date" })}{T("Invoice number", "invoice_no")}<Field label="Dispatched quantity (pcs)"><input className="form-inp" inputMode="numeric" value={f.dispatched_qty} onChange={(e) => { const v = e.target.value; if (/[^0-9.,\s]/.test(v)) return; set("dispatched_qty")({ target: { value: v } }); }} /></Field></div>
+      <div className="form-grid">{T("Transporter / courier", "transporter")}{T("LR / tracking number", "lr_no")}{T("Tracking link (optional)", "tracking_url", { placeholder: "https://…" })}{T("Delivered on", "delivered_date", { type: "date" })}</div>
+      <Field label="Proof of delivery" hint="Photo of the signed receipt, or the courier's delivery PDF (JPG, PNG, WebP or PDF, up to 8 MB).">
+        {isNew ? <div className="small-muted">Save the order first, then add the proof.</div> : <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          {f.proof_path && <button type="button" className="btn-ghost sm" onClick={openProof}>📎 Open proof</button>}
+          <label className="btn-ghost sm" style={{ cursor: "pointer" }}>{upBusy ? "Uploading…" : f.proof_path ? "Replace file" : "⬆ Upload file"}<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture={undefined} style={{ display: "none" }} disabled={upBusy} onChange={(e) => { pickProof(e.target.files[0]); e.target.value = ""; }} /></label>
+          {f.tracking_url && /^https?:\/\//i.test(f.tracking_url) && <a className="btn-ghost sm" href={f.tracking_url} target="_blank" rel="noreferrer">🔎 Track shipment</a>}
+        </div>}</Field>
       <h4 className="tp-h">Contact and delivery</h4>
       <div className="small-muted" style={{ marginBottom: 6 }}>Filled in from the party. Change it for this order if needed.</div>
       <div className="form-grid">{T("Email", "email_address")}{T("Contact no.", "contact_no")}{T("Delivery type", "delivery_type")}{T("Dispatch through", "dispatch_through")}</div>

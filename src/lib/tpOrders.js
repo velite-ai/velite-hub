@@ -100,6 +100,8 @@ export const MISSING = {
   advance: ["No advance date", (o) => blank(o.advance_received_date)],
   approval: ["No approval number", (o) => blank(o.retention_approval_number)],
   eq: ["No equivalent product", (o) => blank(o.equivalent_product_id)],
+  noLr: ["Dispatched, no LR number", (o) => !blank(o.dispatch_date) && blank(o.lr_no)],
+  notDelivered: ["Dispatched over 7 days ago, not marked delivered", (o) => !blank(o.dispatch_date) && blank(o.delivered_date) && daysBetween(o.dispatch_date, new Date().toISOString().slice(0, 10)) > 7],
   advDispatch: ["Advance received, no dispatch date", (o) => (!blank(o.advance_received_date) || o.advance_state === "received") && blank(o.expected_dispatch_date)],
 };
 export function insightsOf(orders, today) {
