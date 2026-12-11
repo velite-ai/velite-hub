@@ -65,3 +65,23 @@ export const STATUS_LABEL = { ready: "Ready", short: "Short", cannot: "Cannot ch
 export const STATUS_COLOR = { ready: "#16a34a", short: "#dc2626", cannot: "#94a3b8" };
 export const shortLines = (r) => (r?.lines || []).filter((l) => l.state === "ok" && l.short > 0);
 export function countStatus(map, ids) { const c = { ready: 0, short: 0, cannot: 0 }; for (const id of ids) { const r = map.get(id); if (r) c[r.status]++; } return c; }
+
+// Packing lines the formula asks for, for the order form: { lines: [{item_type, kind, required_qty, ratio}], unlinked: [names], formula }
+export function formulaPackingLines(brand, pack, qty, ctx) {
+  const f = (ctx.formulas || []).find((x) => x.code === (ctx.map || {})[keyOf(brand, pack)]);
+  if (!f) return { lines: [], unlinked: [], formula: null, why: "No formula is chosen for this product (Raw material needed > Match products)." };
+  const pcs = Number(f.batch_pcs) || 0;
+  if (!pcs) return { lines: [], unlinked: [], formula: f.code, why: "The formula has no batch size in pieces." };
+  const L = new Map((ctx.links || []).map((l) => [l.bom_pm_id, l]));
+  const M = new Map((ctx.materials || []).filter((m) => m.purchase_key).map((m) => [m.purchase_key, m]));
+  const PN = new Map((ctx.pms || []).map((p) => [p.id, p.name]));
+  const lines = [], unlinked = [];
+  for (const i of (f.packing || []).filter((x) => x.pmId)) {
+    const l = L.get(i.pmId); if (l?.status === "not_stocked") continue;
+    const m = l?.status === "linked" ? M.get(l.purchase_key) : null;
+    if (!m) { unlinked.push(PN.get(i.pmId) || i.pmId); continue; }
+    const per = Number(i.qty) / pcs, q = Number(qty) || 0;
+    lines.push({ item_type: m.material_name, kind: String(m.print_kind || "").toLowerCase() === "printed" ? "printed" : "unprinted", ratio: per, required_qty: q > 0 ? String(Math.ceil(per * q - 1e-9)) : "" });
+  }
+  return { lines, unlinked, formula: f.code };
+}
