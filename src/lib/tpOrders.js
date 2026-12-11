@@ -67,6 +67,12 @@ export function livePacking(lines, materials) {
   return { status: st.includes("Not Available") ? "Not Available" : st.includes("Partial") ? "Partial" : "Available", parts };
 }
 
+// Orders with packing_overall_status replaced by the live status (see livePacking); orders with no packing lines keep the saved one.
+export function withLivePacking(orders, packingRows, materials) {
+  const by = {}; (packingRows || []).forEach((l) => (by[l.order_id] ||= []).push(l));
+  return orders.map((o) => { const r = by[o.id] ? livePacking(by[o.id], materials) : null; return r && r.status !== o.packing_overall_status ? { ...o, packing_overall_status: r.status } : o; });
+}
+
 // The dashboard: open orders, due in the next 7 days, delayed, packing problems, under production
 export function dashboardOf(orders, today) {
   const week = addDays(today, 7);

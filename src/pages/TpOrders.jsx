@@ -6,7 +6,7 @@ import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
 import {
-  ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability, livePacking,
+  ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability, livePacking, withLivePacking,
   isOpen, dashboardOf, repeatedOrder, insightsOf, ageDays, MISSING, SHEET_ROW, ADVANCE_STATES,
 } from "../lib/tpOrders";
 import { Thumb } from "./TpMasters";
@@ -34,7 +34,8 @@ const shortBody = (o, r) => <div><p className="modal-text"><b>{o.company_name} Â
 const Chip = ({ text, color }) => <span className="tp-chip" style={{ background: color || "#94a3b8" }}>{text}</span>;
 
 export function Dashboard({ openOrder, goOrders, goBom }) {
-  const { tpoOrders } = useData();
+  const { tpoOrders, tpoPacking, tpoPackingMaterials } = useData();
+  const liveRows = useMemo(() => withLivePacking(tpoOrders.rows, tpoPacking.rows, tpoPackingMaterials.rows), [tpoOrders.rows, tpoPacking.rows, tpoPackingMaterials.rows]);
   // products whose raw / packing material cannot be worked out yet: the owner fixes them one by one
   const bomFormulas = useTable("bom_formulas", { order: "code", ascending: true }); const bomMaps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
   const gaps = useMemo(() => {
@@ -45,9 +46,9 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
   }, [tpoOrders.rows, bomFormulas.rows, bomFormulas.loading, bomMaps.rows, bomMaps.loading]);
   const today = todayISO();
   const [fl, setFl] = useState({ type: "", cls: "", brand: "" });
-  const all = tpoOrders.rows.filter((o) => !o.deleted_at);
+  const all = liveRows.filter((o) => !o.deleted_at);
   const classes = useMemo(() => [...new Set(all.map((o) => o.classification).filter(Boolean))].sort(), [all.length]); // eslint-disable-line
-  const rows = useMemo(() => all.filter((o) => hasType(o.order_type, fl.type) && (!fl.cls || o.classification === fl.cls) && (!fl.brand.trim() || String(o.brand_name || "").toLowerCase().includes(fl.brand.trim().toLowerCase()))), [tpoOrders.rows, fl]); // eslint-disable-line
+  const rows = useMemo(() => all.filter((o) => hasType(o.order_type, fl.type) && (!fl.cls || o.classification === fl.cls) && (!fl.brand.trim() || String(o.brand_name || "").toLowerCase().includes(fl.brand.trim().toLowerCase()))), [liveRows, fl]); // eslint-disable-line
   const d = useMemo(() => dashboardOf(rows, today), [rows, today]);
   const ins = useMemo(() => insightsOf(rows, today), [rows, today]);
   const card = (label, n, sub, ic, c, bg, filter) => (
