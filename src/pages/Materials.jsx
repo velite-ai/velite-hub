@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Who } from "../components/Avatar";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { RM_UNITS, PM_UNITS } from "../lib/constants";
@@ -396,7 +397,7 @@ function MaterialCard({ m, pv, price, onOrder, onReceive, onBack, onEdit, onDele
         {subOf(m) && <span className="mt-tag">{subOf(m) === "printed" ? "🖨️ Printed" : "🫙 Unprinted"}{typeOf(m) ? ` · ${typeOf(m)}` : ""}</span>}
         {m.proof_stage && <span className="mt-tag" style={{ background: "#fef3c7", color: "#92400e" }}>✏️ {PROOF[m.proof_stage]}</span>}
         {m.for_product && <span>🎯 For {m.for_product}</span>}
-        <span>➕ {m.created_by_name || "—"} · {fmtDateTime(m.created_at)}</span>
+        <span>➕ <Who name={m.created_by_name} id={m.created_by} size={18} bold={false} /> · {fmtDateTime(m.created_at)}</span>
       </div>
       {(m.status !== "pending" || po) && (
         <div className={`mt-po ${late ? "late" : ""}`}>

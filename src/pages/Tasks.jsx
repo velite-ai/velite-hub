@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useProfileLookup, Who } from "../components/Avatar";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { DEPARTMENTS, PRIORITIES, STATUSES, P_COLOR, S_COLOR } from "../lib/constants";
@@ -29,6 +30,8 @@ const AV_COLORS = ["#2563eb", "#db2777", "#ea580c", "#16a34a", "#7c3aed", "#0891
 const avColor = (name) => AV_COLORS[[...(name || "?")].reduce((n, c) => n + c.charCodeAt(0), 0) % AV_COLORS.length];
 const initials = (name) => (name || "?").trim().split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 export function Avatar({ name, size = 26, title }) {
+  const find = useProfileLookup(), pr = find(name);
+  if (pr?.photo_data) return <img className="av av-photo" src={pr.photo_data} alt={name} title={title || name} style={{ width: size, height: size }} />;
   return <span className="av" title={title || name} style={{ background: avColor(name), width: size, height: size, fontSize: size * 0.42 }}>{initials(name)}</span>;
 }
 const shareText = (t) => encodeURIComponent(`*Task:* ${t.title}\n*For:* ${t.assignee_name || "—"}\n*Priority:* ${t.priority}${t.due_date ? `\n*Due:* ${fmtDate(t.due_date)}` : ""}${t.description ? `\n\n${t.description}` : ""}\n\nOpen: https://hub.velite.in/#tasks/${t.id}`);
@@ -394,11 +397,11 @@ function TaskDetail({ t, onClose, onEdit, onStatus }) {
         <div className="tk-d-people">
           <div><label>Main person</label><span><Avatar name={t.assignee_name || "?"} /> {t.assignee_name || "No one"} {t.assignee_id && <small className={`tk-seen ${t.seen_at ? "yes" : ""}`}>{t.seen_at ? `✓✓ Seen ${timeAgo(t.seen_at)}` : "✓ Not opened yet"}</small>}</span></div>
           {helpers.length > 0 && <div><label>Helpers</label><span>{helpers.map((n) => <span key={n} className="tk-chip"><Avatar name={n} size={18} /> {n}</span>)}</span></div>}
-          <div><label>Given by</label><span>{t.created_by_name || "—"} · {fmtDateTime(t.created_at)}</span></div>
+          <div><label>Given by</label><span><Who name={t.created_by_name} id={t.created_by} /> · {fmtDateTime(t.created_at)}</span></div>
         </div>
 
         {t.description && <div className="tk-d-desc">{t.description}</div>}
-        {t.status === "Done" && <div className="tk-done-note big">✅ {t.done_note || "Done"} <small>— {t.completed_by_name}, {fmtDateTime(t.completed_at)}</small></div>}
+        {t.status === "Done" && <div className="tk-done-note big">✅ {t.done_note || "Done"} <small>— <Who name={t.completed_by_name} size={18} bold={false} />, {fmtDateTime(t.completed_at)}</small></div>}
 
         <div className="tk-d-grid">
           <div className="tk-d-box">
@@ -421,7 +424,7 @@ function TaskDetail({ t, onClose, onEdit, onStatus }) {
         <div className="tk-d-box">
           <div className="tk-d-box-h">🕒 History</div>
           <div className="tk-hist">
-            {hist.map((h, i) => <div key={i}><span>{fmtDateTime(h.at)}</span> <b>{h.actor_name}</b> {h.action === "created" ? "created the task" : h.action.startsWith("status: ") ? `changed status to ${h.action.slice(8)}` : h.action === "edited" ? "edited the task" : h.action}</div>)}
+            {hist.map((h, i) => <div key={i}><span>{fmtDateTime(h.at)}</span> <Who name={h.actor_name} size={18} /> {h.action === "created" ? "created the task" : h.action.startsWith("status: ") ? `changed status to ${h.action.slice(8)}` : h.action === "edited" ? "edited the task" : h.action}</div>)}
             {t.seen_at && <div><span>{fmtDateTime(t.seen_at)}</span> <b>{t.assignee_name}</b> opened the task</div>}
             {hist.length === 0 && <div className="small-muted">No changes yet.</div>}
           </div>

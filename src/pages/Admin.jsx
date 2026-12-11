@@ -1,4 +1,4 @@
-import Avatar, { photoToData } from "../components/Avatar";
+import Avatar, { photoToData, Who } from "../components/Avatar";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
@@ -339,7 +339,7 @@ function Activity() {
       {rows.map((a) => (
         <div key={a.id} className="activity-row">
           <span className="small-muted nowrap">{fmtDateTime(a.at)}</span>
-          <span><strong>{a.actor_name}</strong> {a.action} {a.entity_type} <em>{a.summary}</em></span>
+          <span><Who name={a.actor_name} size={20} /> {a.action} {a.entity_type} <em>{a.summary}</em></span>
         </div>
       ))}
     </div>

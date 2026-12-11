@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Who } from "../../components/Avatar";
 import { supabase } from "../../supabase";
 import { useData, run, toast } from "../../lib/data";
 import { Modal, Field } from "../../components/ui";
@@ -137,8 +138,8 @@ export default function ItemModal({ item, onClose, quick }) {
 
       {(item.filed_by_name || item.verified_by_name) && (
         <div className="small-muted" style={{ margin: "6px 0" }}>
-          {item.filed_by_name && <>Marked filed by <b>{item.filed_by_name}</b> on {fmtDateTime(item.filed_at)}{item.filed_on ? ` (filed ${fmtDate(item.filed_on)})` : ""}. </>}
-          {item.verified_by_name && <>Verified by <b>{item.verified_by_name}</b> on {fmtDateTime(item.verified_at)}.</>}
+          {item.filed_by_name && <>Marked filed by <Who name={item.filed_by_name} size={18} /> on {fmtDateTime(item.filed_at)}{item.filed_on ? ` (filed ${fmtDate(item.filed_on)})` : ""}. </>}
+          {item.verified_by_name && <>Verified by <Who name={item.verified_by_name} size={18} /> on {fmtDateTime(item.verified_at)}.</>}
         </div>
       )}
       <div className="day-block-title" style={{ marginTop: 10 }}>Comments</div>

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Who } from "../../components/Avatar";
 import { supabase } from "../../supabase";
 import { useData, run, toast } from "../../lib/data";
 import { fmtDate, fmtDateTime } from "../../lib/dates";
@@ -212,7 +213,7 @@ export function TrademarkModal({ t, canEdit, onClose }) {
       </fieldset>
       {t?.id && <>
         <div className="meta-row">
-          <span>➕ <strong>{t.created_by_name || "—"}</strong> · {fmtDateTime(t.created_at)}</span>
+          <span>➕ <Who name={t.created_by_name} id={t.created_by} size={18} /> · {fmtDateTime(t.created_at)}</span>
           <span>Last change {fmtDateTime(t.updated_at)}</span>
           <CommentToggle type="trademark" id={t.id} open={showC} onToggle={() => setShowC((o) => !o)} />
         </div>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Who } from "./Avatar";
 import { supabase } from "../supabase";
 import { fmtDate, fmtDateTime } from "../lib/dates";
 import { fieldLabel, QUIET_FIELDS } from "../lib/tpRules";
@@ -28,7 +29,7 @@ export default function TpOrderLog({ orderId, lookup = {} }) {
       {list.length === 0 ? <div className="small-muted">No changes recorded yet.</div> : (
         <div className="table-wrap" style={{ maxHeight: 260, overflow: "auto" }}><table className="tbl qc-tbl"><thead><tr><th>When</th><th>Who</th><th>What</th><th>From</th><th>To</th></tr></thead>
           <tbody>{list.map((r) => (
-            <tr key={r.id}><td style={{ whiteSpace: "nowrap" }}>{fmtDateTime(r.changed_at)}</td><td>{r.changed_by_name || "—"}</td><td><b>{fieldLabel(r.field)}</b></td>
+            <tr key={r.id}><td style={{ whiteSpace: "nowrap" }}>{fmtDateTime(r.changed_at)}</td><td><Who name={r.changed_by_name} size={20} bold={false} /></td><td><b>{fieldLabel(r.field)}</b></td>
               {r.field === "order_created" ? <td colSpan={2}>{r.new_value}</td> : <><td>{show(r.field, r.old_value)}</td><td>{show(r.field, r.new_value)}</td></>}</tr>))}</tbody></table></div>)}
     </div>);
 }
