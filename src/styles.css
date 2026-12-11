@@ -1219,3 +1219,9 @@ textarea.form-inp{min-height:110px;line-height:1.45}
 .tp-orders-tbl .small-muted{font-size:12px}
 .tp-orders-tbl th{font-size:11px}
 @media (max-width:1500px){.tp-orders-tbl th{font-size:10.5px}}
+
+/* ---- Whole text visible: boxes grow with their text instead of hiding it behind a scroll bar ---- */
+textarea.form-inp,textarea.inp{overflow:hidden}
+textarea.form-inp.ag-one{min-height:0;resize:none;line-height:1.35;padding:10px 13px;display:block}
+.modal-wide{max-width:980px}
+.modal{max-width:min(500px,96vw)}.modal.modal-wide{max-width:min(980px,96vw)}

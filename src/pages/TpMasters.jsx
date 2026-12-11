@@ -30,9 +30,10 @@ function Editor({ title, table, row, fields, defaults, onClose, onSaved, extraBo
       {children?.(f, setF)}
       <div className="form-grid">{fields.map(([k, label, kind]) => (kind === "hidden" ? null : kind === "bool"
         ? <label key={k} className="chk" style={{ alignSelf: "end", marginBottom: 10 }}><input type="checkbox" checked={!!f[k]} onChange={set(k)} /> {label}</label>
-        : <Field key={k} label={label}>{kind === "area" ? <textarea className="form-inp" rows={3} value={f[k]} onChange={set(k)} />
+        : <Field key={k} label={label} wide={kind === "area"}>{kind === "area" ? <textarea className="form-inp" rows={3} value={f[k]} onChange={set(k)} />
           : Array.isArray(kind) ? <select className="form-inp" value={f[k]} onChange={set(k)}><option value="">—</option>{kind[1].map((o) => <option key={o}>{o}</option>)}</select>
-          : <input className="form-inp" value={f[k]} onChange={set(k)} inputMode={kind === "num" ? "decimal" : undefined} />}</Field>))}</div>
+          : kind === "num" ? <input className="form-inp" value={f[k]} onChange={set(k)} inputMode="decimal" />
+          : <textarea className="form-inp ag-one" rows={1} value={f[k]} onChange={set(k)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />}</Field>))}</div>
     </Modal>
   );
 }
