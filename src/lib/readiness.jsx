@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, useTable } from "./data";
+import { useFormulas } from "./formulas";
 import { isOpen } from "./tpOrders";
 import { computeReadiness } from "./tpReadiness";
 
@@ -12,7 +13,7 @@ const EVERY = 5 * 60 * 1000;
 
 export function ReadinessProvider({ children }) {
   const { tpoOrders, tpoPackingMaterials } = useData();
-  const formulas = useTable("bom_formulas", { order: "code", ascending: true });
+  const formulas = useFormulas();
   const maps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
   const links = useTable("bom_pm_link", { order: "bom_pm_id", ascending: true });
   const reserves = useTable("tpo_pm_reserve", { order: "created_at", ascending: true });
@@ -45,7 +46,7 @@ export function ReadinessProvider({ children }) {
   // raw material needed by all open batches together (kg), per raw material
   const rawTotals = useMemo(() => { const t = new Map(); for (const r of result.values()) for (const x of r.raw) t.set(x.id, r3((t.get(x.id) || 0) + x.kg)); return t; }, [result]);
   const stockAsOf = useMemo(() => tpoPackingMaterials.rows.reduce((m, x) => (x.synced_at && x.synced_at > m ? x.synced_at : m), ""), [tpoPackingMaterials.rows]);
-  const value = useMemo(() => ({ formulas: formulas.rows, mapByKey, links: links.rows, pms: pms.rows, map: result, rawTotals, ready, live, refresh, stockAsOf, reloadReserves: reserves.reload, reserves: reserves.rows, reloadLinks: links.reload }), [formulas.rows, mapByKey, links.rows, pms.rows, result, rawTotals, ready, live, refresh, stockAsOf, reserves.reload, reserves.rows, links.reload]);
+  const value = useMemo(() => ({ canFormulas: formulas.can, formulaAccess: formulas.access, formulas: formulas.rows, mapByKey, links: links.rows, pms: pms.rows, map: result, rawTotals, ready, live, refresh, stockAsOf, reloadReserves: reserves.reload, reserves: reserves.rows, reloadLinks: links.reload }), [formulas.rows, mapByKey, links.rows, pms.rows, result, rawTotals, ready, live, refresh, stockAsOf, reserves.reload, reserves.rows, links.reload]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 const r3 = (x) => Math.round(x * 1000) / 1000;

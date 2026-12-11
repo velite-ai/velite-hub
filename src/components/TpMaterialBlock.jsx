@@ -65,7 +65,8 @@ export default function TpMaterialBlock({ orderId }) {
               <button type="button" className="btn-ghost sm" onClick={() => reserve(l)}>Reserve</button>{l.reserved > 0 && <> <button type="button" className="btn-ghost sm" onClick={() => release(l)}>Release</button></>}</td>
           </tr>)}</tbody></table></div>}
       <div className="small-muted" style={{ margin: "6px 0" }}>Estimates: pieces per batch × order quantity ÷ batch size, no wastage. Where two orders need the same item the stock goes to reservations first, then to the oldest order. A reservation ends when this order's Packing stage is done or the order closes.</div>
-      {r.raw.length > 0 && <>
+      {!R.canFormulas && <div className="small-muted" style={{ margin: "8px 0" }}>🔒 Raw material formulas and calculations are visible only to people the owner has allowed.</div>}
+      {R.canFormulas && r.raw.length > 0 && <>
         <h4 className="tp-h" style={{ marginTop: 10 }}>Raw material needed <small className="small-muted">stock in hand is not entered yet, so it is not checked</small></h4>
         <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Raw material</th><th>This order (kg)</th><th>All open batches together (kg)</th><th>Stock</th></tr></thead>
           <tbody>{r.raw.map((x) => <tr key={x.id}><td><b>{x.name}</b></td><td>{kg(x.kg)}</td><td>{kg(R.rawTotals.get(x.id))}</td><td className="small-muted">not entered</td></tr>)}</tbody></table></div></>}
