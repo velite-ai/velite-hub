@@ -55,13 +55,13 @@ export const FIELD_LABELS = {
   order_created: "Order created", order_date: "Order date", advance_received_date: "Advance receipt date", expected_dispatch_date: "Expected dispatch date", actual_order_date: "Counted from",
   company_name: "Party", dealing_hand: "Dealing hand", brand_name: "Brand", pack_size: "Pack size", order_qty: "Quantity", qty: "Quantity (number)", order_price: "Price per piece", order_value: "Order value",
   mrp: "MRP", retention_approval_number: "Approval number", equivalent_product_id: "Equivalent product", batch_status: "Batch status", order_status: "Order status", packing_overall_status: "Packing status",
-  advance_state: "Advance", advance_amount: "Advance amount", advance_remarks: "Advance remarks", dispatch_remarks: "Dispatch remarks", dispatch_date: "Dispatch date", invoice_no: "Invoice number", dispatched_qty: "Dispatched quantity", transporter: "Transporter", lr_no: "LR number", tracking_url: "Tracking link", delivered_date: "Delivered on", proof_path: "Proof of delivery",
+  advance_state: "Advance", advance_amount: "Advance amount", advance_remarks: "Advance remarks", dispatch_remarks: "Dispatch remarks", dispatch_date: "Dispatch date", invoice_no: "Invoice number", dispatched_qty: "Dispatched quantity", transporter: "Transporter", lr_no: "LR number", tracking_url: "Tracking link", delivered_date: "Delivered on", proof_path: "Proof of delivery", material_override_reason: "Reason production started short of material",
   remarks: "Remarks", packing_notes: "Packing notes", order_type: "Order type", classification: "Category", email_address: "Email", contact_no: "Contact no.", billing_address: "Billing address", delivery_address: "Delivery address",
   delivery_type: "Delivery type", dispatch_through: "Dispatch through", gst_no: "GST no.", deleted_at: "Removed", deleted_by_name: "Removed by", upload_url: "File link", composition: "Composition", instruction: "Instruction",
   party_id: "Linked party", product_id: "Linked product", ppc_id: "Agreed rate row", default_rate_per_unit_ex_gst: "Agreed rate", default_primary_pack: "Primary pack", default_shipper_with_box: "Shipper",
   tm_registered: "Trademark registered", tm_affidavit_received: "Trademark affidavit", tm_party_informed: "Party informed (trademark)", tm_reason: "Trademark reason", tm_status: "Trademark status", tm_app_no: "Trademark app no.",
 };
-export const fieldLabel = (k) => FIELD_LABELS[k] || (k.startsWith("stage_") ? `Stage: ${STAGE_LABEL[k.slice(6)] || k.slice(6)}` : k.replace(/_/g, " "));
+export const fieldLabel = (k) => FIELD_LABELS[k] || (k.startsWith("reserve_") ? `Reserved: ${k.slice(8)}` : k.startsWith("stage_") ? `Stage: ${STAGE_LABEL[k.slice(6)] || k.slice(6)}` : k.replace(/_/g, " "));
 // fields that are only links or copies; hidden from the log unless "show all" is ticked
 export const QUIET_FIELDS = new Set(["party_id", "product_id", "ppc_id", "default_rate_per_unit_ex_gst", "default_primary_pack", "default_shipper_with_box", "tm_source_id", "actual_order_date", "qty", "packing_overall_status"]);
 

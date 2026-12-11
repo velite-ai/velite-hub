@@ -6,6 +6,7 @@ import { Dashboard, Orders } from "./TpOrders";
 import { Parties, Products, Commercials, Approvals, EqProducts, VeliteProducts, PackingMaterials } from "./TpMasters";
 import Analytics from "./TpAnalytics";
 import TpBom from "./TpBom";
+import { ReadinessProvider } from "../lib/readiness";
 
 // Read-only planning view for the people an owner ticked in Admin: only the reports they need, nothing else of the Third-Party module
 export function TpoViewer() {
@@ -40,6 +41,7 @@ export default function ThirdParty() {
   const goOrders = (filter) => { setPreset(filter); setView("orders"); setOpenId(null); };
   const go = (k) => { setView(k); setPreset(null); setOpenId(null); setBomFocus(null); };
   return (
+    <ReadinessProvider>
     <div className="nx nx-ind">
       <aside className="nx-side">
         <div className="nx-brand"><span className="nx-logo">🤝</span><div><b>Third-Party Orders</b><small>Velite Tracker</small></div></div>
@@ -57,5 +59,6 @@ export default function ThirdParty() {
           : view === "parties" ? <Parties /> : view === "products" ? <Products /> : view === "eq" ? <EqProducts /> : view === "velite" ? <VeliteProducts /> : view === "packmat" ? <PackingMaterials /> : view === "commercials" ? <Commercials /> : <Approvals />}
       </div>
     </div>
+    </ReadinessProvider>
   );
 }
