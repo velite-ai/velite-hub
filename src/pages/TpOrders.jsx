@@ -164,6 +164,31 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
   const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; const why = await shortReason(o, v); if (why === "") return; if (why) { const r = await run(supabase.from("tpo_orders").update({ batch_status: v, material_override_reason: `${todayISO()}: ${why}` }).eq("id", o.id), "Production started (reason saved)"); if (r.ok) tpoOrders.reload(); return; } const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Batch status updated"); if (r.ok) tpoOrders.reload(); };
   const edit = openId === "new" ? { draft: true } : openId ? { row: tpoOrders.rows.find((o) => o.id === openId) } : null;
   const clear = () => setPreset(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const downloadPdf = async () => {
+    if (pdfBusy) return; setPdfBusy(true);
+    try {
+      const { downloadOrdersPdf } = await import("../lib/tpOrdersPdf");
+      const rs = (v) => (v === "" || v == null || !Number(v) ? "" : `Rs ${Number(v).toLocaleString("en-IN")}`);
+      const body = rows.map((o) => {
+        const n = isOpen(o) ? nextStage(stagesOf[o.id]) : null, late = n ? lateDays(n, today) : 0, m = isOpen(o) ? R?.map.get(o.id) : null;
+        return [
+          `Order ${fmtDate(o.order_date)}\nAdv. ${o.advance_received_date ? fmtDate(o.advance_received_date) : "-"}`,
+          isOpen(o) && ageDays(o, today) != null ? `${ageDays(o, today)}d` : "",
+          `${o.company_name || ""}${o.po_number ? `\nPO ${o.po_number}` : ""}`,
+          `${o.brand_name || ""}${o.mrp_option ? `\n${o.mrp_option === "with" ? "With MRP" : `Without MRP${o.export_country ? ` - ${o.export_country}` : ""}`}` : ""}`,
+          o.retention_approval_number || "", eqName[o.equivalent_product_id] || "", o.order_type || "", o.pack_size || "",
+          `${o.order_qty || ""}${o.ordered_qty ? `\n(of ${o.ordered_qty})` : ""}`, o.order_price ? `Rs ${o.order_price}` : "", rs(o.order_value),
+          `${o.expected_dispatch_date ? fmtDate(o.expected_dispatch_date) : ""}${o.dispatch_date ? `\nSent ${fmtDate(o.dispatch_date)}${o.lr_no ? ` LR ${o.lr_no}` : ""}` : ""}`,
+          o.batch_status || "", n ? `${STAGE_LABEL[n.stage]}\n${late ? `${late}d late` : `due ${fmtDate(n.due_date)}`}` : "", m ? STATUS_LABEL[m.status] : "", o.packing_overall_status || "",
+        ];
+      });
+      const bits = [show === "open" ? "Open orders" : show === "all" ? "All orders" : "Closed orders", batch && `Batch: ${batch}`, pack && `Packing: ${pack}`, type && `Type: ${type}`, q.trim() && `Search: ${q.trim()}`].filter(Boolean);
+      await downloadOrdersPdf({ title: "Third-Party Orders", subtitle: `${rows.length} order${rows.length === 1 ? "" : "s"} · ${bits.join(" · ")} · ${fmtDate(today)}`, fileName: `third-party-orders-${today}.pdf`,
+        head: ["Received", "Age", "Party", "Brand", "Approval", "Eq. product", "Type", "Pack", "Qty", "Price", "Value", "Dispatch", "Batch status", "Next step", "Material", "Packing"], rows: body });
+    } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); }
+    setPdfBusy(false);
+  };
   // a filter that is not at its normal setting is shown highlighted, so it is clear what is narrowing the list
   const fon = (v, normal = "") => `inp inp-filter${v !== normal ? " fon" : ""}`;
   const nOn = [q.trim() !== "", show !== "open", !!batch, !!pack, !!type, !!matF, sort !== "oldest", !!preset].filter(Boolean).length;
@@ -178,7 +203,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
         <select className={fon(type)} value={type} onChange={(e) => setType(e.target.value)}><option value="">Any type</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select>
         <select className={fon(matF)} value={matF} onChange={(e) => { setMatF(e.target.value); clear(); }}><option value="">Any material status</option><option value="short">Packing short</option><option value="cannot">Cannot check</option><option value="ready">Ready</option></select>
         <select className={fon(sort, "oldest")} value={sort} onChange={(e) => setSort(e.target.value)}><option value="oldest">Oldest first</option><option value="newest">Newest first</option></select>
-        <button className="btn-primary" style={{ fontWeight: 800, background: nOn ? "#dc2626" : "#94a3b8", borderColor: nOn ? "#dc2626" : "#94a3b8", opacity: nOn ? 1 : 0.7 }} onClick={resetAll} disabled={!nOn} title="Back to open orders, no filters">✕ Remove all filters{nOn ? ` (${nOn})` : ""}</button><button className="btn-ghost" onClick={() => setFill(true)} title="Orders with no value: fill the price from the BOM selling price">💰 Fill missing values</button><button className="btn-ghost" onClick={() => setImporting(true)}>⬆ Import CSV</button><button className="nx-new" onClick={() => setOpenId("new")}>＋ New order</button>
+        <button className="btn-primary" style={{ fontWeight: 800, background: nOn ? "#dc2626" : "#94a3b8", borderColor: nOn ? "#dc2626" : "#94a3b8", opacity: nOn ? 1 : 0.7 }} onClick={resetAll} disabled={!nOn} title="Back to open orders, no filters">✕ Remove all filters{nOn ? ` (${nOn})` : ""}</button><button className="btn-ghost" onClick={() => setFill(true)} title="Orders with no value: fill the price from the BOM selling price">💰 Fill missing values</button><button className="btn-ghost" onClick={() => setImporting(true)}>⬆ Import CSV</button><button className="btn-ghost" onClick={downloadPdf} disabled={pdfBusy || rows.length === 0} title="Download the orders shown below (with the filters you set) as a PDF">{pdfBusy ? "Making PDF…" : "⬇ Download PDF"}</button><button className="nx-new" onClick={() => setOpenId("new")}>＋ New order</button>
       </div>
       <div className="nx-chips">{BATCH_STATUSES.filter(([v]) => show === "open" ? v !== "Order Closed" : true).map(([v, c]) => { const n = tpoOrders.rows.filter((o) => !o.deleted_at && (show === "all" || (show === "open" ? isOpen(o) : !isOpen(o))) && o.batch_status === v).length; if (!n && batch !== v) return null; return <button key={v} className={batch === v ? "on" : ""} style={{ "--c": c }} onClick={() => { setBatch(batch === v ? "" : v); clear(); }}><i />{v}<b>{n}</b></button>; })}</div>
       {preset && Object.keys(preset).length > 0 && <div className="rg-note grey" style={{ marginBottom: 8 }}>Showing the orders you picked on the dashboard{preset.material ? `: material ${preset.material === "short" ? "short" : preset.material === "cannot" ? "cannot be checked" : "ready"}` : preset.attention ? ": orders with a problem" : preset.missing ? `: ${MISSING[preset.missing][0].toLowerCase()}` : preset.party ? `: ${preset.party}` : preset.ageMin != null ? ": older orders" : ""}. <button className="btn-ghost sm" onClick={clear}>Show all open orders</button>{preset.missing === "value" && <button className="btn-primary sm" style={{ marginLeft: 8 }} onClick={() => setFill(true)}>💰 Fill them from BOM prices</button>}</div>}
