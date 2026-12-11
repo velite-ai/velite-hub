@@ -17,6 +17,9 @@ import Trademarks from "./pages/Trademarks";
 import Compliance from "./pages/Compliance";
 import Admin, { AccountModal } from "./pages/Admin";
 import { timeAgo } from "./lib/dates";
+import HelpCenter from "./components/HelpCenter";
+import Avatar from "./components/Avatar";
+import logo from "./assets/velite-logo.png";
 
 export default function App() {
   const [session, setSession] = useState(undefined); // undefined = still checking
@@ -51,7 +54,7 @@ export default function App() {
   const signOut = () => { if (window.confirm("Log out of Velite Hub on this device?")) supabase.auth.signOut({ scope: "local" }); };
 
   let body;
-  if (session === undefined || (session && profile === undefined)) body = <div className="loading">Loading Velite Hub…</div>;
+  if (session === undefined || (session && profile === undefined)) body = <div className="loading"><img className="load-logo" src={logo} alt="" />Loading Velite Hub…</div>;
   else if (!session) body = <Login />;
   else if (!profile || profile.status !== "approved") {
     body = <PendingScreen profile={profile} onSignOut={signOut}
@@ -143,13 +146,13 @@ function Shell({ onSignOut, reloadMe }) {
     <>
       <div className="header">
         <div className="header-top">
-          <div>
-            <div className="brand">VELITE <span className="brand-hub">HUB</span></div>
-            <span className="brand-loc">Ludhiana</span>
+          <div className="brand-row">
+            <span className="brand-logo"><img src={logo} alt="Velite" /></span>
+            <div><div className="brand"><span className="brand-hub">HUB</span></div><span className="brand-loc">Ludhiana</span></div>
           </div>
           <div className="user-info">
             <Bell alerts={alerts} go={go} />
-            <button className="user-badge" onClick={() => setAcct(true)} title="My account">👤 {me.full_name}</button>
+            <button className="user-badge" onClick={() => setAcct(true)} title="You are working in this login. Click to change your photo or password."><Avatar p={me} size={26} /><span className="ub-t"><b>{me.full_name}</b><small>{me.role}</small></span></button>
             <button className="logout-btn" onClick={onSignOut}>Logout</button>
           </div>
         </div>
@@ -178,6 +181,7 @@ function Shell({ onSignOut, reloadMe }) {
         {tab === "compass" && isOwner && <Compass />}
         {tab === "admin" && isOwner && <Admin />}
       </div>
+      <HelpCenter tab={tab} tabs={tabs} go={go} />
       {acct && <AccountModal me={me} onClose={() => setAcct(false)} onSaved={() => { reloadMe(); profiles.reload(); }} />}
     </>
   );
