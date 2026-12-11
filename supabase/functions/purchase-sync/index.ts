@@ -37,6 +37,8 @@ Deno.serve(async (req) => {
     const ok = await asUser.rpc("hub_can_tpo");
     if (ok.error || ok.data !== true) return reply(403, { error: "No access to Third-Party Orders." });
 
+    // {"stock_only": true}: refresh names and stock only, skip the photos (fast; used by the readiness check every few minutes)
+    const stockOnly = (await req.json().catch(() => ({})))?.stock_only === true;
     const r = await fetch(src, { headers: { "x-export-key": key } });
     if (r.status === 401) return reply(502, { error: "The Purchase app refused the key. PURCHASE_EXPORT_KEY here must equal PACKING_EXPORT_KEY there." });
     if (!r.ok) return reply(502, { error: `The Purchase app answered ${r.status}.` });
@@ -67,6 +69,8 @@ Deno.serve(async (req) => {
     }
     // items that disappeared from the Purchase app are switched off (not deleted)
     const off = await db.from("tpo_packing_materials").update({ is_active: false, synced_at: now }).eq("source", "purchase").lt("synced_at", now).eq("is_active", true).select("id");
+
+    if (stockOnly) return reply(200, { ok: true, stock_only: true, items: rows.length, switched_off: off.data?.length || 0, at: now });
 
     // photos: copy new or changed ones into Hub's private bucket (a few minutes of work at most per refresh)
     const have = new Map<string, string>();
