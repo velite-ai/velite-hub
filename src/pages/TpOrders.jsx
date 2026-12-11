@@ -18,7 +18,7 @@ import TpStages from "../components/TpStages";
 import TpMaterialBlock from "../components/TpMaterialBlock";
 import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
-import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus } from "../lib/tpReadiness";
+import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLines } from "../lib/tpReadiness";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
 
@@ -232,7 +232,7 @@ function MatPicker({ value, names, onPick, onAdd }) {
         <div style={{ position: "absolute", zIndex: 30, left: 0, right: 0, top: "100%", maxHeight: 260, overflowY: "auto", background: "var(--card, #fff)", border: "1px solid var(--line, #ccc)", borderRadius: 8, boxShadow: "0 6px 18px rgba(0,0,0,.15)" }}>
           <div className="small-muted" style={{ padding: "4px 8px" }}>{hits.length} match{hits.length === 1 ? "" : "es"}{hits.length > 40 ? " — type more to narrow" : ""}</div>
           {hits.slice(0, 40).map((n) => <div key={n} style={{ padding: "6px 8px", cursor: "pointer", fontWeight: n === value ? 700 : 400 }} onMouseDown={(e) => { e.preventDefault(); onPick(n); setOpen(false); }}>{n}</div>)}
-          <div style={{ padding: "6px 8px", cursor: "pointer", borderTop: "1px solid var(--line, #ddd)", color: "var(--accent, #0a7)" }} onMouseDown={(e) => { e.preventDefault(); setOpen(false); onAdd(); }}>＋ Add a new type…</div>
+          <div style={{ padding: "6px 8px", cursor: "pointer", borderTop: "1px solid var(--line, #ddd)", color: "var(--accent, #0a7)" }} onMouseDown={(e) => { e.preventDefault(); setOpen(false); onAdd(); }}>Not in the Purchase list? Ask Purchase to add it…</div>
         </div>)}
     </div>);
 }
@@ -349,12 +349,27 @@ function OrderForm({ row, onClose }) {
     </span> : "Order value = quantity × price.";
   const setMat = (key, k, v) => setMats((m) => m.map((x) => ((x.id || x.key) === key ? { ...x, [k]: v, _copied: false, ...(k === "required_qty" ? { auto: false } : {}) } : x)));
   const addMat = (kind) => setMats((m) => [...m, { key: Math.random().toString(36).slice(2), item_type: "", kind, by_party: false, required_qty: "", available_qty: "", remarks: "" }]);
-  const matNames = (kind) => [...new Set(tpoPackingMaterials.rows.filter((m) => m.is_active && (m.print_kind ? m.print_kind.toLowerCase() : kindOf(m.material_name)) === kind).map((m) => m.material_name))];
-  const addMatType = async (m, kind, name) => {
-    const n = String(name || "").trim(); if (!n) return;
-    const have = tpoPackingMaterials.rows.find((x) => x.material_name.toLowerCase() === n.toLowerCase());
-    if (!have) { const r = await run(supabase.from("tpo_packing_materials").insert({ material_name: n, material_type: "Other", print_kind: kind === "printed" ? "Printed" : "Unprinted", unit: "pcs", is_active: true })); if (!r.ok) return; tpoPackingMaterials.reload(); }
-    setMats((x) => x.map((y) => ((y.id || y.key) === (m.id || m.key) ? { ...y, item_type: have ? have.material_name : n, _adding: false, _newName: "", _copied: false } : y)));
+  const matNames = (kind) => [...new Set(tpoPackingMaterials.rows.filter((m) => m.is_active && m.purchase_key && (m.print_kind ? m.print_kind.toLowerCase() : kindOf(m.material_name)) === kind).map((m) => m.material_name))];
+  const requests = useTable("tpo_pm_requests", { order: "created_at", ascending: false });
+  const askedNames = new Set(requests.rows.filter((r) => r.status === "open").map((r) => r.name.toLowerCase()));
+  const matOf = (name) => tpoPackingMaterials.rows.find((x) => x.material_name === name && x.purchase_key);
+  const sendRequest = async (m, kind, name) => {
+    const n = String(name || "").trim().replace(/\s+/g, " "); if (!n) return;
+    const have = tpoPackingMaterials.rows.find((x) => x.purchase_key && x.is_active && x.material_name.toLowerCase() === n.toLowerCase());
+    if (have) { toast("That item is already in the Purchase list; choose it from the list.", "err"); return; }
+    if (!askedNames.has(n.toLowerCase())) {
+      const r = await run(supabase.from("tpo_pm_requests").insert({ name: n, print_kind: kind, order_id: row?.id || null, party_name: f.company_name || null, brand_name: f.brand_name || null }));
+      if (!r.ok) return; requests.reload(); toast("Request sent to Purchase.");
+    }
+    setMats((x) => x.map((y) => ((y.id || y.key) === (m.id || m.key) ? { ...y, item_type: n, _adding: false, _newName: "", _copied: false } : y)));
+  };
+  const fillFromFormula = () => {
+    const r = formulaPackingLines(f.brand_name, f.pack_size, qtyOf(f.order_qty), { formulas: R?.formulas, map: R?.mapByKey, links: R?.links, materials: tpoPackingMaterials.rows, pms: R?.pms });
+    if (r.why) { toast(r.why, "err"); return; }
+    const have = new Set(mats.map((m) => String(m.item_type || "").toLowerCase()));
+    const add = r.lines.filter((l) => !have.has(l.item_type.toLowerCase()));
+    setMats((cur) => [...cur.filter((m) => String(m.item_type || "").trim()), ...add.map((l, i) => ({ ...l, key: `f${i}${Date.now()}`, by_party: false, available_qty: "", remarks: "" }))]);
+    toast(`${add.length} line${add.length === 1 ? "" : "s"} added from formula ${r.formula}.${r.unlinked.length ? ` Not linked to Purchase yet: ${r.unlinked.slice(0, 5).join(", ")}${r.unlinked.length > 5 ? "…" : ""}.` : ""}`);
   };
   const addHandName = async () => {
     const n = String(addHand || "").trim(); if (!n) return;
@@ -411,7 +426,7 @@ function OrderForm({ row, onClose }) {
     if (gone.length) { const x = await run(supabase.from("tpo_packing").delete().in("id", gone)); if (!x.ok) { setBusy(false); return; } }
     for (const m of mats) {
       if (!String(m.item_type || "").trim()) continue;
-      const req = Math.round(nm(m.required_qty) || 0), av = Math.round(nm(m.available_qty) || 0);
+      const req = Math.round(nm(m.required_qty) || 0), pm = !m.by_party ? matOf(m.item_type) : null, av = pm ? Math.round(Math.max(0, Number(pm.stock_qty) || 0)) : Math.round(nm(m.available_qty) || 0);
       const mb = { order_id: id, item_type: m.item_type.trim(), kind: m.kind, by_party: !!m.by_party, required_qty: req, available_qty: av, availability_status: availability(req, av), remarks: txt(m.remarks), expected_date: m.expected_date || null };
       const w = m.id ? await run(supabase.from("tpo_packing").update(mb).eq("id", m.id)) : await run(supabase.from("tpo_packing").insert(mb));
       if (!w.ok) { setBusy(false); return; }
@@ -433,19 +448,21 @@ function OrderForm({ row, onClose }) {
       <h4 className="tp-h">{title}</h4>
       <div className="small-muted" style={{ marginBottom: 6 }}>{hint}</div>
       {list.length === 0 && <div className="small-muted" style={{ marginBottom: 6 }}>None added yet.</div>}
-      {list.map((m) => { const st = availability(m.required_qty, m.available_qty), key = m.id || m.key; return (
+      {list.map((m) => { const pmx = !m.by_party ? matOf(m.item_type) : null, avail = pmx ? Math.max(0, Number(pmx.stock_qty) || 0) : m.available_qty, st = availability(m.required_qty, avail), key = m.id || m.key; return (
         <div key={key} className="tp-mat tp-mat2">
           {m._adding
-            ? <div style={{ display: "flex", gap: 6 }}><input className="form-inp" autoFocus placeholder="Name of the new material" value={m._newName || ""} onChange={(e) => setMat(key, "_newName", e.target.value)} /><button className="btn-primary sm" onClick={() => addMatType(m, kind, m._newName)}>Add</button><button className="btn-ghost sm" onClick={() => setMat(key, "_adding", false)}>Cancel</button></div>
-            : <div style={{ display: "flex", gap: 6, alignItems: "center" }}>{(() => { const mm = tpoPackingMaterials.rows.find((x) => x.material_name === m.item_type); return mm?.photo_path ? <Thumb path={mm.photo_path} size={34} /> : null; })()}<MatPicker value={m.item_type} names={names} onPick={(n) => { setMat(key, "item_type", n); const mm = tpoPackingMaterials.rows.find((x) => x.material_name === n); if (mm && mm.stock_qty != null && !m.available_qty) setMat(key, "available_qty", String(Math.max(0, Number(mm.stock_qty)))); }} onAdd={() => setMat(key, "_adding", true)} /></div>}
+            ? <div style={{ display: "flex", gap: 6 }}><input className="form-inp" autoFocus placeholder="Name of the item Purchase should add" value={m._newName || ""} onChange={(e) => setMat(key, "_newName", e.target.value)} /><button className="btn-primary sm" onClick={() => sendRequest(m, kind, m._newName)}>Ask Purchase</button><button className="btn-ghost sm" onClick={() => setMat(key, "_adding", false)}>Cancel</button></div>
+            : <div style={{ display: "flex", gap: 6, alignItems: "center" }}>{(() => { const mm = tpoPackingMaterials.rows.find((x) => x.material_name === m.item_type); return mm?.photo_path ? <Thumb path={mm.photo_path} size={34} /> : null; })()}<MatPicker value={m.item_type} names={names} onPick={(n) => setMat(key, "item_type", n)} onAdd={() => setMat(key, "_adding", true)} /></div>}
           <input className="form-inp" placeholder="Quantity required" inputMode="numeric" value={m.required_qty} onChange={(e) => setMat(key, "required_qty", e.target.value)} />
-          <input className="form-inp" placeholder="In stock" inputMode="numeric" value={m.available_qty} onChange={(e) => setMat(key, "available_qty", e.target.value)} />
+          {pmx ? <div className="small-muted" title="Live stock from the Purchase app (Velite Healthcare + Pharmaceuticals)" style={{ minWidth: 80 }}>In stock <b>{avail}</b></div>
+            : <input className="form-inp" placeholder={m.by_party ? "Received from party" : "In stock (not in Purchase)"} inputMode="numeric" value={m.available_qty} onChange={(e) => setMat(key, "available_qty", e.target.value)} />}
+          {!pmx && !m.by_party && String(m.item_type || "").trim() && <span className="small-muted" style={{ color: "#b45309" }}>{askedNames.has(String(m.item_type).toLowerCase()) ? "asked Purchase" : "not in Purchase list"}</span>}
           <Chip text={st} color={PACK_COLOR[st]} />
           <input className="form-inp" type="date" title="Expected on (when the material is due to arrive)" style={{ maxWidth: 140 }} value={m.expected_date || ""} onChange={(e) => setMat(key, "expected_date", e.target.value)} />
           <label className="small-muted" style={{ display: "flex", gap: 4, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={!!m.by_party} onChange={(e) => setMat(key, "by_party", e.target.checked)} />Supplied by the party</label>
           <button className="icon-btn" onClick={() => setMats((x) => x.filter((y) => (y.id || y.key) !== key))} title="Remove">✕</button>
         </div>); })}
-      <button className="btn-ghost sm" onClick={() => addMat(kind)}>＋ Add another</button>
+      <button className="btn-ghost sm" onClick={() => addMat(kind)}>＋ Add another</button>{kind === "unprinted" && <button className="btn-ghost sm" style={{ marginLeft: 6 }} onClick={fillFromFormula}>Fill packing lines from the formula</button>}
     </>);
   };
 

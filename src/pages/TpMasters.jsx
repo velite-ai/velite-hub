@@ -3,7 +3,7 @@ import { photoUrl } from "../lib/photos";
 import { isOpen, BATCH_COLOR } from "../lib/tpOrders";
 import { fmtDate } from "../lib/dates";
 import { supabase } from "../supabase";
-import { useData, run, toast } from "../lib/data";
+import { useData, useTable, run, toast } from "../lib/data";
 import { Empty, Field, Modal, SearchBox } from "../components/ui";
 
 // Third-party orders: the master lists (parties, products, agreed commercials, approvals). One small editor serves all four.
@@ -205,10 +205,29 @@ export function PackingMaterials({ readOnly = false }) {
       {!readOnly && <button className="btn-primary sm" disabled={busy} onClick={refresh}>🔄 Refresh from the Purchase app</button>}
       <span className="small-muted">{msg || (last ? `Last refreshed ${new Date(last).toLocaleString("en-IN")}` : "Not loaded from the Purchase app yet.")}</span>
     </div>
+    <PmRequests readOnly={readOnly} />
     <List heading="packing materials" rows={tpoPackingMaterials.rows} total={tpoPackingMaterials.rows.length} search={(r) => `${r.material_name} ${r.material_type} ${r.supplier}`} onAdd={readOnly ? null : () => setEdit({})} onEdit={readOnly ? null : setEdit}
       note="Packing materials you buy. Names added here are offered when you add packing material to an order."
       cols={[["Photo", (r) => <Thumb path={r.photo_path} />], ["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => { const u = used[String(r.material_name).toLowerCase()] || []; const open = u.filter((x) => isOpen(x.o)).length; return u.length ? <button className="btn-ghost sm" title="Show the orders and products" onClick={(e) => { e.stopPropagation(); setUsedFor(r); }}>{open} open{u.length > open ? ` · ${u.length - open} closed` : ""}</button> : 0; }]]} />
     {usedFor && <UsedOn mat={usedFor} lines={used[String(usedFor.material_name).toLowerCase()] || []} onClose={() => setUsedFor(null)} />}
     {!readOnly && edit && <Editor title={edit.id ? edit.material_name : "New packing material"} table="tpo_packing_materials" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoPackingMaterials.reload} validate={(f) => (!String(f.material_name).trim() ? "Enter the material name." : null)} />}
   </>);
+}
+
+// items the sales team asked Purchase to add (the order form only offers items that exist in the Purchase app)
+function PmRequests({ readOnly }) {
+  const t = useTable("tpo_pm_requests", { order: "created_at", ascending: false });
+  const open = t.rows.filter((r) => r.status === "open");
+  if (!open.length) return null;
+  const set = async (r, status) => { const x = await run(supabase.from("tpo_pm_requests").update({ status, resolved_at: new Date().toISOString() }).eq("id", r.id)); if (x.ok) t.reload(); };
+  return (
+    <div className="card" style={{ margin: "8px 0", padding: 10 }}>
+      <b>Requests to Purchase ({open.length})</b>
+      <div className="small-muted">Items the sales team could not find in the Purchase list. Add each one in the Purchase app, press Refresh, then mark it added.</div>
+      {open.map((r) => (
+        <div key={r.id} style={{ display: "flex", gap: 8, alignItems: "center", padding: "4px 0", flexWrap: "wrap" }}>
+          <b>{r.name}</b><span className="small-muted">{r.print_kind || ""} · {[r.party_name, r.brand_name].filter(Boolean).join(" / ")} · asked by {r.created_by_name || "—"} on {String(r.created_at).slice(0, 10)}</span>
+          {!readOnly && <><button className="btn-ghost sm" onClick={() => set(r, "added")}>Mark added</button><button className="btn-ghost sm" onClick={() => set(r, "dropped")}>Drop</button></>}
+        </div>))}
+    </div>);
 }
