@@ -4,6 +4,7 @@ import { useData, useTable, run, toast } from "../lib/data";
 import { Empty, SearchBox } from "../components/ui";
 import { isOpen } from "../lib/tpOrders";
 import TpPackLinks from "./TpPackLinks";
+import { useFormulas } from "../lib/formulas";
 import { findFormulas, keyOf, suggest, confident, computeNeed, groupOrders, approvalHint, disagrees } from "../lib/bomNeed";
 
 // Raw material needed for the pending third-party orders: BOM formulas (read-only copy) x ordered pieces. No wastage.
@@ -19,7 +20,7 @@ function download(name, rows) {
 
 export default function TpBom({ readOnly = false, focus = null, openOrder = null }) {
   const { tpoOrders } = useData();
-  const formulas = useTable("bom_formulas", { order: "code", ascending: true });
+  const formulas = useFormulas();
   const rms = useTable(readOnly ? "bom_raw_materials_lite" : "bom_raw_materials", { order: "name", ascending: true });
   const pms = useTable(readOnly ? "bom_packing_items_lite" : "bom_packing_items", { order: "name", ascending: true });
   const aps = useTable("bom_approvals", { order: "approval_no", ascending: true });
@@ -57,6 +58,7 @@ export default function TpBom({ readOnly = false, focus = null, openOrder = null
         : tab === "data" ? <Data formulas={formulas} rms={rms} pms={pms} aps={aps} log={log} />
         : tab === "packlinks" ? <TpPackLinks pms={pms} neededIds={new Set(need.pm.map((x) => x.id))} />
         : tab === "match" ? <Match key={matchQ} initialQ={matchQ} groups={groups} map={map} maps={maps} formulas={formulas.rows} aps={aps.rows} />
+        : !formulas.can ? <div className="nx-soon"><b>🔒 Formulas and calculations are private</b><p>Only the people the owner has allowed can see the Raw material needed report. Ask the owner if you need it.</p></div>
         : <Need need={need} groups={groups} statuses={statuses} off={off} setOff={setOff} unmatched={unmatched} goMatch={readOnly ? null : (q) => { setMatchQ(typeof q === "string" ? q : ""); setTab("match"); }} nOrders={used.length} readOnly={readOnly} openOrder={openOrder} />}
     </div>
   );

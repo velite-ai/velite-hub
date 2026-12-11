@@ -19,6 +19,7 @@ import TpMaterialBlock from "../components/TpMaterialBlock";
 import TpCloseOrder, { SuppliesList } from "../components/TpCloseOrder";
 import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
+import TpFormulaAccess from "../components/TpFormulaAccess";
 import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLines } from "../lib/tpReadiness";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
@@ -62,6 +63,7 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
   const attention = [["packing", `${d.packingIssues.length} orders waiting for packing material`, d.packingIssues.length, { packing: "issue" }, "📦"], ...Object.entries(ins.missing).map(([k, m]) => [k, `${m.rows.length} open orders: ${m.label.toLowerCase()}`, m.rows.length, { missing: k }, k === "dispatch" ? "📅" : k === "value" ? "💰" : k === "advance" ? "🏦" : k === "eq" ? "🔁" : k === "advDispatch" ? "🚚" : k === "noLr" ? "🧾" : k === "notDelivered" ? "📬" : "📑"]), ["old", `${ins.over60.length} open orders older than 60 days`, ins.over60.length, { ageMin: 60 }, "⏳"], ["matshort", `${mat?.short || 0} open orders short of packing material`, mat?.short || 0, { material: "short" }, "🧱"], ["matcannot", `${mat?.cannot || 0} open orders whose material cannot be checked yet`, mat?.cannot || 0, { material: "cannot" }, "❔"]].filter((x) => x[2] > 0);
   return (
     <>
+      {R?.formulaAccess && <TpFormulaAccess access={R.formulaAccess} />}
       <div className="nx-bar">
         <select className="inp inp-filter" value={fl.type} onChange={(e) => setFl({ ...fl, type: e.target.value })}><option value="">All types</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select>
         <select className="inp inp-filter" value={fl.cls} onChange={(e) => setFl({ ...fl, cls: e.target.value })}><option value="">All categories</option>{classes.map((v) => <option key={v}>{v}</option>)}</select>
