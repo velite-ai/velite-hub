@@ -1188,3 +1188,15 @@ details.ac-legend summary{cursor:pointer;}
 .ac-tbl thead th{position:sticky;top:var(--ac-top,0);z-index:5;background:#fff;box-shadow:0 1px 0 #e2e8f0;}
 @media(max-width:1100px){.ac-wrap{overflow-x:auto;} .ac-tbl thead th{position:static;}}
 .section:has(.ac-tbl){overflow:clip;}
+
+/* Third-party Orders list: fit the screen without sideways scrolling (compact cells, wrapping text, bold brand) */
+.tp-orders-tbl{width:100%;font-size:12.5px;table-layout:auto}
+.tp-orders-tbl th,.tp-orders-tbl td{padding:5px 6px;vertical-align:top;white-space:normal;overflow-wrap:break-word}
+.tp-orders-tbl td:nth-child(3),.tp-orders-tbl td:nth-child(9),.tp-orders-tbl td:nth-child(10),.tp-orders-tbl td:nth-child(11),.tp-orders-tbl td:nth-child(12){white-space:nowrap}
+.tp-orders-tbl th{font-size:11px;line-height:1.2}
+.tp-orders-tbl .tp-sel{max-width:132px;font-size:11px;padding:2px 4px}
+@media (max-width:1500px){.tp-orders-tbl{font-size:12px}.tp-orders-tbl th,.tp-orders-tbl td{padding:4px 3px}.tp-orders-tbl .tp-sel{max-width:122px;font-size:10.5px}.tp-orders-tbl th{font-size:10.5px}.tp-brand{font-size:13px}}
+.tp-orders-tbl .tp-chip{font-size:11px;padding:1px 7px;white-space:nowrap}
+.tp-orders-tbl .nx-age{padding:1px 6px;font-size:11.5px}
+.tp-brand{font-weight:800;font-size:14px;color:#1e3a8a;letter-spacing:.1px}
+.tp-orders-tbl td{white-space:normal}
