@@ -20,6 +20,7 @@ import TpCloseOrder, { SuppliesList } from "../components/TpCloseOrder";
 import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
 import TpFormulaAccess from "../components/TpFormulaAccess";
+import { orderGaps, gapText } from "../lib/skipChecks";
 import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLines } from "../lib/tpReadiness";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
@@ -466,6 +467,8 @@ function OrderForm({ row, onClose }) {
       po_number: txt(f.po_number), mrp_option: isDreamax ? f.mrp_option || null : null, export_country: isDreamax && f.mrp_option === "without" ? f.export_country || null : null,
       order_status: f.order_status, batch_status: f.batch_status, actual_order_date: actualOrderDate(f.order_date, f.advance_received_date),
       ppc_id: ppc?.id || f.ppc_id || null, default_rate_per_unit_ex_gst: ppc?.rate_per_unit_ex_gst ?? null, default_primary_pack: ppc?.primary_pack || null, default_shipper_with_box: ppc?.shipper_with_box_name || null };
+    { const miss = orderGaps({ ...body, order_qty: f.order_qty }, isNew ? mats.filter((m) => String(m.item_type || "").trim()) : saved, true).filter((x) => x.k !== "packing" || isNew);
+      if (miss.length && !(await ask({ title: "Did you forget something?  कुछ छूट गया क्या?", body: `${miss.map((x) => `${gapText(x)} / ${gapText(x, true)}`).join("  •  ")}. You can save now and fill it later, but the order will keep showing as incomplete.`, okText: "Save anyway / ऐसे ही सेव करें" }))) return; }
     if (!isNew) {
       const b = moveBlockers(row, { ...row, ...body }); if (b.length) { toast(blockText(b), "err"); return; }
       const mr = R?.map.get(row.id);
@@ -546,6 +549,7 @@ function OrderForm({ row, onClose }) {
   return (
     <Modal wide title={isNew ? "New order" : `${row.company_name} · ${row.brand_name}`} onClose={onClose}
       actions={<>{!isNew && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Remove</button>}{!isNew && isOpen(row) && <button className="btn-ghost" onClick={() => setCloseDlg(true)}>Close order…</button>}<button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
+      {!isNew && isOpen(row) && (() => { const gaps = orderGaps(row, saved, true); return gaps.length ? <div className="skip-strip" role="note"><b>⚠ Still to do on this order / इस ऑर्डर में अभी बाकी:</b>{gaps.map((g) => <span key={g.k} className="skip-chip">☐ {gapText(g)} · {gapText(g, true)}</span>)}</div> : <div className="skip-strip ok">✅ Nothing missing on this order · कुछ बाकी नहीं</div>; })()}
       {closeDlg && <TpCloseOrder order={row} onClose={() => setCloseDlg(false)} onDone={() => { tpoOrders.reload(); onClose(); }} />}
       <h4 className="tp-h">Order</h4>
       <div className="form-grid">

@@ -601,9 +601,11 @@ export function TaskModal({ task, onClose, onSaved, preset }) {
   const legacyName = task && !task.assignee_id && task.assignee_name;
   const toggleHelper = (id) => setF((x) => ({ ...x, helpers: x.helpers.includes(id) ? x.helpers.filter((h) => h !== id) : [...x.helpers, id] }));
 
+  const [askDue, dueDialog] = useConfirm();
   const save = async () => {
     if (!f.title.trim()) { toast("Write a title.", "err"); return; }
     if (!f.assignee) { toast("Choose the main person.", "err"); return; }
+    if (!f.due_date && !preset?.personal && !(await askDue({ title: "No due date / अंतिम तारीख नहीं", body: "A task with no due date is never reminded and can be forgotten. Add a due date, or save without one?", okText: "Save without date / बिना तारीख सेव करें" }))) return;
     const isId = !f.assignee.startsWith("name:");
     const person = isId ? people.find((p) => p.id === f.assignee) : null;
     const old = task?.checklist || [];
@@ -634,6 +636,7 @@ export function TaskModal({ task, onClose, onSaved, preset }) {
   return (
     <Modal wide title={task ? "Edit task" : preset?.goal_id ? `New task for goal: ${preset.goalTitle || ""}` : "New task"} onClose={onClose}
       actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : task ? "Save" : "Add task"}</button></>}>
+      {dueDialog}
       <Field label="What needs to be done?"><input className="form-inp" value={f.title} onChange={set("title")} autoFocus placeholder="e.g. Collect original approvals from Drug Office" /></Field>
       <Field label="Details (optional)"><textarea className="form-inp" rows={2} value={f.description} onChange={set("description")} /></Field>
       {preset?.personal && <><div className="cmp-alert" style={{ marginBottom: 10 }}>🔒 Private task from your personal goal — only you will see it.</div>
