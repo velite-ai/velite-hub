@@ -45,7 +45,7 @@ export function ReadinessProvider({ children }) {
   // raw material needed by all open batches together (kg), per raw material
   const rawTotals = useMemo(() => { const t = new Map(); for (const r of result.values()) for (const x of r.raw) t.set(x.id, r3((t.get(x.id) || 0) + x.kg)); return t; }, [result]);
   const stockAsOf = useMemo(() => tpoPackingMaterials.rows.reduce((m, x) => (x.synced_at && x.synced_at > m ? x.synced_at : m), ""), [tpoPackingMaterials.rows]);
-  const value = useMemo(() => ({ formulas: formulas.rows, mapByKey, links: links.rows, pms: pms.rows, map: result, rawTotals, ready, live, refresh, stockAsOf, reloadReserves: reserves.reload, reserves: reserves.rows }), [formulas.rows, mapByKey, links.rows, pms.rows, result, rawTotals, ready, live, refresh, stockAsOf, reserves.reload, reserves.rows]);
+  const value = useMemo(() => ({ formulas: formulas.rows, mapByKey, links: links.rows, pms: pms.rows, map: result, rawTotals, ready, live, refresh, stockAsOf, reloadReserves: reserves.reload, reserves: reserves.rows, reloadLinks: links.reload }), [formulas.rows, mapByKey, links.rows, pms.rows, result, rawTotals, ready, live, refresh, stockAsOf, reserves.reload, reserves.rows, links.reload]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 const r3 = (x) => Math.round(x * 1000) / 1000;

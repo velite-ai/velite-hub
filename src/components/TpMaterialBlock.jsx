@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { supabase } from "../supabase";
-import { toast } from "../lib/data";
+import { toast, useData } from "../lib/data";
+import { suggestPurchase } from "../lib/packLink";
 import { useReadiness } from "../lib/readiness";
 import { STATUS_COLOR, STATUS_LABEL } from "../lib/tpReadiness";
 import { timeAgo } from "../lib/dates";
@@ -10,7 +11,8 @@ const kg = (n) => Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits
 
 // Material readiness of one order: packing against the Purchase app's stock, raw material needed (stock not entered yet), manual reservations.
 export default function TpMaterialBlock({ orderId }) {
-  const R = useReadiness(); const [qty, setQty] = useState({});
+  const R = useReadiness(); const { tpoPackingMaterials } = useData(); const [qty, setQty] = useState({}); const [pick, setPick] = useState({}); const [busy, setBusy] = useState(false);
+  const mats = useMemo(() => tpoPackingMaterials.rows.filter((m) => m.is_active && m.purchase_key), [tpoPackingMaterials.rows]);
   if (!R) return null;
   const r = R.map.get(orderId);
   if (!R.ready) return <div className="small-muted">Checking the material…</div>;
@@ -27,6 +29,15 @@ export default function TpMaterialBlock({ orderId }) {
     if (x.error) { toast(x.error.message, "err"); return; }
     await R.reloadReserves(); toast("Reservation released");
   };
+  // link a BOM packing item to a Purchase item right here (same link as Raw material needed -> Match packing items; it applies to every product that uses this BOM item)
+  const linkHere = async (l, name) => {
+    const t = String(name || "").trim().toUpperCase(), m = mats.find((x) => String(x.material_name).trim().toUpperCase() === t);
+    if (!m) { toast("Pick an item from the list: that name is not in the Purchase app list.", "err"); return; }
+    setBusy(true);
+    const x = await supabase.from("bom_pm_link").upsert({ bom_pm_id: l.pmId, purchase_key: m.purchase_key, status: "linked" }, { onConflict: "bom_pm_id" });
+    setBusy(false); if (x.error) { toast(x.error.message, "err"); return; }
+    await R.reloadLinks(); setPick((s) => ({ ...s, [l.pmId]: "" })); toast("Linked");
+  };
   const stamp = R.live.at || R.stockAsOf;
   return (
     <div>
@@ -39,7 +50,14 @@ export default function TpMaterialBlock({ orderId }) {
       {r.reasons.map((x) => <div key={x} className="rg-note grey" style={{ marginBottom: 4 }}>{x}</div>)}
       {r.lines.length > 0 && <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Packing item</th><th>Needed</th><th>In stock</th><th>For this order</th><th>Short</th><th>Reserve for this order</th></tr></thead>
         <tbody>{r.lines.map((l) => l.state === "nolink"
-          ? <tr key={l.pmId}><td><b>{l.name}</b></td><td>{n0(l.need)}</td><td colSpan={4} className="small-muted">Not linked to a Purchase app item yet (Raw material needed → Match packing items)</td></tr>
+          ? <tr key={l.pmId}><td><b>{l.name}</b></td><td>{n0(l.need)}</td><td colSpan={4}>
+            <div className="small-muted" style={{ marginBottom: 4 }}>Not linked to a Purchase app item yet. Pick the matching item once; it then works for every product that uses this packing item.</div>
+            {suggestPurchase(l.name, mats, 3).map((s) => <button key={s.m.purchase_key} type="button" className="btn-ghost sm" style={{ margin: "0 4px 4px 0", textAlign: "left" }} onClick={() => setPick((x) => ({ ...x, [l.pmId]: s.m.material_name }))}>{s.m.material_name} <small className="small-muted">· stock {n0(s.m.stock_qty)}</small></button>)}
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <input className="form-inp" style={{ minWidth: 260, flex: 1 }} list={`pm-opts-${l.pmId}`} placeholder="Type to search the Purchase list" value={pick[l.pmId] ?? ""} onChange={(e) => setPick((x) => ({ ...x, [l.pmId]: e.target.value }))} />
+              <datalist id={`pm-opts-${l.pmId}`}>{mats.map((m) => <option key={m.purchase_key} value={m.material_name} />)}</datalist>
+              <button type="button" className="btn-primary sm" disabled={busy || !String(pick[l.pmId] ?? "").trim()} onClick={() => linkHere(l, pick[l.pmId])}>Link</button>
+            </div></td></tr>
           : <tr key={l.pmId} style={l.short > 0 ? { background: "#fef2f2" } : undefined}>
             <td><b>{l.material}</b></td><td>{n0(l.need)}</td><td>{n0(l.stock)} {l.unit}</td><td>{n0(l.allocated)}{l.reserved > 0 && <small className="small-muted"> (reserved {n0(l.reserved)})</small>}</td>
             <td style={l.short > 0 ? { color: "#b91c1c", fontWeight: 700 } : undefined}>{l.short > 0 ? n0(l.short) : "—"}</td>
