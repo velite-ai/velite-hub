@@ -52,7 +52,7 @@ export const valueOf = (qty, price) => { const q = qtyOf(qty), p = Number(String
 
 // change log wording
 export const FIELD_LABELS = {
-  order_created: "Order created", order_date: "Order date", advance_received_date: "Advance receipt date", expected_dispatch_date: "Expected dispatch date", actual_order_date: "Counted from",
+  order_created: "Order created", order_date: "Order receipt date", advance_received_date: "Advance receipt date", po_number: "PO number", ordered_qty: "Quantity first ordered", close_reason: "Closing reason", closed_note: "Closing note", mrp_option: "MRP option", export_country: "Export country", expected_dispatch_date: "Expected dispatch date", actual_order_date: "Counted from",
   company_name: "Party", dealing_hand: "Dealing hand", brand_name: "Brand", pack_size: "Pack size", order_qty: "Quantity", qty: "Quantity (number)", order_price: "Price per piece", order_value: "Order value",
   mrp: "MRP", retention_approval_number: "Approval number", equivalent_product_id: "Equivalent product", batch_status: "Batch status", order_status: "Order status", packing_overall_status: "Packing status",
   advance_state: "Advance", advance_amount: "Advance amount", advance_remarks: "Advance remarks", dispatch_remarks: "Dispatch remarks", dispatch_date: "Dispatch date", invoice_no: "Invoice number", dispatched_qty: "Dispatched quantity", transporter: "Transporter", lr_no: "LR number", tracking_url: "Tracking link", delivered_date: "Delivered on", proof_path: "Proof of delivery", material_override_reason: "Reason production started short of material",
