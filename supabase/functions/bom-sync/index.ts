@@ -31,6 +31,8 @@ Deno.serve(async (req) => {
     const F = d.formulas.map((f: any) => ({ code: f.code, name: f.name, brand: f.brand || null, fill_ml: num(f.fill_ml), fill_unit: f.fill_unit || null, batch_kg: num(f.batch_kg) ?? 100, batch_pcs: num(f.batch_pcs), ingredients: f.ingredients || [], packing: f.packing || [], wastage_pct: num(f.wastage_pct), version: f.version ?? null, validated_at: f.validated_at || null, validated_by: f.validated_by || null, validated_version: f.validated_version ?? null, bom_updated_at: f.updated_at || null, synced_at: now }));
     const R = d.raw_materials.map((x: any) => ({ id: x.id, name: x.name, inci: x.inci || null, fn: x.fn || null, phase: x.phase || null, current_rate: num(x.current_rate), moq: num(x.moq), synced_at: now }));
     const P = (d.packing_materials || []).map((x: any) => ({ id: x.id, name: x.name, category: x.category || null, unit: x.unit || null, current_rate: num(x.current_rate), moq: num(x.moq), synced_at: now }));
+    // packing items the BOM app has linked to a Purchase item (older exports have no such field)
+    const LK = (d.packing_materials || []).filter((x: any) => x.purchase_key).map((x: any) => ({ bom_pm_id: x.id, purchase_key: String(x.purchase_key), status: "linked" }));
     const A = (d.approvals || []).map((x: any) => ({ approval_no: x.approval_no, entity: x.entity || null, cosmetic_name: x.cosmetic_name || null, product_name: x.product_name || null, category: x.category || null, formula_code: x.formula_code || null, synced_at: now }));
 
     // selling price + MRP: only when the BOM app sends them (an older export has none and must not wipe what is stored)
@@ -43,9 +45,21 @@ Deno.serve(async (req) => {
         if (w.error) return reply(500, { error: `${table}: ${w.error.message}` });
       }
     }
+    // the BOM link wins where it is set; only items that exist in the Purchase copy are linked, and a link made in the Hub is never removed
+    let linked = 0;
+    if (LK.length) {
+      const have = await db.from("tpo_packing_materials").select("purchase_key").in("purchase_key", LK.map((l: any) => l.purchase_key));
+      const ok = new Set((have.data || []).map((x: any) => x.purchase_key));
+      const rows = LK.filter((l: any) => ok.has(l.purchase_key));
+      for (let i = 0; i < rows.length; i += 200) {
+        const w = await db.from("bom_pm_link").upsert(rows.slice(i, i + 200), { onConflict: "bom_pm_id" });
+        if (w.error) return reply(500, { error: `bom_pm_link: ${w.error.message}` });
+      }
+      linked = rows.length;
+    }
     const name = (await db.from("hub_profiles").select("full_name").eq("id", who.data.user.id).maybeSingle()).data?.full_name || null;
     await db.from("bom_sync_log").insert({ by_name: name ? `${name} (auto)` : "auto", exported_at: d.exported_at || null, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length });
-    return reply(200, { ok: true, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length, prices: PRC.length, linked: A.filter((x: any) => x.formula_code).length });
+    return reply(200, { ok: true, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length, prices: PRC.length, pm_linked: linked, linked: A.filter((x: any) => x.formula_code).length });
   } catch (e) {
     return reply(500, { error: String((e as Error)?.message || e) });
   }
