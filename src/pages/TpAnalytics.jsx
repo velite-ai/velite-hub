@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from "react";
 import { useData } from "../lib/data";
 import { fmtDate, todayISO } from "../lib/dates";
 import { Empty } from "../components/ui";
-import { ORDER_TYPES } from "../lib/tpOrders";
+import { ORDER_TYPES, withLivePacking } from "../lib/tpOrders";
 import { categorySummary, categoryOrders, packingShortage, shortageDrilldown, ordersWithShortage, retentionGrouping, ingredientGrouping, dormantParties, dormantProducts } from "../lib/tpAnalytics";
 
 // Third-party orders: the analytics views of the old order tracker. Each view is a table; tick a row to see the orders behind it; Download gives a CSV.
@@ -16,12 +16,12 @@ function download(name, head, rows) {
 }
 
 export default function Analytics({ openOrder }) {
-  const { tpoOrders, tpoPacking, tpoParties, tpoProducts, tpoCommercials } = useData();
+  const { tpoOrders, tpoPacking, tpoParties, tpoProducts, tpoCommercials, tpoPackingMaterials } = useData();
   const today = todayISO();
   const [view, setView] = useState("category"); const [open, setOpen] = useState(null); const [months, setMonths] = useState(3);
   const [f, setF] = useState({ type: "", classification: "", brand: "", from: "", to: "" });
   const set = (k) => (e) => { setF((x) => ({ ...x, [k]: e.target.value })); setOpen(null); };
-  const orders = tpoOrders.rows, mats = tpoPacking.rows;
+  const orders = useMemo(() => withLivePacking(tpoOrders.rows, tpoPacking.rows, tpoPackingMaterials.rows), [tpoOrders.rows, tpoPacking.rows, tpoPackingMaterials.rows]), mats = tpoPacking.rows;
   const classes = useMemo(() => [...new Set(orders.map((o) => o.classification).filter(Boolean))].sort(), [orders]);
   const OrderLine = ({ o, extra }) => (
     <div className="qc-row" style={{ cursor: "pointer" }} onClick={() => openOrder(o)}>
