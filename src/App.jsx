@@ -80,8 +80,9 @@ function Bell({ alerts, go }) {
     if (n.entity_type === "material") window.location.hash = "materials";
     if (n.entity_type === "goal") window.location.hash = "compass";
     if (n.entity_type === "qc") window.location.hash = "qc";
+    if (n.entity_type === "report") window.location.hash = "daily";
   };
-  const icon = { assigned: "📌", helper: "🤝", moved: "↪️", status: "🔄", done: "✅", comment: "💬", due: "⏰", overdue: "🔴", escalated: "⬆️", material: "📦", goal: "🧭", qc: "🧪" };
+  const icon = { assigned: "📌", helper: "🤝", moved: "↪️", status: "🔄", done: "✅", comment: "💬", due: "⏰", overdue: "🔴", escalated: "⬆️", material: "📦", goal: "🧭", qc: "🧪", report_due: "📝", report_missed: "⏰", report_thanks: "🌟", thanks: "👏" };
   const n = unread.length + alerts;
   return (
     <div className="bell-wrap">
