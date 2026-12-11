@@ -119,6 +119,31 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
   );
 }
 
+// New order: more products of the same party on the same form. Saving makes one order per product (same party, dates, hand and type; each starts with No Status).
+function MoreProducts({ f, more, setMore, products, partyProducts }) {
+  const list = partyProducts.length ? partyProducts : products;
+  const label = (p) => `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}`;
+  const upd = (i, patch) => setMore((cur) => cur.map((m, j) => (j === i ? { ...m, ...patch } : m)));
+  const pick = (i, text) => {
+    const hit = list.find((p) => label(p) === text) || products.find((p) => label(p) === text);
+    if (hit) upd(i, { text, product_id: hit.id, brand_name: hit.brand_name, pack_size: hit.pack_size || "", composition: hit.composition || "", classification: hit.classification || "", approval_number: hit.approval_number || "" });
+    else upd(i, { text, product_id: null, brand_name: text, pack_size: "", composition: "", classification: "", approval_number: "" });
+  };
+  return (<>
+    <h4 className="tp-h">More products on this order <small className="small-muted">same party, one order is saved for each</small></h4>
+    {more.map((m, i) => (
+      <div key={i} className="form-grid" style={{ alignItems: "end", marginBottom: 6 }}>
+        <Field label={`Product ${i + 2}`} hint={m.product_id ? "Linked to the Products list." : m.brand_name ? "Not in the Products list: it is saved as typed." : "Pick from the list or type a new one."}><input className="form-inp" list={`tp-more-${i}`} value={m.text ?? ""} onChange={(e) => pick(i, e.target.value)} /><datalist id={`tp-more-${i}`}>{list.map((p) => <option key={p.id} value={label(p)} />)}</datalist></Field>
+        {!m.product_id && m.brand_name && <Field label="Pack size"><input className="form-inp" value={m.pack_size} onChange={(e) => upd(i, { pack_size: e.target.value })} placeholder="e.g. 30 ML" /></Field>}
+        <Field label="Quantity (pcs)"><input className="form-inp" inputMode="numeric" value={m.order_qty ?? ""} onChange={(e) => upd(i, { order_qty: e.target.value })} /></Field>
+        <Field label="Price per piece (₹, ex GST)"><input className="form-inp" inputMode="decimal" value={m.order_price ?? ""} onChange={(e) => upd(i, { order_price: e.target.value })} /></Field>
+        <div><button type="button" className="btn-ghost sm" onClick={() => setMore((cur) => cur.filter((_, j) => j !== i))}>Remove</button></div>
+      </div>))}
+    <button type="button" className="btn-ghost sm" onClick={() => setMore((cur) => [...cur, { text: "", brand_name: "", pack_size: "", order_qty: "", order_price: "" }])} disabled={!f.company_name.trim()}>＋ Add another product of {f.company_name.trim() || "this party"}</button>
+    {more.length > 0 && <div className="small-muted" style={{ marginTop: 4 }}>Each extra product becomes its own order with the same party, dates, dealing hand and order type. Approval number, packing lines and Eq. product are added on each order afterwards.</div>}
+  </>);
+}
+
 export function Orders({ preset, setPreset, openId, setOpenId }) {
   const { tpoOrders, tpoEqProducts, tpoPacking, tpoPackingMaterials } = useData();
   const livePack = useMemo(() => { const by = {}; tpoPacking.rows.forEach((l) => (by[l.order_id] ||= []).push(l)); const out = {}; for (const id of Object.keys(by)) out[id] = livePacking(by[id], tpoPackingMaterials.rows); return out; }, [tpoPacking.rows, tpoPackingMaterials.rows]);
@@ -296,13 +321,15 @@ function OrderForm({ row, onClose }) {
   const saved = useMemo(() => (row ? tpoPacking.rows.filter((p) => p.order_id === row.id) : []), [tpoPacking.rows, row]);
   const [mats, setMats] = useState(() => saved.map((m) => ({ ...m, kind: kindOf(m.item_type, m.kind), by_party: !!m.by_party })));
   const [busy, setBusy] = useState(false);
+  const [more, setMore] = useState([]); // more products on the same order form (new orders only): one order is saved for each
   const [copied, setCopied] = useState(null); const [otherPack, setOtherPack] = useState(false); const [addHand, setAddHand] = useState(null);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const parties = useMemo(() => tpoParties.rows.filter((p) => p.is_active), [tpoParties.rows]);
   const prodLabel = (p) => `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}`;
   const products = useMemo(() => tpoProducts.rows.filter((p) => p.is_active), [tpoProducts.rows]);
   const myLegacy = parties.find((x) => x.id === f.party_id)?.legacy_id;
-  const brands = useMemo(() => { const mine = myLegacy ? products.filter((p) => (p.party_legacy_ids || []).includes(myLegacy)) : []; const src = mine.length ? mine : products; return [...new Set(src.map((p) => p.brand_name))].sort(); }, [products, myLegacy]);
+  const partyProducts = useMemo(() => { if (!f.party_id) return []; const viaRate = new Set(tpoCommercials.rows.filter((c) => c.is_active && c.party_id === f.party_id).map((c) => c.product_id)); return products.filter((p) => viaRate.has(p.id) || (myLegacy && (p.party_legacy_ids || []).includes(myLegacy))); }, [products, tpoCommercials.rows, f.party_id, myLegacy]);
+  const brands = useMemo(() => { const mine = partyProducts; const src = mine.length ? mine : products; return [...new Set(src.map((p) => p.brand_name))].sort(); }, [products, partyProducts]);
   const packSizes = useMemo(() => [...new Set(products.filter((p) => normName(p.brand_name) === normName(f.brand_name) && p.pack_size).map((p) => p.pack_size))].sort(), [products, f.brand_name]);
   const comm = useMemo(() => (f.party_id && f.product_id ? tpoCommercials.rows.filter((c) => c.is_active && c.party_id === f.party_id && c.product_id === f.product_id) : []), [tpoCommercials.rows, f.party_id, f.product_id]);
   const ppc = comm.find((c) => c.id === f.ppc_id) || (comm.length === 1 ? comm[0] : null);
@@ -454,6 +481,20 @@ function OrderForm({ row, onClose }) {
     const r = isNew ? await supabase.from("tpo_orders").insert(body).select("id").single() : await supabase.from("tpo_orders").update(body).eq("id", row.id).select("id").single();
     if (r.error) { setBusy(false); toast(r.error.message, "err"); return; }
     const id = r.data.id;
+    if (isNew) {
+      const extra = more.filter((m) => String(m.brand_name || "").trim());
+      let made = 0;
+      for (const m of extra) {
+        const q = String(m.order_qty || "").replace(/,/g, ""), price = nm(m.order_price);
+        const ob = { ...body, brand_name: m.brand_name.trim(), pack_size: txt(m.pack_size), order_qty: q || null, qty: qtyOf(q) || null, product_id: m.product_id || null, composition: m.composition || null, instruction: null, classification: m.classification || null,
+          order_price: price ? String(price) : null, order_value: price && qtyOf(q) ? Math.round(price * qtyOf(q) * 100) / 100 : 0, retention_approval_number: m.approval_number || null, equivalent_product_id: null, ppc_id: null, default_rate_per_unit_ex_gst: null, default_primary_pack: null, default_shipper_with_box: null,
+          mrp: null, key_ingredients: null, packing_notes: null, tm_registered: null, tm_affidavit_received: null, tm_party_informed: null, tm_reason: null, tm_status: null, tm_app_no: null, tm_source_id: null, batch_status: "No Status", order_status: "New" };
+        const w = await supabase.from("tpo_orders").insert(ob).select("id").single();
+        if (w.error) { toast(`Order 1 was saved. ${m.brand_name}: ${w.error.message}`, "err"); break; }
+        made++;
+      }
+      if (made) toast(`${made + 1} orders saved (one for each product)`);
+    }
     const keep = new Set(mats.filter((m) => m.id).map((m) => m.id));
     const gone = saved.filter((m) => !keep.has(m.id)).map((m) => m.id);
     if (gone.length) { const x = await run(supabase.from("tpo_packing").delete().in("id", gone)); if (!x.ok) { setBusy(false); return; } }
@@ -464,7 +505,7 @@ function OrderForm({ row, onClose }) {
       const w = m.id ? await run(supabase.from("tpo_packing").update(mb).eq("id", m.id)) : await run(supabase.from("tpo_packing").insert(mb));
       if (!w.ok) { setBusy(false); return; }
     }
-    setBusy(false); toast(isNew ? "Order saved" : "Saved"); tpoOrders.reload(); tpoPacking.reload(); onClose();
+    setBusy(false); if (!(isNew && more.some((m) => String(m.brand_name || "").trim()))) toast(isNew ? "Order saved" : "Saved"); tpoOrders.reload(); tpoPacking.reload(); onClose();
   };
   const remove = async () => {
     if (!(await ask({ title: "Remove this order?", body: `${row.company_name} · ${row.brand_name}. It disappears from the lists; an owner can bring it back from the database.`, okText: "Remove", danger: true }))) return;
@@ -534,6 +575,7 @@ function OrderForm({ row, onClose }) {
         {T("MRP", "mrp")}
         <Field label="Batch status" hint="Moving past Under Designing needs quantity and price. Closing needs the dispatch details at the bottom."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
       </div>
+      {isNew && <MoreProducts f={f} more={more} setMore={setMore} products={products} partyProducts={partyProducts} />}
       <h4 className="tp-h">Advance payment</h4>
       <div className="form-grid">
         <Field label="Advance"><div className="nx-chips" style={{ margin: 0 }}>{ADVANCE_STATES.map(([v, label, c]) => <button type="button" key={v} className={f.advance_state === v ? "on" : ""} style={{ "--c": c }} onClick={() => setF((x) => ({ ...x, advance_state: x.advance_state === v ? "" : v }))}>{label}</button>)}</div></Field>
