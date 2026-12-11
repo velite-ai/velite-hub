@@ -62,15 +62,27 @@ Deno.serve(async (req) => {
     if (rows.length < 100) return reply(502, { error: `Only ${rows.length} packing items came through; nothing was changed.` });
 
     const db = createClient(url, svc);
-    const before = (await db.from("tpo_packing_materials").select("id", { count: "exact", head: true }).eq("source", "purchase")).count || 0;
-    for (let i = 0; i < rows.length; i += 200) {
-      const w = await db.from("tpo_packing_materials").upsert(rows.slice(i, i + 200), { onConflict: "purchase_key" });
+    // Only rows that changed are written (the full list is ~2,500 rows; rewriting all of it every few minutes overloaded the database).
+    const ex = new Map<string, any>();
+    for (let from = 0; ; from += 1000) {
+      const g = await db.from("tpo_packing_materials").select("purchase_key,material_name,material_type,print_kind,unit,stock_qty,is_active").eq("source", "purchase").not("purchase_key", "is", null).range(from, from + 999);
+      if (g.error) return reply(500, { error: g.error.message });
+      for (const x of g.data || []) ex.set(x.purchase_key, x);
+      if (!g.data || g.data.length < 1000) break;
+    }
+    const changed = rows.filter((r) => { const e = ex.get(r.purchase_key); return !e || !e.is_active || Number(e.stock_qty) !== Number(r.stock_qty) || e.material_name !== r.material_name || e.material_type !== r.material_type || e.print_kind !== r.print_kind || (e.unit || "Pcs") !== r.unit; });
+    for (let i = 0; i < changed.length; i += 200) {
+      const w = await db.from("tpo_packing_materials").upsert(changed.slice(i, i + 200), { onConflict: "purchase_key" });
       if (w.error) return reply(500, { error: w.error.message });
     }
+    // "stock as of" on screen is the newest synced_at: stamp one row so it moves even when no stock changed
+    await db.from("tpo_packing_materials").update({ synced_at: now }).eq("purchase_key", rows[0].purchase_key);
     // items that disappeared from the Purchase app are switched off (not deleted)
-    const off = await db.from("tpo_packing_materials").update({ is_active: false, synced_at: now }).eq("source", "purchase").lt("synced_at", now).eq("is_active", true).select("id");
+    const gone = [...ex.values()].filter((e) => e.is_active && !seen.has(e.purchase_key)).map((e) => e.purchase_key);
+    for (let i = 0; i < gone.length; i += 200) await db.from("tpo_packing_materials").update({ is_active: false, synced_at: now }).in("purchase_key", gone.slice(i, i + 200));
+    const off = { data: gone };
 
-    if (stockOnly) return reply(200, { ok: true, stock_only: true, items: rows.length, switched_off: off.data?.length || 0, at: now });
+    if (stockOnly) return reply(200, { ok: true, stock_only: true, items: rows.length, changed: changed.length, switched_off: off.data?.length || 0, at: now });
 
     // photos: copy new or changed ones into Hub's private bucket (a few minutes of work at most per refresh)
     const have = new Map<string, string>();
@@ -101,7 +113,7 @@ Deno.serve(async (req) => {
     };
     await Promise.all(Array.from({ length: 6 }, worker));
     const remaining = Math.max(0, todo.length - Math.min(idx, todo.length));
-    return reply(200, { ok: true, photos_copied: copied, photos_failed: failed, photos_remaining: remaining, items: rows.length, added: Math.max(0, rows.length - before), switched_off: off.data?.length || 0, left_out: skipped, in_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Printed").length, unprinted: rows.filter((x) => x.print_kind === "Unprinted").length });
+    return reply(200, { ok: true, photos_copied: copied, photos_failed: failed, photos_remaining: remaining, items: rows.length, added: rows.filter((r) => !ex.has(r.purchase_key)).length, switched_off: off.data?.length || 0, left_out: skipped, in_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Printed").length, unprinted: rows.filter((x) => x.print_kind === "Unprinted").length });
   } catch (e) {
     return reply(500, { error: String((e as Error)?.message || e) });
   }
