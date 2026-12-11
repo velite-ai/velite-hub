@@ -32,6 +32,7 @@ export default function DailyReport() {
         {[["mine", "✍️ My report"], ...(isOwner ? [["team", "👥 Team"], ["format", "⚙️ Format"]] : [])].map(([k, l]) => (
           <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l}</button>))}
       </div>
+      {view === "mine" && <Recognition />}
       {fields.loading ? <div className="loading">Loading…</div> : view === "mine" ? <MyReport fields={fields.rows.filter((f) => f.active)} />
         : view === "team" ? <Team /> : <Format fields={fields.rows} reload={fields.reload} />}
     </div>
@@ -101,6 +102,22 @@ function Answers({ title, answers }) {
   );
 }
 
+// ── my streak and the appreciation I received ───────────────────────────
+const PRESETS = [["Well written!", "बहुत अच्छा लिखा!"], ["Thank you for the detail", "विस्तार से लिखने के लिए धन्यवाद"], ["Great work this week", "इस हफ्ते बढ़िया काम"], ["Keep it up!", "ऐसे ही जारी रखें!"]];
+function Recognition() {
+  const { me } = useData(); const [streak, setStreak] = useState(null), [thanks, setThanks] = useState([]);
+  useEffect(() => {
+    supabase.rpc("hub_report_streaks").then(({ data }) => { const mine = (data || []).find((r) => r.user_id === me.id); setStreak(mine ? mine.streak : null); });
+    supabase.from("hub_report_thanks").select("*").eq("user_id", me.id).order("created_at", { ascending: false }).limit(5).then(({ data }) => setThanks(data || []));
+  }, [me.id]);
+  if (streak === null) return null;
+  return (<div className="dr-reco">
+    <div className="dr-streak">{streak >= 2 ? "🔥" : "📝"} <b>{streak}</b> {streak === 1 ? "working day" : "working days"} in a row <span className="small-muted">· लगातार रिपोर्ट</span>
+      <small>{streak >= 20 ? "Excellent! उत्कृष्ट!" : streak >= 5 ? "Great habit! बढ़िया आदत!" : "Write every working day to build your streak. रोज़ लिखें, स्ट्रीक बढ़ाएँ।"}</small></div>
+    {thanks.length > 0 && <div className="dr-thanks"><b>👏 Appreciation for you</b>{thanks.map((t) => <div key={t.id}><span className="small-muted">{fmtD(t.report_date)}</span> <b>{t.from_name}</b>: {t.message || "Thank you!"}</div>)}</div>}
+  </div>);
+}
+
 // ── team (owners) ────────────────────────────────────────────────────────
 function Team() {
   const today = todayISO();
@@ -109,6 +126,13 @@ function Team() {
   const [week, setWeek] = useState({});
   const [open, setOpen] = useState(null);
   const [err, setErr] = useState("");
+  const { profiles } = useData(); const [streaks, setStreaks] = useState({}); const [thank, setThank] = useState(null); const [msg, setMsg] = useState("");
+  const loadStreaks = () => supabase.rpc("hub_report_streaks").then(({ data }) => setStreaks(Object.fromEntries((data || []).map((r) => [r.user_id, r]))));
+  useEffect(() => { loadStreaks(); }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
+  const exempt = useMemo(() => new Set(profiles.rows.filter((p) => p.report_exempt).map((p) => p.id)), [profiles.rows]);
+  const remind = async (r) => { const x = await run(supabase.rpc("hub_remind_report", { p_user: r.user_id }), `${r.full_name} has been reminded`); if (x.ok) setMsg(""); };
+  const toggleExempt = async (r) => { const on = !exempt.has(r.user_id); const x = await run(supabase.rpc("hub_set_report_exempt", { p_user: r.user_id, p_exempt: on }), on ? `${r.full_name} is not expected to write a report` : `${r.full_name} will get reminders again`); if (x.ok) profiles.reload(); };
+  const sendThanks = async () => { const x = await run(supabase.rpc("hub_appreciate", { p_user: thank.user_id, p_date: date, p_message: msg }), `${thank.full_name} has been told`); if (x.ok) { setThank(null); setMsg(""); } };
   useEffect(() => {
     let live = true; setRows(null); setErr("");
     supabase.rpc("hub_daily_overview", { p_date: date }).then(({ data, error }) => { if (!live) return; if (error) setErr(error.message); else setRows(data); });
@@ -121,7 +145,7 @@ function Team() {
     });
   }, [date, today]);
   const last7 = Array.from({ length: 7 }, (_, i) => addDays(today, -6 + i));
-  const expected = useMemo(() => (rows || []).filter((r) => r.role !== "owner" || r.submitted_at), [rows]);
+  const expected = useMemo(() => (rows || []).filter((r) => (r.role !== "owner" && !exempt.has(r.user_id)) || r.submitted_at), [rows, exempt]);
   const sent = expected.filter((r) => r.submitted_at);
   const missing = expected.filter((r) => !r.submitted_at);
   const sum = (k) => (rows || []).reduce((a, r) => a + (r[k] || 0), 0);
@@ -151,7 +175,7 @@ function Team() {
       <div className="ipanel">
         <div className="ipanel-head"><div><h3>Everyone</h3><p>Press a name to read the report. “Hub activity” is what the Hub saw them do that day, so it also works as a cross-check.</p></div></div>
         <div className="table-wrap"><table className="tbl dr-tbl">
-          <thead><tr><th>Name</th><th>Report</th><th>Hub activity</th><th>Open tasks</th><th>Last 7 days</th></tr></thead>
+          <thead><tr><th>Name</th><th>Report</th><th>Hub activity</th><th>Open tasks</th><th>Last 7 days</th><th title="Working days in a row">Streak</th><th></th></tr></thead>
           <tbody>
             {rows.map((r) => {
               const isExp = r.role !== "owner" || r.submitted_at; const activity = [r.tasks_done && `${r.tasks_done} task${r.tasks_done > 1 ? "s" : ""} done`, r.qc_entries && `${r.qc_entries} QC`, r.batches_entered && `${r.batches_entered} batch${r.batches_entered > 1 ? "es" : ""}`].filter(Boolean).join(" · ");
@@ -163,12 +187,23 @@ function Team() {
                     <td>{activity || <span className="small-muted">{r.other_actions ? `${r.other_actions} other action${r.other_actions > 1 ? "s" : ""}` : "none seen"}</span>}</td>
                     <td>{r.tasks_open}{r.tasks_overdue > 0 && <span className="due-over"> · {r.tasks_overdue} overdue</span>}</td>
                     <td className="nowrap">{last7.map((d) => <span key={d} title={shortDay(d)} className={`dr-dot ${week[r.user_id]?.has(d) ? "on" : ""}`} />)}</td>
+                    <td className="nowrap">{streaks[r.user_id]?.streak > 0 ? <b>🔥 {streaks[r.user_id].streak}</b> : <span className="small-muted">0</span>}{streaks[r.user_id]?.missed_7 > 0 && <div className="small-muted" style={{ fontSize: 11 }}>{streaks[r.user_id].missed_7} missed in 7 days</div>}</td>
+                    <td className="nowrap" onClick={(e) => e.stopPropagation()}>
+                      {r.submitted_at ? <button className="btn-ghost sm" onClick={() => { setThank(r); setMsg(""); }}>👏 Appreciate</button>
+                        : isExp && !exempt.has(r.user_id) ? <button className="btn-ghost sm" onClick={() => remind(r)}>🔔 Remind</button> : null}
+                      {r.role !== "owner" && <button className="link-btn" style={{ marginLeft: 6, fontSize: 12 }} onClick={() => toggleExempt(r)}>{exempt.has(r.user_id) ? "Expect reports" : "Not required"}</button>}
+                    </td>
                   </tr>
-                  {open === r.user_id && <tr><td colSpan={5}>{r.submitted_at ? <Answers answers={r.answers} /> : <div className="small-muted">No report for this day.</div>}</td></tr>}
+                  {open === r.user_id && <tr><td colSpan={7}>{r.submitted_at ? <Answers answers={r.answers} /> : <div className="small-muted">No report for this day.</div>}</td></tr>}
                 </Fragment>);
             })}
           </tbody></table></div>
       </div>
+      {thank && <Modal title={`Appreciate ${thank.full_name}`} onClose={() => setThank(null)} actions={<><button className="btn-ghost" onClick={() => setThank(null)}>Cancel</button><button className="btn-primary" onClick={sendThanks}>Send 👏</button></>}>
+        <p className="modal-text">They get a notice in their bell with your message.</p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>{PRESETS.map(([en, hi]) => <button key={en} type="button" className="btn-ghost sm" onClick={() => setMsg(`${en} / ${hi}`)}>{en}</button>)}</div>
+        <Field label="Your message (optional)"><textarea className="form-inp" rows={2} value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Thank you!" /></Field>
+      </Modal>}
       <div className="small-muted" style={{ marginTop: 6 }}>Owners are listed but not expected to write a report. Work done outside the Hub (on the floor, on paper) does not show under Hub activity.</div>
     </>
   );

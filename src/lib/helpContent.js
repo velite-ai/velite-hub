@@ -27,10 +27,10 @@ export const HELP = {
     mistakes: [["Closing a task without saying what was done", "क्या किया यह लिखे बिना काम बंद करना"], ["Creating a task with no due date", "बिना तारीख का काम बनाना"]],
   },
   daily: {
-    v: 2, tour: [{ sel: ".qc-tabs", en: "'My report' is where you write today's note. Owners also see the Team and Format tabs.", hi: "'My report' में आज का नोट लिखें। मालिकों को Team और Format टैब भी दिखते हैं।" },{ sel: ".ipanel", en: "Answer each question briefly and press Save. Write what you really did.", hi: "हर सवाल का छोटा जवाब दें और Save दबाएँ। असल में जो किया वही लिखें।" }], icon: "📝", title: ["Daily Report", "रोज़ की रिपोर्ट (Daily Report)"],
+    v: 3, tour: [{ sel: ".qc-tabs", en: "'My report' is where you write today's note. Owners also see the Team and Format tabs.", hi: "'My report' में आज का नोट लिखें। मालिकों को Team और Format टैब भी दिखते हैं।" },{ sel: ".ipanel", en: "Answer each question briefly and press Save. Write what you really did.", hi: "हर सवाल का छोटा जवाब दें और Save दबाएँ। असल में जो किया वही लिखें।" }], icon: "📝", title: ["Daily Report", "रोज़ की रिपोर्ट (Daily Report)"],
     intro: ["Every person writes a short note at the end of the day. Owners read the team's reports.", "हर व्यक्ति दिन के अंत में छोटा नोट लिखता है। मालिक पूरी टीम की रिपोर्ट पढ़ते हैं।"],
     flow: [["Open 'My report'", "'My report' खोलें"], ["Answer each question briefly", "हर सवाल का छोटा जवाब दें"], ["Press Save", "Save दबाएँ"]],
-    must: [["Write it the same day, before you leave.", "उसी दिन, जाने से पहले लिखें।"]],
+    must: [["Write it the same day, before you leave. You get a reminder in the 🔔 at 4:30 pm.", "उसी दिन, जाने से पहले लिखें। शाम 4:30 बजे 🔔 में याद दिलाया जाता है।"], ["Write on every working day (Monday to Saturday) to build your 🔥 streak; owners may send you a 👏 thank-you.", "हर कार्य-दिवस (सोमवार–शनिवार) लिखें और 🔥 स्ट्रीक बनाएँ; मालिक आपको 👏 धन्यवाद भेज सकते हैं।"]],
     mistakes: [["Writing 'as usual' — write what you actually did", "'रोज़ जैसा' न लिखें — असल में क्या किया वह लिखें"]],
   },
   materials: {
