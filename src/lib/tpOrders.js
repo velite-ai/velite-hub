@@ -51,6 +51,22 @@ export function packingRoll(materials) {
   return s.includes("Not Available") ? "Not Available" : s.includes("Partial") ? "Partial" : "Available";
 }
 
+// Live packing status of one order: each line that names an item of the Purchase list is compared with that item's CURRENT stock (not the figure typed when the order was saved);
+// "supplied by the party" lines count as available; other lines keep their saved status. Rolled up like packingRoll.
+export function livePacking(lines, materials) {
+  if (!lines || !lines.length) return null;
+  const byName = new Map(); for (const m of materials || []) if (m.is_active !== false && m.material_name) byName.set(String(m.material_name).trim().toUpperCase(), m);
+  const parts = lines.map((l) => {
+    const name = String(l.item_type || "").trim(), req = Number(l.required_qty) || 0;
+    if (l.by_party) return { name, status: "Available", note: "supplied by the party" };
+    const m = byName.get(name.toUpperCase());
+    if (m) { const stock = Math.max(0, Number(m.stock_qty) || 0); return { name, status: availability(req, stock), note: `stock ${stock.toLocaleString("en-IN")} of ${req.toLocaleString("en-IN")} needed` }; }
+    return { name, status: l.availability_status || availability(l.required_qty, l.available_qty), note: "not in the Purchase list, as saved" };
+  });
+  const st = parts.map((x) => x.status);
+  return { status: st.includes("Not Available") ? "Not Available" : st.includes("Partial") ? "Partial" : "Available", parts };
+}
+
 // The dashboard: open orders, due in the next 7 days, delayed, packing problems, under production
 export function dashboardOf(orders, today) {
   const week = addDays(today, 7);
