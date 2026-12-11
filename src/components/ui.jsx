@@ -39,9 +39,9 @@ export function useConfirm() {
   return [ask, dialog];
 }
 
-export function Field({ label, children, hint }) {
+export function Field({ label, children, hint, wide }) {
   return (
-    <div className="form-row">
+    <div className="form-row" style={wide ? { gridColumn: "1 / -1" } : undefined}>
       <label className="form-label">{label}</label>
       {children}
       {hint && <div className="form-hint">{hint}</div>}
