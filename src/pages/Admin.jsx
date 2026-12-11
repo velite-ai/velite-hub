@@ -1,3 +1,4 @@
+import Avatar, { photoToData } from "../components/Avatar";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
@@ -350,7 +351,10 @@ export function AccountModal({ me, onClose, onSaved }) {
   const [mobile, setMobile] = useState(me.mobile || "");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
+  const [photo, setPhoto] = useState(undefined); // undefined = unchanged, null = remove, string = new
+  const pickPhoto = async (e) => { const f = e.target.files?.[0]; if (!f) return; try { setPhoto(await photoToData(f)); } catch (x) { toast(x.message, "err"); } };
   const save = async () => {
+    if (photo !== undefined) { const r = await run(supabase.rpc("hub_set_my_photo", { p_photo: photo })); if (!r.ok) return; }
     if (name.trim() !== me.full_name || mobile !== (me.mobile || "")) {
       const r = await run(supabase.rpc("hub_update_my_profile", { p_full_name: name.trim(), p_mobile: mobile.trim() }));
       if (!r.ok) return;
@@ -366,6 +370,11 @@ export function AccountModal({ me, onClose, onSaved }) {
   return (
     <Modal title="My account" onClose={onClose}
       actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save}>Save</button></>}>
+      <div className="photo-row"><Avatar p={{ ...me, photo_data: photo === undefined ? me.photo_data : photo }} size={84} />
+        <div><b>Your photo</b><div className="form-hint">It shows at the top and beside what you do, so everyone knows you are working in your own login.</div>
+          <label className="btn-ghost sm" style={{ display: "inline-block", cursor: "pointer", marginTop: 6 }}>{me.photo_data || photo ? "Change photo" : "Upload photo"}
+            <input type="file" accept="image/*" style={{ display: "none" }} onChange={pickPhoto} /></label>
+          {(photo || (photo === undefined && me.photo_data)) && <button type="button" className="link-btn" style={{ marginLeft: 10 }} onClick={() => setPhoto(null)}>Remove</button>}</div></div>
       <Field label="Name"><input className="form-inp" value={name} onChange={(e) => setName(e.target.value)} /></Field>
       <Field label="Mobile"><input className="form-inp" value={mobile} onChange={(e) => setMobile(e.target.value)} /></Field>
       <Field label="Email"><input className="form-inp" value={me.email || ""} disabled /></Field>

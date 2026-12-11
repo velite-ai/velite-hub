@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { supabase } from "../supabase";
+import logo from "../assets/velite-logo.png";
 
 function friendly(msg = "") {
   const m = msg.toLowerCase();
@@ -47,9 +48,9 @@ export default function Login() {
   };
 
   return (
-    <div className="pin-screen">
+    <div className="pin-screen login-bg">
       <div className="pin-card login-card">
-        <div className="pin-logo">VELITE</div>
+        <img className="login-logo" src={logo} alt="Velite" />
         <div className="pin-sub">HUB · LUDHIANA</div>
 
         <div className="login-tabs">
