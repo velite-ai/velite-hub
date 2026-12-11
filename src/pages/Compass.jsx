@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Who } from "../components/Avatar";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtDate, fmtDateTime, dueLabel, daysUntil, todayISO } from "../lib/dates";
@@ -286,7 +287,7 @@ function GoalDetail({ g, pct, onClose, onEdit, people }) {
             <button className="btn-primary" onClick={checkIn}>Save</button>
           </div>
           <div className="gc-ci-list">
-            {(checkins || []).map((c) => <div key={c.id}><span className="gc-dot" style={{ background: STATUS[c.status].c }} /> <b>{fmtDateTime(c.at)}</b> · {c.by_name} · {STATUS[c.status].l}{c.value != null && ` · ${Number(c.value).toLocaleString("en-IN")} ${g.unit || ""}`}{c.note && <> — {c.note}</>}</div>)}
+            {(checkins || []).map((c) => <div key={c.id}><span className="gc-dot" style={{ background: STATUS[c.status].c }} /> <b>{fmtDateTime(c.at)}</b> · <Who name={c.by_name} size={18} bold={false} /> · {STATUS[c.status].l}{c.value != null && ` · ${Number(c.value).toLocaleString("en-IN")} ${g.unit || ""}`}{c.note && <> — {c.note}</>}</div>)}
             {checkins && checkins.length === 0 && <div className="small-muted">No check-ins yet. A reminder comes on the 1st of each month.</div>}
           </div>
         </div>

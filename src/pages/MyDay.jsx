@@ -1,4 +1,5 @@
 import { isBacklog } from "./compliance/common";
+import { Who } from "../components/Avatar";
 import { useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run } from "../lib/data";
@@ -127,7 +128,7 @@ export default function MyDay({ go }) {
               {recent.length === 0 && <div className="small-muted">No new comments this week.</div>}
               {recent.map((c) => (
                 <div key={c.id} className="side-item">
-                  <strong>{c.author_name}</strong> on <em>{titleOf(c) || "an item"}</em>: {c.body}
+                  <Who name={c.author_name} id={c.author_id} size={18} /> on <em>{titleOf(c) || "an item"}</em>: {c.body}
                   <div className="small-muted">{timeAgo(c.created_at)}</div>
                 </div>
               ))}

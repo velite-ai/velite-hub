@@ -22,3 +22,22 @@ export function photoToData(file, px = 256) {
     img.src = url;
   });
 }
+
+// Find a person's profile from the name stored beside a record ("entered by Gurmeet Kaur") or from their id.
+import { useMemo } from "react";
+import { useData } from "../lib/data";
+export function useProfileLookup() {
+  const { profiles } = useData();
+  return useMemo(() => {
+    const byName = new Map(profiles.rows.map((p) => [String(p.full_name || "").trim().toLowerCase(), p])), byId = new Map(profiles.rows.map((p) => [p.id, p]));
+    return (name, id) => (id && byId.get(id)) || byName.get(String(name || "").trim().toLowerCase()) || null;
+  }, [profiles.rows]);
+}
+
+// "Photo + name" for any "by" line. Falls back to initials when the person has no photo or is not found.
+export function Who({ name, id, size = 20, bold = true }) {
+  const find = useProfileLookup();
+  if (!name && !id) return <>—</>;
+  const p = find(name, id) || { full_name: name };
+  return <span className="who"><Avatar p={p} size={size} />{bold ? <b>{p.full_name || name}</b> : <span>{p.full_name || name}</span>}</span>;
+}

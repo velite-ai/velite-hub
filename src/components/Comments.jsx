@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Who } from "./Avatar";
 import { supabase } from "../supabase";
 import { useData, run } from "../lib/data";
 import { fmtDateTime } from "../lib/dates";
@@ -43,7 +44,7 @@ export default function Comments({ type, id }) {
       {list.length === 0 && <div className="no-comments">No comments yet.</div>}
       {list.map((c) => (
         <div key={c.id} className="comment-item">
-          <span className="comment-author">{c.author_name}</span>
+          <span className="comment-author"><Who name={c.author_name} id={c.author_id} size={22} bold={false} /></span>
           <span className="comment-time">{fmtDateTime(c.created_at)}</span>
           {(c.author_id === me.id || isOwner) && (
             <button className="link-btn" onClick={() => del(c)} title="Delete comment">✕</button>

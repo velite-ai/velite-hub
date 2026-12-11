@@ -18,7 +18,7 @@ import Compliance from "./pages/Compliance";
 import Admin, { AccountModal } from "./pages/Admin";
 import { timeAgo } from "./lib/dates";
 import HelpCenter from "./components/HelpCenter";
-import Avatar from "./components/Avatar";
+import Avatar, { Who } from "./components/Avatar";
 import logo from "./assets/velite-logo.png";
 
 export default function App() {
@@ -97,7 +97,7 @@ function Bell({ alerts, go }) {
               <button key={x.id} className={`bell-item ${x.read_at ? "" : "unread"}`} onClick={() => click(x)}>
                 <span className="bell-ic">{icon[x.kind] || "🔔"}</span>
                 <span className="bell-txt"><span className="bell-t">{x.title}</span>{x.body && <span className="bell-b">{x.body}</span>}
-                  <span className="bell-m">{x.actor_name ? `${x.actor_name} · ` : ""}{timeAgo(x.created_at)}</span></span>
+                  <span className="bell-m">{x.actor_name ? <><Who name={x.actor_name} size={16} bold={false} /> · </> : ""}{timeAgo(x.created_at)}</span></span>
               </button>
             ))}
           </div>
