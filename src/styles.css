@@ -1200,3 +1200,22 @@ details.ac-legend summary{cursor:pointer;}
 .tp-orders-tbl .nx-age{padding:1px 6px;font-size:11.5px}
 .tp-brand{font-weight:800;font-size:14px;color:#1e3a8a;letter-spacing:.1px}
 .tp-orders-tbl td{white-space:normal}
+
+/* ---- Readability layer (Dec 2026): bigger, darker text for forms, hints, labels, tables and empty states ---- */
+.small-muted,.form-hint,.meta-row,.assignee,.due-later,.qty,.progress-label,.stat-l,.comment-time,.no-comments,.cmp-facts b,.cmp-day-h span,.cmp-day-free,.rg-unlinked,.empty,.loading{color:#566170}
+.small-muted,.form-hint{font-size:13px}
+.meta-row,.comment-time,.stat-l,.progress-label,.assignee,.qty{font-size:12.5px}
+.form-label{font-size:13.5px;font-weight:600;color:#374151}
+.form-inp{font-size:15px;color:#111827;border-color:#c3cad5}
+.form-inp::placeholder{color:#7b8696}
+textarea.form-inp{min-height:110px;line-height:1.45}
+.modal{font-size:15px;color:#1f2937}
+.modal-text{font-size:15px;color:#374151}
+.tbl th{font-size:12px;color:#475569}
+.meta-row strong,.archive-task-meta strong,.archive-label{color:#4b5563}
+.archive-text,.archive-task-title,.archive-task-meta,.goal-task-text.done,.subtask-text.done,.todo-item.is-done .todo-text,.tone-muted .day-block-title{color:#6b7685}
+.icon-btn,.link-btn{color:#6b7685}.icon-btn.small{color:#566170}
+.cmp-fchip,.nx-step{color:#64748b}.cmp-day-free{font-size:12px}
+.tp-orders-tbl .small-muted{font-size:12px}
+.tp-orders-tbl th{font-size:11px}
+@media (max-width:1500px){.tp-orders-tbl th{font-size:10.5px}}
