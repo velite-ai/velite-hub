@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { groupOrders, computeNeed } from "../lib/bomNeed";
-import { fmtDate, todayISO } from "../lib/dates";
+import { fmtDate, fmtDateTime, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
 import {
@@ -21,6 +21,7 @@ import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
 import TpFormulaAccess from "../components/TpFormulaAccess";
 import { orderGaps, gapText } from "../lib/skipChecks";
+import { Who } from "../components/Avatar";
 import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLines } from "../lib/tpReadiness";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
@@ -123,6 +124,13 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
 }
 
 // New order: more products of the same party on the same form. Saving makes one order per product (same party, dates, hand and type; each starts with No Status).
+// Who entered the order. Orders loaded from the old sheet have no real person on record.
+const NOT_A_PERSON = /^(unknown|third-party sheet|data entry \(claude\))$/i;
+export function EnteredBy({ o }) {
+  if (!o.created_by_name || NOT_A_PERSON.test(o.created_by_name.trim())) return <span className="small-muted" title="Loaded from the old sheet or entered by the system">{/sheet/i.test(o.created_by_name || "") ? "Old sheet" : /claude/i.test(o.created_by_name || "") ? "Data entry" : "—"}</span>;
+  return <Who name={o.created_by_name} id={o.created_by} size={18} bold={false} />;
+}
+
 function MoreProducts({ f, more, setMore, products, partyProducts }) {
   const list = partyProducts.length ? partyProducts : products;
   const label = (p) => `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}`;
@@ -241,12 +249,12 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
       {sel.size > 0 && <div className="nx-bulk"><b>{sel.size} selected</b><select className="inp inp-filter" value="" onChange={async (e) => { const v = e.target.value; if (!v) return; if (v === "Order Closed") { toast("Close orders one at a time: each needs its reason (cancelled, fully or partly supplied), dispatch date and invoice number.", "err"); return; } const shortOnes = v === "Under Production" ? tpoOrders.rows.filter((o) => sel.has(o.id) && o.batch_status !== v && R?.map.get(o.id)?.status === "short") : []; if (shortOnes.length) { toast(`${shortOnes.length} of the selected orders are short of packing material (${shortOnes.slice(0, 3).map((o) => o.brand_name).join(", ")}${shortOnes.length > 3 ? "…" : ""}). Start them one at a time so each gets a reason.`, "err"); return; } const stuck = tpoOrders.rows.filter((o) => sel.has(o.id) && moveBlockers(o, { ...o, batch_status: v }).length); if (stuck.length) { toast(`${stuck.length} of the selected orders are not ready for "${v}" (${stuck.slice(0, 3).map((o) => o.brand_name).join(", ")}${stuck.length > 3 ? "…" : ""}). Untick them or fill in what is missing.`, "err"); return; } const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).in("id", [...sel]), `${sel.size} orders set to ${v}`); if (r.ok) { tpoOrders.reload(); setSel(new Set()); } }}><option value="">Set batch status…</option>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select><button className="btn-ghost sm" onClick={() => setSel(new Set())}>Clear</button></div>}
       <div className="small-muted" style={{ marginBottom: 6 }}>{rows.length} order{rows.length === 1 ? "" : "s"}</div>
       {tpoOrders.loading ? <div className="loading">Loading…</div> : rows.length === 0 ? <Empty>No order matches.</Empty> : (
-        <div className="table-wrap"><table className="tbl qc-tbl tp-orders-tbl"><thead><tr><th onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={rows.length > 0 && rows.slice(0, limit).every((o) => sel.has(o.id))} onChange={(e) => setSel(e.target.checked ? new Set(rows.slice(0, limit).map((o) => o.id)) : new Set())} /></th><th>Received</th><th>Age</th><th>Party</th><th>Brand</th><th>Approval</th><th>Eq. product</th><th>Type</th><th>Pack</th><th>Qty</th><th>Price</th><th>Value</th><th>Dispatch</th><th>Batch status</th><th>Next step</th><th>Material</th><th>Packing</th></tr></thead>
+        <div className="table-wrap"><table className="tbl qc-tbl tp-orders-tbl"><thead><tr><th onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={rows.length > 0 && rows.slice(0, limit).every((o) => sel.has(o.id))} onChange={(e) => setSel(e.target.checked ? new Set(rows.slice(0, limit).map((o) => o.id)) : new Set())} /></th><th>Received</th><th>Age</th><th title="Entered by">By</th><th>Party</th><th>Brand</th><th>Approval</th><th>Eq. product</th><th>Type</th><th>Pack</th><th>Qty</th><th>Price</th><th>Value</th><th>Dispatch</th><th>Batch status</th><th>Next step</th><th>Material</th><th>Packing</th></tr></thead>
           <tbody>{rows.slice(0, limit).map((o) => {
             const late = isOpen(o) && o.expected_dispatch_date && o.expected_dispatch_date < today && o.order_status !== "Dispatched";
             return (
               <tr key={o.id} className="nx-orow" style={{ cursor: "pointer", "--c": BATCH_COLOR[o.batch_status] || "#94a3b8", "--bg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[0], "--fg": (SHEET_ROW[o.batch_status] || SHEET_ROW["No Status"])[1] }} onClick={() => setOpenId(o.id)}>
-                <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(o.id)} onChange={(e) => setSel((x) => { const n = new Set(x); if (e.target.checked) n.add(o.id); else n.delete(o.id); return n; })} /></td><td><div title="Order receipt date">Order {fmtDate(o.order_date)}</div><div title="Advance receipt date" className="small-muted">Adv. {o.advance_received_date ? fmtDate(o.advance_received_date) : "—"}</div></td><td>{isOpen(o) && ageDays(o, today) != null ? <span className={`nx-age ${ageDays(o, today) > 90 ? "r" : ageDays(o, today) > 60 ? "o" : ageDays(o, today) > 30 ? "y" : "g"}`}>{ageDays(o, today)}d</span> : "—"}</td><td><b>{o.company_name}</b>{o.order_status !== "New" && <small className="small-muted"> · {o.order_status}</small>}{o.po_number && <div className="small-muted" style={{ fontSize: 12 }}>PO {o.po_number}</div>}</td>
+                <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(o.id)} onChange={(e) => setSel((x) => { const n = new Set(x); if (e.target.checked) n.add(o.id); else n.delete(o.id); return n; })} /></td><td><div title="Order receipt date">Order {fmtDate(o.order_date)}</div><div title="Advance receipt date" className="small-muted">Adv. {o.advance_received_date ? fmtDate(o.advance_received_date) : "—"}</div></td><td>{isOpen(o) && ageDays(o, today) != null ? <span className={`nx-age ${ageDays(o, today) > 90 ? "r" : ageDays(o, today) > 60 ? "o" : ageDays(o, today) > 30 ? "y" : "g"}`}>{ageDays(o, today)}d</span> : "—"}</td><td className="tp-by"><EnteredBy o={o} /></td><td><b>{o.company_name}</b>{o.order_status !== "New" && <small className="small-muted"> · {o.order_status}</small>}{o.po_number && <div className="small-muted" style={{ fontSize: 12 }}>PO {o.po_number}</div>}</td>
                 <td><span className="tp-brand">{o.brand_name}</span>{o.mrp_option && <div style={{ fontSize: 12, fontWeight: 700, color: "#7c3aed" }}>{o.mrp_option === "with" ? "With MRP" : `Without MRP${o.export_country ? ` · ${o.export_country}` : ""}`}</div>}{o.remarks && <div className="small-muted" style={{ fontSize: 12, fontStyle: "italic", maxWidth: 260 }} title={o.remarks}>📝 {String(o.remarks).length > 90 ? `${String(o.remarks).slice(0, 90)}…` : o.remarks}</div>}</td><td>{o.retention_approval_number ? <><button type="button" className="nx-link" title="Show every order with this approval number" onClick={(e) => { e.stopPropagation(); setAppr(o.retention_approval_number); }} style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "inherit", textDecoration: "underline", cursor: "pointer" }}>{o.retention_approval_number}</button>{o.upload_url && <a href={o.upload_url} target="_blank" rel="noreferrer" title="Open the uploaded file" onClick={(e) => e.stopPropagation()}> 📎</a>}</> : "—"}</td><td>{eqName[o.equivalent_product_id] || "—"}</td><td>{o.order_type ? splitTypes(o.order_type).map((t) => <span key={t} className={`nx-type t-${t.split(" ")[0].toLowerCase()}`} style={{ marginRight: 3 }}>{t}</span>) : "—"}</td><td>{o.pack_size}</td><td>{o.order_qty}</td><td>{o.order_price || "—"}</td><td>{o.order_value ? inr(o.order_value) : "—"}</td>
                 <td style={late ? { color: "#b91c1c", fontWeight: 700 } : undefined}>{o.expected_dispatch_date ? fmtDate(o.expected_dispatch_date) : "—"}{late ? " ⚠" : ""}{o.dispatch_date && <div className="small-muted" style={{ fontSize: 12, fontWeight: 400, color: "inherit" }}>🚚 {fmtDate(o.dispatch_date)}{o.lr_no ? ` · LR ${o.lr_no}` : ""}{o.delivered_date ? " · ✔ delivered" : ""}</div>}</td>
                 <td onClick={(e) => e.stopPropagation()}>
@@ -549,6 +557,7 @@ function OrderForm({ row, onClose }) {
   return (
     <Modal wide title={isNew ? "New order" : `${row.company_name} · ${row.brand_name}`} onClose={onClose}
       actions={<>{!isNew && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Remove</button>}{!isNew && isOpen(row) && <button className="btn-ghost" onClick={() => setCloseDlg(true)}>Close order…</button>}<button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
+      {!isNew && <div className="small-muted" style={{ marginBottom: 6 }}>Entered by <EnteredBy o={row} /> · {fmtDateTime(row.created_at)}</div>}
       {!isNew && isOpen(row) && (() => { const gaps = orderGaps(row, saved, true); return gaps.length ? <div className="skip-strip" role="note"><b>⚠ Still to do on this order / इस ऑर्डर में अभी बाकी:</b>{gaps.map((g) => <span key={g.k} className="skip-chip">☐ {gapText(g)} · {gapText(g, true)}</span>)}</div> : <div className="skip-strip ok">✅ Nothing missing on this order · कुछ बाकी नहीं</div>; })()}
       {closeDlg && <TpCloseOrder order={row} onClose={() => setCloseDlg(false)} onDone={() => { tpoOrders.reload(); onClose(); }} />}
       <h4 className="tp-h">Order</h4>

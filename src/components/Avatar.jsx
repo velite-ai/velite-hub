@@ -39,5 +39,5 @@ export function Who({ name, id, size = 20, bold = true }) {
   const find = useProfileLookup();
   if (!name && !id) return <>—</>;
   const p = find(name, id) || { full_name: name };
-  return <span className="who"><Avatar p={p} size={size} />{bold ? <b>{p.full_name || name}</b> : <span>{p.full_name || name}</span>}</span>;
+  return <span className="who" title={p.full_name || name}><Avatar p={p} size={size} />{bold ? <b>{p.full_name || name}</b> : <span>{p.full_name || name}</span>}</span>;
 }
