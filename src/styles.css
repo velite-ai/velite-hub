@@ -1267,3 +1267,12 @@ textarea.form-inp.ag-one{min-height:0;resize:none;line-height:1.35;padding:10px 
 .help-list.bad li{background:#fef2f2;border:1px solid #fecaca}.help-list.bad li::before{content:"❌";position:absolute;left:11px}
 @media (max-width:760px){.help-body{flex-direction:column}.help-menu{width:auto;display:flex;overflow-x:auto;border-right:0;border-bottom:1px solid #e2e8f0;padding:6px}.help-menu button{white-space:nowrap;width:auto}.hf-wrap{width:100%}.hf-box{max-width:none;flex:1}.hf-arrow{transform:rotate(90deg);display:none}}
 @media print{.help-fab,.help-shade{display:none!important}}
+
+/* ── "Did you forget something?" prompts ── */
+.skip-strip{background:#fffbeb;border:1px solid #fcd34d;border-radius:10px;padding:8px 12px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:14.5px;color:#78350f}
+.skip-strip.ok{background:#f0fdf4;border-color:#bbf7d0;color:#166534}
+.skip-chip{background:#fff;border:1px solid #fbbf24;border-radius:999px;padding:2px 10px}
+.todo-today{margin-bottom:14px}
+.todo-row{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;margin-top:8px;font-size:15px}
+.todo-row small{display:block;color:#6b7280;font-size:13px}.todo-row.late{background:#fef2f2;border-color:#fecaca}
+.todo-ok{padding:12px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-weight:600;margin-top:8px}

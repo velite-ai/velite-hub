@@ -9,6 +9,7 @@ import { progressOf } from "./Compass";
 import { tmDue } from "./Trademarks";
 import { fmtDate } from "../lib/dates";
 import { Empty } from "../components/ui";
+import TodoToday from "../components/TodoToday";
 
 function greeting() {
   const h = Number(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", hour12: false }).format(new Date()));
@@ -79,6 +80,8 @@ export default function MyDay({ go }) {
         </div>
         <button className="add-btn" onClick={() => setEdit({})}>+ New Task</button>
       </div>
+
+      <TodoToday go={go} />
 
       <div className="day-grid">
         <div className="section day-main">
