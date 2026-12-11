@@ -3,6 +3,7 @@ import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { Empty, SearchBox } from "../components/ui";
 import { isOpen } from "../lib/tpOrders";
+import TpPackLinks from "./TpPackLinks";
 import { findFormulas, keyOf, suggest, confident, computeNeed, groupOrders, approvalHint, disagrees } from "../lib/bomNeed";
 
 // Raw material needed for the pending third-party orders: BOM formulas (read-only copy) x ordered pieces. No wastage.
@@ -49,11 +50,12 @@ export default function TpBom({ readOnly = false, focus = null, openOrder = null
   return (
     <div>
       <div className="nx-tabs">
-        {(readOnly ? [["need", "🧪 Raw material needed"]] : [["need", "🧪 Raw material needed"], ["match", `🔗 Match products${unmatched ? ` (${unmatched} to do)` : ""}`], ["data", "⬆️ BOM data"]]).map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+        {(readOnly ? [["need", "🧪 Raw material needed"]] : [["need", "🧪 Raw material needed"], ["match", `🔗 Match products${unmatched ? ` (${unmatched} to do)` : ""}`], ["packlinks", "📦 Match packing items"], ["data", "⬆️ BOM data"]]).map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       {loading ? <div className="loading">Loading…</div>
         : empty && tab !== "data" ? <div className="nx-soon"><b>The BOM data has not been loaded yet</b>{readOnly ? <p>Ask the owner to load it.</p> : <><p>Open the “BOM data” tab and load the export file from the BOM app.</p><button className="nx-new" onClick={() => setTab("data")}>Go to BOM data</button></>}</div>
         : tab === "data" ? <Data formulas={formulas} rms={rms} pms={pms} aps={aps} log={log} />
+        : tab === "packlinks" ? <TpPackLinks pms={pms} neededIds={new Set(need.pm.map((x) => x.id))} />
         : tab === "match" ? <Match key={matchQ} initialQ={matchQ} groups={groups} map={map} maps={maps} formulas={formulas.rows} aps={aps.rows} />
         : <Need need={need} groups={groups} statuses={statuses} off={off} setOff={setOff} unmatched={unmatched} goMatch={readOnly ? null : (q) => { setMatchQ(typeof q === "string" ? q : ""); setTab("match"); }} nOrders={used.length} readOnly={readOnly} openOrder={openOrder} />}
     </div>
