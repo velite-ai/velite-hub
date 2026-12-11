@@ -6,7 +6,7 @@ import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
 import {
-  ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability,
+  ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability, livePacking,
   isOpen, dashboardOf, repeatedOrder, insightsOf, ageDays, MISSING, SHEET_ROW, ADVANCE_STATES,
 } from "../lib/tpOrders";
 import { Thumb } from "./TpMasters";
@@ -119,7 +119,9 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
 }
 
 export function Orders({ preset, setPreset, openId, setOpenId }) {
-  const { tpoOrders, tpoEqProducts } = useData();
+  const { tpoOrders, tpoEqProducts, tpoPacking, tpoPackingMaterials } = useData();
+  const livePack = useMemo(() => { const by = {}; tpoPacking.rows.forEach((l) => (by[l.order_id] ||= []).push(l)); const out = {}; for (const id of Object.keys(by)) out[id] = livePacking(by[id], tpoPackingMaterials.rows); return out; }, [tpoPacking.rows, tpoPackingMaterials.rows]);
+  const packOf = (o) => livePack[o.id]?.status || o.packing_overall_status;
   const eqName = useMemo(() => Object.fromEntries(tpoEqProducts.rows.map((e) => [e.id, e.product_name])), [tpoEqProducts.rows]);
   const [sel, setSel] = useState(() => new Set()); const [importing, setImporting] = useState(false);
   const [q, setQ] = useState(""); const [show, setShow] = useState("open"); const [batch, setBatch] = useState(""); const [type, setType] = useState("");
@@ -143,7 +145,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
       && (show === "all" || (show === "open" ? isOpen(o) : !isOpen(o)))
       && (!s || [o.company_name, o.brand_name, o.order_qty, o.retention_approval_number].join(" ").toLowerCase().includes(s))
       && (!bs || o.batch_status === bs) && hasType(o.order_type, type)
-      && (!pk || (pk === "issue" ? ["Not Available", "Partial"].includes(o.packing_overall_status) : o.packing_overall_status === pk))
+      && (!pk || (pk === "issue" ? ["Not Available", "Partial"].includes(packOf(o)) : packOf(o) === pk))
       && (!dueIds || dueIds.has(o.id)) && (!lateIds || lateIds.has(o.id))
       && (!f.missing || MISSING[f.missing][1](o)) && (!f.attention || attentionIds.has(o.id)) && (!(f.material || matF) || (R?.map.get(o.id)?.status === (f.material || matF))) && (f.ageMin == null || (ageDays(o, today) ?? -1) > f.ageMin) && (f.ageMax == null || (ageDays(o, today) ?? 0) <= f.ageMax) && (!f.party || o.company_name === f.party))
       .sort((a, b) => { // same date as the Age column; orders with no date always go last; ties keep a stable order
@@ -152,7 +154,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
         if (da !== db) return (da < db ? -1 : 1) * (sort === "oldest" ? 1 : -1);
         return String(a.created_at || "").localeCompare(String(b.created_at || ""));
       });
-  }, [tpoOrders.rows, q, show, batch, type, pack, sort, preset, today, matF, R?.map]); // eslint-disable-line
+  }, [tpoOrders.rows, q, show, batch, type, pack, sort, preset, today, matF, R?.map, livePack]); // eslint-disable-line
   // a status change that the rules do not allow yet: say what is missing and open the order so it can be filled in
   const blocked = (o, v) => { const b = moveBlockers(o, { ...o, batch_status: v }); if (!b.length) return false; toast(blockText(b), "err"); setOpenId(o.id); return true; };
   // starting production while packing material is short: show what is short and ask for a reason (written into the history)
@@ -223,7 +225,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
                     {BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></td>
                 <td style={{ whiteSpace: "nowrap" }}>{(() => { const n = isOpen(o) ? nextStage(stagesOf[o.id]) : null; if (!n) return <span className="small-muted">—</span>; const late = lateDays(n, today); return <span style={late ? { color: "#b91c1c", fontWeight: 700 } : undefined} title={n.owner_name || ""}>{STAGE_LABEL[n.stage]}<div className="small-muted" style={{ fontSize: 12, fontWeight: 400, color: "inherit" }}>{late ? `${late} ${late === 1 ? "day" : "days"} late` : `due ${fmtDate(n.due_date)}`}</div></span>; })()}</td>
                 <td>{(() => { const m = isOpen(o) ? R?.map.get(o.id) : null; if (!m) return <span className="small-muted">—</span>; const sl = shortLines(m); return <span title={m.reasons.join("; ") || sl.map((l) => `${l.material}: short ${l.short}`).join("; ")}><Chip text={STATUS_LABEL[m.status]} color={STATUS_COLOR[m.status]} />{m.status === "short" && <div className="small-muted" style={{ fontSize: 12 }}>{sl.length} {sl.length === 1 ? "item" : "items"}</div>}</span>; })()}</td>
-                <td><Chip text={o.packing_overall_status} color={PACK_COLOR[o.packing_overall_status]} />{o.packing_notes && <span title={o.packing_notes} style={{ marginLeft: 5, cursor: "help" }}>📝</span>}</td>
+                <td title={(livePack[o.id]?.parts || []).map((x) => `${x.name}: ${x.status} (${x.note})`).join("\n")}><Chip text={packOf(o)} color={PACK_COLOR[packOf(o)]} />{o.packing_notes && <span title={o.packing_notes} style={{ marginLeft: 5, cursor: "help" }}>📝</span>}</td>
               </tr>);
           })}</tbody></table>
           {rows.length > limit && <div style={{ padding: 8 }}><button className="btn-ghost" onClick={() => setLimit(limit + 200)}>Show more ({rows.length - limit} left)</button></div>}
