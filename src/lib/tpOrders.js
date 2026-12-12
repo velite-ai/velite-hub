@@ -9,7 +9,7 @@ export const BATCH_COLOR = Object.fromEntries(BATCH_STATUSES);
 // [row background, text colour]. On Hold, Urgently Required and Order Closed have no colour in the sheet, so they keep a soft tint of their own.
 export const SHEET_ROW = {
   "No Status": ["#ffffff", "#1e293b"], "Under Printing": ["#ffff00", "#1e293b"], "Can be processed": ["#b6d7a8", "#1e293b"], "Under Production": ["#f4cccc", "#1e293b"],
-  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fed7aa", "#7c2d12"], "Urgently Required": ["#ddd6fe", "#3b0764"], "Order Closed": ["#e2e8f0", "#64748b"], "Production Done": ["#ccfbf1", "#115e59"],
+  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fdba74", "#431407"], "Urgently Required": ["#ddd6fe", "#3b0764"], "Order Closed": ["#e2e8f0", "#64748b"], "Production Done": ["#ccfbf1", "#115e59"],
 };
 export const ADVANCE_STATES = [["received", "Received", "#16a34a"], ["awaited", "Awaited", "#d97706"], ["hold", "On hold", "#dc2626"], ["na", "Not applicable", "#94a3b8"]];
 // What the sheet writes in the advance column -> our advance state. A date means received.
