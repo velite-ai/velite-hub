@@ -1289,9 +1289,9 @@ img.av-photo{border-radius:50%;object-fit:cover;display:inline-block;flex:none}
 .tour-card{position:fixed;background:#fff;border-radius:14px;padding:14px 16px;box-shadow:0 10px 30px rgba(0,0,0,.35);font-size:16px;line-height:1.5;color:#1f2937;z-index:301}
 .tour-card p{margin:4px 0 12px}.tour-step{font-size:12px;color:#6b7280;font-weight:700}.tour-btns{display:flex;gap:8px;align-items:center}
 .tour-start{margin:0 0 12px;font-size:16px}
-.tp-orders-tbl .tp-by{font-size:12px;max-width:84px;line-height:1.2}.tp-orders-tbl .tp-by .who{gap:4px}.tp-orders-tbl .tp-by .who span:last-child{font-size:11.5px;word-break:break-word}
-@media (max-width:1500px){.tp-orders-tbl .tp-by{max-width:34px;width:34px}.tp-orders-tbl .tp-by .who span:last-child{display:none}.tp-orders-tbl .tp-by .small-muted{font-size:10px}}
-@media (max-width:1500px){.tp-orders-tbl .tp-by{padding-left:1px;padding-right:1px;max-width:26px;width:26px}.tp-orders-tbl th[title="Entered by"]{padding-left:1px;padding-right:1px}}
+.tp-orders-tbl .tp-by{font-size:12px;min-width:80px;max-width:92px;line-height:1.2;white-space:nowrap}.tp-orders-tbl .tp-by .who{gap:4px;flex-wrap:nowrap}.tp-orders-tbl .tp-by .who span:last-child{font-size:11.5px;word-break:normal;overflow:hidden;text-overflow:ellipsis;display:inline-block;max-width:60px;vertical-align:middle}
+@media (max-width:1500px){.tp-orders-tbl .tp-by{min-width:0;max-width:34px;width:34px}.tp-orders-tbl .tp-by .who span:last-child{display:none}.tp-orders-tbl .tp-by .small-muted{font-size:10px}}
+@media (max-width:1500px){.tp-orders-tbl .tp-by{min-width:0;padding-left:1px;padding-right:1px;max-width:26px;width:26px}.tp-orders-tbl th[title="Entered by"]{padding-left:1px;padding-right:1px}}
 
 /* daily report recognition */
 .dr-reco{display:flex;flex-wrap:wrap;gap:12px;margin:0 0 12px}
