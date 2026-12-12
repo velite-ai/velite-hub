@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../supabase";
 import { useData } from "../lib/data";
 import { isMine } from "../pages/Tasks";
-import { isOpen } from "../lib/tpOrders";
+import { isPlanning } from "../lib/tpOrders";
 import { orderGaps, taskGaps, todayIST } from "../lib/skipChecks";
 
 // My Day: the things this person may have forgotten, each with a button that opens the place to fix it.
@@ -17,7 +17,7 @@ export default function TodoToday({ go }) {
   if (noDue) items.push({ k: "due", en: `${noDue} of your tasks have no due date`, hi: `आपके ${noDue} कामों में अंतिम तारीख नहीं है`, btn: "Open tasks · काम खोलें", to: "tasks" });
   if (canTpo) {
     const lines = new Map(); tpoPacking.rows.forEach((p) => lines.set(p.order_id, (lines.get(p.order_id) || 0) + 1));
-    const open = tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o));
+    const open = tpoOrders.rows.filter((o) => !o.deleted_at && isPlanning(o));
     const count = (key) => open.filter((o) => orderGaps(o, Array(lines.get(o.id) || 0).fill(0), false).some((g) => g.k === key)).length;
     const a = count("approval"), q = count("qty"), p = count("packing");
     if (a) items.push({ k: "ap", en: `${a} open order${a === 1 ? "" : "s"} without an approval number`, hi: `${a} खुले ऑर्डर में अप्रूवल नंबर नहीं है`, btn: "Open orders · ऑर्डर खोलें", to: "tpo" });

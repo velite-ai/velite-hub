@@ -1,7 +1,7 @@
 // Third-party orders, phase 1 rules (Dec 2026): what an order needs before it moves on or closes, the BOM price lookup and the change-log wording.
 // The database enforces the same two rules in supabase/tpo_phase1_v1.sql (tpo_orders_guard); keep the two in step.
 import { keyOf } from "./bomNeed";
-import { qtyOf, ageDays, isOpen, MISSING } from "./tpOrders";
+import { qtyOf, ageDays, isOpen, isPlanning, MISSING } from "./tpOrders";
 
 const blank = (v) => v == null || String(v).trim() === "";
 // a price is there when order_price holds a non-zero digit, or the order value is above zero (older orders hold a value but no price)
@@ -9,7 +9,7 @@ export const hasPrice = (o) => /[1-9]/.test(String(o.order_price ?? "")) || Numb
 export const hasQty = (o) => Number(o.qty) > 0 || qtyOf(o.order_qty) > 0;
 
 // batch statuses that come after "Under Designing" (and the closed state)
-export const PAST_DESIGNING = ["Under Printing", "Can be processed", "Under Production", "Order Closed"];
+export const PAST_DESIGNING = ["Under Printing", "Can be processed", "Under Production", "Production Done", "Order Closed"];
 
 // What is missing for the move from `prev` to `next` (rows of tpo_orders). Only a CHANGE of status is checked, so old orders can still be edited. [] = fine.
 export function moveBlockers(prev, next) {
@@ -34,7 +34,7 @@ export const ISSUES = {
   old: ["Older than 60 days", (o, today) => (ageDays(o, today) ?? 0) > 60],
 };
 export const issuesOf = (o, today) => Object.entries(ISSUES).filter(([, [, fn]]) => fn(o, today)).map(([k]) => k);
-export const attentionRows = (orders, today) => orders.filter(isOpen).map((o) => ({ o, issues: issuesOf(o, today) })).filter((x) => x.issues.length)
+export const attentionRows = (orders, today) => orders.filter(isPlanning).map((o) => ({ o, issues: issuesOf(o, today) })).filter((x) => x.issues.length)
   .sort((a, b) => b.issues.length - a.issues.length || (ageDays(b.o, today) ?? 0) - (ageDays(a.o, today) ?? 0));
 
 // BOM selling price for a product: through the formula chosen in Match products, else the formula linked to its approval number.

@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { supabase } from "../supabase";
 import { useData, useTable } from "./data";
 import { useFormulas } from "./formulas";
-import { isOpen } from "./tpOrders";
+import { isPlanning } from "./tpOrders";
 import { computeReadiness } from "./tpReadiness";
 
 // One shared readiness result for the whole Third-Party screen, plus the live stock refresh.
@@ -38,7 +38,7 @@ export function ReadinessProvider({ children }) {
     return () => clearInterval(t);
   }, [refresh]);
 
-  const open = useMemo(() => tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o)), [tpoOrders.rows]);
+  const open = useMemo(() => tpoOrders.rows.filter((o) => !o.deleted_at && isPlanning(o)), [tpoOrders.rows]);
   const mapByKey = useMemo(() => Object.fromEntries(maps.rows.filter((m) => m.formula_code).map((m) => [m.product_key, m.formula_code])), [maps.rows]);
   const ready = !formulas.loading && !maps.loading && !links.loading && !pms.loading && !tpoPackingMaterials.loading;
   const result = useMemo(() => (ready ? computeReadiness(open, { formulas: formulas.rows, map: mapByKey, links: links.rows, materials: tpoPackingMaterials.rows, reserves: reserves.rows, stages: stages.rows, pms: pms.rows, rms: rms.rows }) : new Map()),

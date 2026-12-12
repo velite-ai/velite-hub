@@ -7,7 +7,7 @@ import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
 import {
   ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability, livePacking, withLivePacking,
-  isOpen, dashboardOf, repeatedOrder, insightsOf, ageDays, MISSING, SHEET_ROW, ADVANCE_STATES,
+  isOpen, isPlanning, isAwaitingDispatch, dashboardOf, repeatedOrder, insightsOf, ageDays, MISSING, SHEET_ROW, ADVANCE_STATES,
 } from "../lib/tpOrders";
 import { Thumb } from "./TpMasters";
 import TpOrderLog from "../components/TpOrderLog";
@@ -44,7 +44,7 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
   const gaps = useMemo(() => {
     if (bomFormulas.loading || bomMaps.loading || bomFormulas.rows.length === 0) return [];
     const map = Object.fromEntries(bomMaps.rows.filter((m) => m.formula_code).map((m) => [m.product_key, m.formula_code]));
-    const g = groupOrders(tpoOrders.rows.filter(isOpen));
+    const g = groupOrders(tpoOrders.rows.filter(isPlanning));
     return computeNeed(g, map, bomFormulas.rows, [], []).skipped;
   }, [tpoOrders.rows, bomFormulas.rows, bomFormulas.loading, bomMaps.rows, bomMaps.loading]);
   const today = todayISO();
@@ -58,9 +58,9 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
     <button className="nx-stat nx-click" style={{ "--c": c }} onClick={() => goOrders(filter)}><div><small>{label}</small><b>{n}</b>{sub && <em>{sub}</em>}</div><span style={{ background: bg }}>{ic}</span></button>);
   const attn = useMemo(() => attentionRows(rows, today), [rows, today]); const fixFirst = attn.slice(0, 8);
   const stageT = useTable("tpo_order_stages", { order: "due_date", ascending: true });
-  const lateS = useMemo(() => lateStages(stageT.rows, new Set(rows.filter(isOpen).map((o) => o.id)), today), [stageT.rows, rows, today]);
+  const lateS = useMemo(() => lateStages(stageT.rows, new Set(rows.filter(isPlanning).map((o) => o.id)), today), [stageT.rows, rows, today]);
   const ordById = useMemo(() => Object.fromEntries(rows.map((o) => [o.id, o])), [rows]);
-  const R = useReadiness(); const mat = useMemo(() => (R?.ready ? countStatus(R.map, rows.filter(isOpen).map((o) => o.id)) : null), [R, rows]);
+  const R = useReadiness(); const mat = useMemo(() => (R?.ready ? countStatus(R.map, rows.filter(isPlanning).map((o) => o.id)) : null), [R, rows]);
   const maxB = Math.max(1, ...ins.byBatch.map((x) => x.n)), maxA = Math.max(1, ...ins.ageing.map((x) => x.n)), maxP = Math.max(1, ...ins.topParties.map((x) => x.value || x.n));
   const attention = [["packing", `${d.packingIssues.length} orders waiting for packing material`, d.packingIssues.length, { packing: "issue" }, "📦"], ...Object.entries(ins.missing).map(([k, m]) => [k, `${m.rows.length} open orders: ${m.label.toLowerCase()}`, m.rows.length, { missing: k }, k === "dispatch" ? "📅" : k === "value" ? "💰" : k === "advance" ? "🏦" : k === "eq" ? "🔁" : k === "advDispatch" ? "🚚" : k === "noLr" ? "🧾" : k === "notDelivered" ? "📬" : "📑"]), ["old", `${ins.over60.length} open orders older than 60 days`, ins.over60.length, { ageMin: 60 }, "⏳"], ["matshort", `${mat?.short || 0} open orders short of packing material`, mat?.short || 0, { material: "short" }, "🧱"], ["matcannot", `${mat?.cannot || 0} open orders whose material cannot be checked yet`, mat?.cannot || 0, { material: "cannot" }, "❔"]].filter((x) => x[2] > 0);
   return (
@@ -155,7 +155,7 @@ function MoreProducts({ f, more, setMore, products, partyProducts }) {
   </>);
 }
 
-export function Orders({ preset, setPreset, openId, setOpenId }) {
+export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = false }) {
   const { tpoOrders, tpoEqProducts, tpoPacking, tpoPackingMaterials } = useData();
   const livePack = useMemo(() => { const by = {}; tpoPacking.rows.forEach((l) => (by[l.order_id] ||= []).push(l)); const out = {}; for (const id of Object.keys(by)) out[id] = livePacking(by[id], tpoPackingMaterials.rows); return out; }, [tpoPacking.rows, tpoPackingMaterials.rows]);
   const packOf = (o) => livePack[o.id]?.status || o.packing_overall_status;
@@ -164,11 +164,11 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
   const [q, setQ] = useState(""); const [show, setShow] = useState("open"); const [batch, setBatch] = useState(""); const [type, setType] = useState("");
   const [pack, setPack] = useState(""); const [sort, setSort] = useState("oldest"); const [limit, setLimit] = useState(150);
   const [appr, setAppr] = useState(null); const [fill, setFill] = useState(false);
-  const R = useReadiness(); const [matF, setMatF] = useState(""); const [closing, setClosing] = useState(null); const [askReason, reasonDialog] = useReason();
+  const R = useReadiness(); const [matF, setMatF] = useState(""); const [closing, setClosing] = useState(null); const [askReason, reasonDialog] = useReason(); const [ask, dialog] = useConfirm();
   const stageT = useTable("tpo_order_stages", { order: "due_date", ascending: true });
   const stagesOf = useMemo(() => { const m = {}; stageT.rows.forEach((x) => (m[x.order_id] ||= []).push(x)); return m; }, [stageT.rows]);
   const apprKey = (v) => String(v || "").trim().toUpperCase();
-  const apprRows = useMemo(() => appr ? tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o) && apprKey(o.retention_approval_number) === apprKey(appr)).sort((a, b) => ((a.actual_order_date || "") < (b.actual_order_date || "") ? -1 : 1)) : [], [appr, tpoOrders.rows]);
+  const apprRows = useMemo(() => appr ? tpoOrders.rows.filter((o) => !o.deleted_at && isPlanning(o) && apprKey(o.retention_approval_number) === apprKey(appr)).sort((a, b) => ((a.actual_order_date || "") < (b.actual_order_date || "") ? -1 : 1)) : [], [appr, tpoOrders.rows]);
   const today = todayISO();
   const f = preset || {};
   const rows = useMemo(() => {
@@ -179,7 +179,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
     const bs = f.batch || batch, pk = f.packing || pack;
     const attentionIds = f.attention ? new Set(attentionRows(tpoOrders.rows.filter((o) => !o.deleted_at), today).map((x) => x.o.id)) : null;
     return tpoOrders.rows.filter((o) => !o.deleted_at
-      && (show === "all" || (show === "open" ? isOpen(o) : !isOpen(o)))
+      && (dispatchOnly ? isAwaitingDispatch(o) : (show === "all" || (show === "open" ? isPlanning(o) : !isOpen(o))))
       && (!s || [o.company_name, o.brand_name, o.order_qty, o.retention_approval_number].join(" ").toLowerCase().includes(s))
       && (!bs || o.batch_status === bs) && hasType(o.order_type, type)
       && (!pk || (pk === "issue" ? ["Not Available", "Partial"].includes(packOf(o)) : packOf(o) === pk))
@@ -191,7 +191,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
         if (da !== db) return (da < db ? -1 : 1) * (sort === "oldest" ? 1 : -1);
         return String(a.created_at || "").localeCompare(String(b.created_at || ""));
       });
-  }, [tpoOrders.rows, q, show, batch, type, pack, sort, preset, today, matF, R?.map, livePack]); // eslint-disable-line
+  }, [tpoOrders.rows, dispatchOnly, q, show, batch, type, pack, sort, preset, today, matF, R?.map, livePack]); // eslint-disable-line
   // a status change that the rules do not allow yet: say what is missing and open the order so it can be filled in
   const blocked = (o, v) => { const b = moveBlockers(o, { ...o, batch_status: v }); if (!b.length) return false; toast(blockText(b), "err"); setOpenId(o.id); return true; };
   // starting production while packing material is short: show what is short and ask for a reason (written into the history)
@@ -200,7 +200,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
     const r = R?.map.get(o.id); if (r?.status !== "short") return null;
     return askReason({ title: "Packing material is short", okText: "Start production anyway", body: shortBody(o, r) });
   };
-  const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; const why = await shortReason(o, v); if (why === "") return; if (why) { const r = await run(supabase.from("tpo_orders").update({ batch_status: v, material_override_reason: `${todayISO()}: ${why}` }).eq("id", o.id), "Production started (reason saved)"); if (r.ok) tpoOrders.reload(); return; } const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Batch status updated"); if (r.ok) tpoOrders.reload(); };
+  const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; if (v === "Production Done" && o.batch_status !== v) { const ok = await ask({ title: "Production is done?", body: `${o.company_name} · ${o.brand_name}\n\nThis order will leave the main list and will no longer be counted in the raw material and packing calculations. It stays open under "Awaiting dispatch" until the dispatch details are entered.`, okText: "Yes, production is done" }); if (!ok) return; const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Moved to Awaiting dispatch"); if (r.ok) tpoOrders.reload(); return; } const why = await shortReason(o, v); if (why === "") return; if (why) { const r = await run(supabase.from("tpo_orders").update({ batch_status: v, material_override_reason: `${todayISO()}: ${why}` }).eq("id", o.id), "Production started (reason saved)"); if (r.ok) tpoOrders.reload(); return; } const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Batch status updated"); if (r.ok) tpoOrders.reload(); };
   const edit = openId === "new" ? { draft: true } : openId ? { row: tpoOrders.rows.find((o) => o.id === openId) } : null;
   const clear = () => setPreset(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -236,15 +236,15 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
     <>
       <div className="qc-filters" style={{ marginBottom: 8, flexWrap: "wrap" }}>
         <div className={`rg-search${q.trim() ? " fon" : ""}`} style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder="🔎 Search party, brand, quantity, approval no." /></div>
-        <select className={fon(show, "open")} value={show} onChange={(e) => setShow(e.target.value)}><option value="open">Open orders</option><option value="finished">Closed orders</option><option value="all">All orders</option></select>
-        <select className={fon(batch)} value={batch} onChange={(e) => { setBatch(e.target.value); clear(); }}><option value="">Any batch status</option>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select>
+        {!dispatchOnly && <select className={fon(show, "open")} value={show} onChange={(e) => setShow(e.target.value)}><option value="open">Open orders</option><option value="finished">Closed orders</option><option value="all">All orders</option></select>}
+        {!dispatchOnly && <select className={fon(batch)} value={batch} onChange={(e) => { setBatch(e.target.value); clear(); }}><option value="">Any batch status</option>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select>}
         <select className={fon(pack)} value={pack} onChange={(e) => { setPack(e.target.value); clear(); }}><option value="">Any packing status</option><option value="issue">Packing problems</option>{["Available", "Partial", "Not Available", "Not Added"].map((v) => <option key={v}>{v}</option>)}</select>
         <select className={fon(type)} value={type} onChange={(e) => setType(e.target.value)}><option value="">Any type</option>{ORDER_TYPES.map((v) => <option key={v}>{v}</option>)}</select>
         <select className={fon(matF)} value={matF} onChange={(e) => { setMatF(e.target.value); clear(); }}><option value="">Any material status</option><option value="short">Packing short</option><option value="cannot">Cannot check</option><option value="ready">Ready</option></select>
         <select className={fon(sort, "oldest")} value={sort} onChange={(e) => setSort(e.target.value)}><option value="oldest">Oldest first</option><option value="newest">Newest first</option></select>
         <button className="btn-primary" style={{ fontWeight: 800, background: nOn ? "#dc2626" : "#94a3b8", borderColor: nOn ? "#dc2626" : "#94a3b8", opacity: nOn ? 1 : 0.7 }} onClick={resetAll} disabled={!nOn} title="Back to open orders, no filters">✕ Remove all filters{nOn ? ` (${nOn})` : ""}</button><button className="btn-ghost" onClick={() => setFill(true)} title="Orders with no value: fill the price from the BOM selling price">💰 Fill missing values</button><button className="btn-ghost" onClick={() => setImporting(true)}>⬆ Import CSV</button><button className="btn-ghost" onClick={downloadPdf} disabled={pdfBusy || rows.length === 0} title="Download the orders shown below (with the filters you set) as a PDF">{pdfBusy ? "Making PDF…" : "⬇ Download PDF"}</button><button className="nx-new" onClick={() => setOpenId("new")}>＋ New order</button>
       </div>
-      <div className="nx-chips">{BATCH_STATUSES.filter(([v]) => show === "open" ? v !== "Order Closed" : true).map(([v, c]) => { const n = tpoOrders.rows.filter((o) => !o.deleted_at && (show === "all" || (show === "open" ? isOpen(o) : !isOpen(o))) && o.batch_status === v).length; if (!n && batch !== v) return null; return <button key={v} className={batch === v ? "on" : ""} style={{ "--c": c }} onClick={() => { setBatch(batch === v ? "" : v); clear(); }}><i />{v}<b>{n}</b></button>; })}</div>
+      {!dispatchOnly && <div className="nx-chips">{BATCH_STATUSES.filter(([v]) => show === "open" ? v !== "Order Closed" && v !== "Production Done" : true).map(([v, c]) => { const n = tpoOrders.rows.filter((o) => !o.deleted_at && (show === "all" || (show === "open" ? isPlanning(o) : !isOpen(o))) && o.batch_status === v).length; if (!n && batch !== v) return null; return <button key={v} className={batch === v ? "on" : ""} style={{ "--c": c }} onClick={() => { setBatch(batch === v ? "" : v); clear(); }}><i />{v}<b>{n}</b></button>; })}</div>}
       {preset && Object.keys(preset).length > 0 && <div className="rg-note grey" style={{ marginBottom: 8 }}>Showing the orders you picked on the dashboard{preset.material ? `: material ${preset.material === "short" ? "short" : preset.material === "cannot" ? "cannot be checked" : "ready"}` : preset.attention ? ": orders with a problem" : preset.missing ? `: ${MISSING[preset.missing][0].toLowerCase()}` : preset.party ? `: ${preset.party}` : preset.ageMin != null ? ": older orders" : ""}. <button className="btn-ghost sm" onClick={clear}>Show all open orders</button>{preset.missing === "value" && <button className="btn-primary sm" style={{ marginLeft: 8 }} onClick={() => setFill(true)}>💰 Fill them from BOM prices</button>}</div>}
       {sel.size > 0 && <div className="nx-bulk"><b>{sel.size} selected</b><select className="inp inp-filter" value="" onChange={async (e) => { const v = e.target.value; if (!v) return; if (v === "Order Closed") { toast("Close orders one at a time: each needs its reason (cancelled, fully or partly supplied), dispatch date and invoice number.", "err"); return; } const shortOnes = v === "Under Production" ? tpoOrders.rows.filter((o) => sel.has(o.id) && o.batch_status !== v && R?.map.get(o.id)?.status === "short") : []; if (shortOnes.length) { toast(`${shortOnes.length} of the selected orders are short of packing material (${shortOnes.slice(0, 3).map((o) => o.brand_name).join(", ")}${shortOnes.length > 3 ? "…" : ""}). Start them one at a time so each gets a reason.`, "err"); return; } const stuck = tpoOrders.rows.filter((o) => sel.has(o.id) && moveBlockers(o, { ...o, batch_status: v }).length); if (stuck.length) { toast(`${stuck.length} of the selected orders are not ready for "${v}" (${stuck.slice(0, 3).map((o) => o.brand_name).join(", ")}${stuck.length > 3 ? "…" : ""}). Untick them or fill in what is missing.`, "err"); return; } const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).in("id", [...sel]), `${sel.size} orders set to ${v}`); if (r.ok) { tpoOrders.reload(); setSel(new Set()); } }}><option value="">Set batch status…</option>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select><button className="btn-ghost sm" onClick={() => setSel(new Set())}>Clear</button></div>}
       <div className="small-muted" style={{ marginBottom: 6 }}>{rows.length} order{rows.length === 1 ? "" : "s"}</div>
@@ -269,7 +269,7 @@ export function Orders({ preset, setPreset, openId, setOpenId }) {
         </div>)}
       {edit && (edit.draft || edit.row) && <OrderForm row={edit.row} onClose={() => { setOpenId(null); stageT.reload(); }} />}
       {importing && <ImportCsv onClose={() => setImporting(false)} />}
-      {reasonDialog}
+      {reasonDialog}{dialog}
       {closing && <TpCloseOrder order={closing} onClose={() => setClosing(null)} onDone={() => tpoOrders.reload()} />}
       {fill && <TpValueGaps onClose={() => setFill(false)} openOrder={(id) => setOpenId(id)} />}
       {appr && (
@@ -588,7 +588,7 @@ function OrderForm({ row, onClose }) {
         <Field label="Order value (₹)" hint="Worked out from quantity × price. You can type a different value."><input className="form-inp" inputMode="decimal" value={f.order_value} onChange={set("order_value")} /></Field>
         <Field label="Order type" hint="Tick one, or two (an Export order may also be Drugs or Cosmetics)."><div className="nx-chips" style={{ margin: 0 }}>{ORDER_TYPES.map((t) => <button type="button" key={t} className={types.includes(t) ? "on" : ""} style={{ "--c": "#4f46e5" }} onClick={() => toggleType(t)}>{t}</button>)}</div></Field>
         {T("MRP", "mrp")}
-        <Field label="Batch status" hint="Moving past Under Designing needs quantity and price. Closing needs the dispatch details at the bottom."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
+        <Field label="Batch status" hint="Moving past Under Designing needs quantity and price. Production Done moves the order to Awaiting dispatch. Order Closed needs the dispatch details at the bottom."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
       </div>
       {isNew && <MoreProducts f={f} more={more} setMore={setMore} products={products} partyProducts={partyProducts} />}
       <h4 className="tp-h">Advance payment</h4>

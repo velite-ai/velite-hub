@@ -1,5 +1,5 @@
 // Third-party orders: the analytics (same rules as the old Emergent order tracker). Pure functions over the loaded rows.
-import { normName, qtyOf, isOpen, addDays } from "./tpOrders.js";
+import { normName, qtyOf, isPlanning, addDays } from "./tpOrders.js";
 
 const live = (orders) => orders.filter((o) => !o.deleted_at);
 // filters: { type, classification, brand (text), from, to }  (from / to compare the actual order date, or the expected dispatch date where noted)
@@ -18,7 +18,7 @@ export function categorySummary(orders, f, today) {
     if (!o.classification || !pass(o, { ...f, classification: "" })) continue;
     const c = g.get(o.classification) || { classification: o.classification, total_orders: 0, open_orders: 0, total_order_value: 0, delayed_orders: 0, packing_shortage_orders: 0 };
     c.total_orders++; c.total_order_value += num(o.order_value);
-    const open = isOpen(o);
+    const open = isPlanning(o);
     if (open) c.open_orders++;
     if (open && o.order_status !== "Dispatched" && o.expected_dispatch_date && o.expected_dispatch_date < today) c.delayed_orders++;
     if (open && (o.packing_overall_status === "Not Available" || o.packing_overall_status === "Partial")) c.packing_shortage_orders++;
@@ -30,7 +30,7 @@ export const categoryOrders = (orders, classification, f) => live(orders).filter
 
 // Packing materials short of what the open orders need, by brand and item
 export function packingShortage(orders, materials, f) {
-  const open = new Map(live(orders).filter((o) => isOpen(o) && pass(o, { ...f, from: "", to: "" })).map((o) => [o.id, o]));
+  const open = new Map(live(orders).filter((o) => isPlanning(o) && pass(o, { ...f, from: "", to: "" })).map((o) => [o.id, o]));
   const g = new Map();
   for (const m of materials) {
     const o = open.get(m.order_id); if (!o) continue;
@@ -43,7 +43,7 @@ export function packingShortage(orders, materials, f) {
   return [...g.values()].map(({ _orders, ...x }) => ({ ...x, impacted_orders_count: _orders.size })).sort((a, b) => b.total_short - a.total_short);
 }
 export function shortageDrilldown(orders, materials, brand, item, f) {
-  const open = new Map(live(orders).filter((o) => isOpen(o) && o.brand_name === brand && pass(o, { ...f, from: "", to: "", brand: "" })).map((o) => [o.id, o]));
+  const open = new Map(live(orders).filter((o) => isPlanning(o) && o.brand_name === brand && pass(o, { ...f, from: "", to: "", brand: "" })).map((o) => [o.id, o]));
   return materials.filter((m) => open.has(m.order_id) && (m.item_type || "") === item).map((m) => {
     const o = open.get(m.order_id), r = num(m.required_qty), a = num(m.available_qty);
     return { order: o, required_qty: r, available_qty: a, short_qty: Math.max(r - a, 0) };
@@ -52,7 +52,7 @@ export function shortageDrilldown(orders, materials, brand, item, f) {
 // Open orders whose packing is Not Available / Partial, with the items that are short
 export function ordersWithShortage(orders, materials, f) {
   const by = new Map(); materials.forEach((m) => { const l = by.get(m.order_id) || []; l.push(m); by.set(m.order_id, l); });
-  return live(orders).filter((o) => isOpen(o) && (o.packing_overall_status === "Not Available" || o.packing_overall_status === "Partial") && pass(o, f, "expected_dispatch_date"))
+  return live(orders).filter((o) => isPlanning(o) && (o.packing_overall_status === "Not Available" || o.packing_overall_status === "Partial") && pass(o, f, "expected_dispatch_date"))
     .map((o) => ({ ...o, shortage_items: (by.get(o.id) || []).map((m) => ({ item_type: m.item_type, short_qty: Math.max(num(m.required_qty) - num(m.available_qty), 0) })).filter((i) => i.short_qty > 0) }))
     .sort((a, b) => (a.expected_dispatch_date || "9999").localeCompare(b.expected_dispatch_date || "9999"));
 }

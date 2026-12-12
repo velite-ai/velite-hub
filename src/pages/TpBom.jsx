@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { Empty, SearchBox } from "../components/ui";
-import { isOpen } from "../lib/tpOrders";
+import { isPlanning } from "../lib/tpOrders";
 import TpPackLinks from "./TpPackLinks";
 import { useFormulas } from "../lib/formulas";
 import { findFormulas, keyOf, suggest, confident, computeNeed, groupOrders, approvalHint, disagrees } from "../lib/bomNeed";
@@ -28,7 +28,7 @@ export default function TpBom({ readOnly = false, focus = null, openOrder = null
   const log = useTable("bom_sync_log", { order: "synced_at", ascending: false });
   const [tab, setTab] = useState(focus?.tab || "need"); const [off, setOff] = useState([]); const [matchQ, setMatchQ] = useState(focus?.q || "");
   useEffect(() => { if (focus && !readOnly) { setTab(focus.tab || "need"); setMatchQ(focus.q || ""); } }, [focus]); // eslint-disable-line react-hooks/exhaustive-deps
-  const open = useMemo(() => tpoOrders.rows.filter(isOpen), [tpoOrders.rows]);
+  const open = useMemo(() => tpoOrders.rows.filter(isPlanning), [tpoOrders.rows]);
   const statuses = useMemo(() => [...new Set(open.map((o) => o.batch_status || "No Status"))].sort(), [open]);
   const used = useMemo(() => open.filter((o) => !off.includes(o.batch_status || "No Status")), [open, off]);
   const groups = useMemo(() => groupOrders(used), [used]);
