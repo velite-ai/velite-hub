@@ -1302,3 +1302,9 @@ img.av-photo{border-radius:50%;object-fit:cover;display:inline-block;flex:none}
 .dr-sent-chip{border:1px solid #cbd5e1;background:#fff;border-radius:999px;padding:4px 12px;font-size:14px;cursor:pointer}.dr-sent-chip.on{background:#dbeafe;border-color:#60a5fa}
 .dr-sent-list{margin:8px 0 2px 6px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 14px;font-size:14px}
 .dr-seen{color:#15803d;font-weight:600}
+
+/* Orders list: column headings stay visible while scrolling (the wrapper must not be a scroll container, so it only clips sideways on wide screens) */
+.tp-orders-tbl thead th{position:sticky;top:var(--tp-top,0);z-index:5;background:#eef2ff;box-shadow:0 1px 0 #cbd5e1}
+@media (min-width:1366px){.table-wrap:has(.tp-orders-tbl){overflow-x:clip;overflow-y:visible}}
+@media (max-width:1365px){.tp-orders-tbl thead th{position:static}}
+.nx.nx-ind:has(.tp-orders-tbl){overflow:clip}
