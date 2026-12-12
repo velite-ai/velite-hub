@@ -165,6 +165,12 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
   const [pack, setPack] = useState(""); const [sort, setSort] = useState("oldest"); const [limit, setLimit] = useState(150);
   const [appr, setAppr] = useState(null); const [fill, setFill] = useState(false);
   const R = useReadiness(); const [matF, setMatF] = useState(""); const [closing, setClosing] = useState(null); const [askReason, reasonDialog] = useReason(); const [ask, dialog] = useConfirm();
+  // keep the column headings visible under the sticky page header while the list scrolls
+  useEffect(() => {
+    const set = () => document.documentElement.style.setProperty("--tp-top", `${Math.round(document.querySelector(".header")?.getBoundingClientRect().height || 0)}px`);
+    set(); window.addEventListener("resize", set); const t = setTimeout(set, 500);
+    return () => { window.removeEventListener("resize", set); clearTimeout(t); };
+  }, []);
   const stageT = useTable("tpo_order_stages", { order: "due_date", ascending: true });
   const stagesOf = useMemo(() => { const m = {}; stageT.rows.forEach((x) => (m[x.order_id] ||= []).push(x)); return m; }, [stageT.rows]);
   const apprKey = (v) => String(v || "").trim().toUpperCase();
