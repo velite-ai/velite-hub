@@ -14,6 +14,7 @@ import TpOrderLog from "../components/TpOrderLog";
 import TpValueGaps from "./TpValueGaps";
 import { proofUrl, uploadProof } from "../lib/proofs";
 import { moveBlockers, blockText, bomPriceFor, attentionRows, ISSUES, nextStage, lateStages, lateDays, STAGE_LABEL } from "../lib/tpRules";
+import TpSendToParty from "../components/TpSendToParty";
 import TpStages from "../components/TpStages";
 import TpMaterialBlock from "../components/TpMaterialBlock";
 import TpCloseOrder, { SuppliesList } from "../components/TpCloseOrder";
@@ -638,6 +639,7 @@ function OrderForm({ row, onClose }) {
           <label className="btn-ghost sm" style={{ cursor: "pointer" }}>{upBusy ? "Uploading…" : f.proof_path ? "Replace file" : "⬆ Upload file"}<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture={undefined} style={{ display: "none" }} disabled={upBusy} onChange={(e) => { pickProof(e.target.files[0]); e.target.value = ""; }} /></label>
           {f.tracking_url && /^https?:\/\//i.test(f.tracking_url) && <a className="btn-ghost sm" href={f.tracking_url} target="_blank" rel="noreferrer">🔎 Track shipment</a>}
         </div>}</Field>
+      {!isNew && <TpSendToParty row={row} partyEmail={(tpoParties.rows.find((p) => p.id === row.party_id) || {}).email || ""} />}
       <h4 className="tp-h">Contact and delivery</h4>
       <div className="small-muted" style={{ marginBottom: 6 }}>Filled in from the party. Change it for this order if needed.</div>
       <div className="form-grid">{T("Email", "email_address")}{T("Contact no.", "contact_no")}{T("Delivery type", "delivery_type")}{T("Dispatch through", "dispatch_through")}</div>
