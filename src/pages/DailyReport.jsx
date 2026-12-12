@@ -118,6 +118,28 @@ function Recognition() {
   </div>);
 }
 
+// ── reminders sent (owners): who was sent what, and whether they opened it ──
+const NOTICE = { report_due: ["📝", "Reminder (4:30 pm)"], report_missed: ["⏰", "Missing report"], report_thanks: ["🌟", "Thank you"], thanks: ["👏", "Appreciation from an owner"] };
+const istDay = (ts) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(ts));
+const istTime = (ts) => new Date(ts).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit" });
+function NoticesSent() {
+  const [rows, setRows] = useState(null), [err, setErr] = useState(""), [open, setOpen] = useState(null);
+  useEffect(() => { supabase.rpc("hub_report_notices", { p_from: addDays(todayISO(), -6) }).then(({ data, error }) => { if (error) setErr(error.message); else setRows(data || []); }); }, []);
+  const days = useMemo(() => { const m = new Map(); (rows || []).forEach((r) => { const d = istDay(r.created_at); if (!m.has(d)) m.set(d, []); m.get(d).push(r); }); return [...m.entries()]; }, [rows]);
+  return (
+    <div className="ipanel">
+      <div className="ipanel-head"><div><h3>📨 Reminders sent</h3><p>Notices sent to staff in the last 7 days. ✓ means the person has opened it in their 🔔 bell.</p></div></div>
+      {err ? <div className="mt-dup">{err}</div> : rows === null ? <div className="loading">Loading…</div> : days.length === 0 ? <div className="small-muted">No reminders or thank-yous sent in the last 7 days.</div>
+        : days.map(([d, list]) => (
+          <div key={d} className="dr-sent-day">
+            <div className="dr-sent-head"><b>{dayName(d)}, {fmtD(d)}</b>
+              {Object.entries(NOTICE).map(([k, [ic, lb]]) => { const n = list.filter((x) => x.kind === k); return n.length ? <button key={k} type="button" className={`dr-sent-chip${open === d + k ? " on" : ""}`} onClick={() => setOpen(open === d + k ? null : d + k)}>{ic} {lb}: <b>{n.length}</b> <span className="small-muted">({n.filter((x) => x.read_at).length} opened)</span></button> : null; })}
+            </div>
+            {Object.keys(NOTICE).map((k) => open === d + k && <div key={k} className="dr-sent-list">{list.filter((x) => x.kind === k).sort((a, b) => a.full_name.localeCompare(b.full_name)).map((x) => <div key={x.id}><b>{x.full_name}</b> <span className="small-muted">sent {istTime(x.created_at)}</span> {x.read_at ? <span className="dr-seen">✓ opened {istTime(x.read_at)}</span> : <span className="small-muted">○ not opened yet</span>}</div>)}</div>)}
+          </div>))}
+    </div>);
+}
+
 // ── team (owners) ────────────────────────────────────────────────────────
 function Team() {
   const today = todayISO();
@@ -199,6 +221,7 @@ function Team() {
             })}
           </tbody></table></div>
       </div>
+      <NoticesSent />
       {thank && <Modal title={`Appreciate ${thank.full_name}`} onClose={() => setThank(null)} actions={<><button className="btn-ghost" onClick={() => setThank(null)}>Cancel</button><button className="btn-primary" onClick={sendThanks}>Send 👏</button></>}>
         <p className="modal-text">They get a notice in their bell with your message.</p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>{PRESETS.map(([en, hi]) => <button key={en} type="button" className="btn-ghost sm" onClick={() => setMsg(`${en} / ${hi}`)}>{en}</button>)}</div>
