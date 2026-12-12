@@ -1,7 +1,7 @@
 // Third-party orders: statuses, the dashboard counts and small rules. Pure functions, no database access.
 export const ORDER_STATUSES = ["New", "On Hold", "Dispatched", "Closed", "Cancelled"];
 export const BATCH_STATUSES = [
-  ["No Status", "#94a3b8"], ["On Hold", "#dc2626"], ["Under Designing", "#2563eb"], ["Under Printing", "#ca8a04"],
+  ["No Status", "#94a3b8"], ["On Hold", "#ea580c"], ["Under Designing", "#2563eb"], ["Under Printing", "#ca8a04"],
   ["Can be processed", "#16a34a"], ["Under Production", "#db2777"], ["Urgently Required", "#7c3aed"], ["Production Done", "#0d9488"], ["Order Closed", "#475569"],
 ];
 export const BATCH_COLOR = Object.fromEntries(BATCH_STATUSES);
@@ -9,7 +9,7 @@ export const BATCH_COLOR = Object.fromEntries(BATCH_STATUSES);
 // [row background, text colour]. On Hold, Urgently Required and Order Closed have no colour in the sheet, so they keep a soft tint of their own.
 export const SHEET_ROW = {
   "No Status": ["#ffffff", "#1e293b"], "Under Printing": ["#ffff00", "#1e293b"], "Can be processed": ["#b6d7a8", "#1e293b"], "Under Production": ["#f4cccc", "#1e293b"],
-  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fecaca", "#7f1d1d"], "Urgently Required": ["#ddd6fe", "#3b0764"], "Order Closed": ["#e2e8f0", "#64748b"], "Production Done": ["#ccfbf1", "#115e59"],
+  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fed7aa", "#7c2d12"], "Urgently Required": ["#ddd6fe", "#3b0764"], "Order Closed": ["#e2e8f0", "#64748b"], "Production Done": ["#ccfbf1", "#115e59"],
 };
 export const ADVANCE_STATES = [["received", "Received", "#16a34a"], ["awaited", "Awaited", "#d97706"], ["hold", "On hold", "#dc2626"], ["na", "Not applicable", "#94a3b8"]];
 // What the sheet writes in the advance column -> our advance state. A date means received.
