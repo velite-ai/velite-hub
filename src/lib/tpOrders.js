@@ -2,14 +2,14 @@
 export const ORDER_STATUSES = ["New", "On Hold", "Dispatched", "Closed", "Cancelled"];
 export const BATCH_STATUSES = [
   ["No Status", "#94a3b8"], ["On Hold", "#dc2626"], ["Under Designing", "#2563eb"], ["Under Printing", "#ca8a04"],
-  ["Can be processed", "#16a34a"], ["Under Production", "#db2777"], ["Urgently Required", "#7c3aed"], ["Order Closed", "#475569"],
+  ["Can be processed", "#16a34a"], ["Under Production", "#db2777"], ["Urgently Required", "#7c3aed"], ["Production Done", "#0d9488"], ["Order Closed", "#475569"],
 ];
 export const BATCH_COLOR = Object.fromEntries(BATCH_STATUSES);
 // The row colours of the Third-Party sheet (VH-NEW ORDER TRACKER): yellow = packing being printed, light green = packing all in, pink = batch running, blue = artwork / material not ready, white = not yet triaged.
 // [row background, text colour]. On Hold, Urgently Required and Order Closed have no colour in the sheet, so they keep a soft tint of their own.
 export const SHEET_ROW = {
   "No Status": ["#ffffff", "#1e293b"], "Under Printing": ["#ffff00", "#1e293b"], "Can be processed": ["#b6d7a8", "#1e293b"], "Under Production": ["#f4cccc", "#1e293b"],
-  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fecaca", "#7f1d1d"], "Urgently Required": ["#ddd6fe", "#3b0764"], "Order Closed": ["#e2e8f0", "#64748b"],
+  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fecaca", "#7f1d1d"], "Urgently Required": ["#ddd6fe", "#3b0764"], "Order Closed": ["#e2e8f0", "#64748b"], "Production Done": ["#ccfbf1", "#115e59"],
 };
 export const ADVANCE_STATES = [["received", "Received", "#16a34a"], ["awaited", "Awaited", "#d97706"], ["hold", "On hold", "#dc2626"], ["na", "Not applicable", "#94a3b8"]];
 // What the sheet writes in the advance column -> our advance state. A date means received.
@@ -36,6 +36,11 @@ export const actualOrderDate = (order_date, advance) => advance || order_date ||
 // An order is finished when it is closed or cancelled, or its batch status says "Order Closed"
 export const isFinished = (o) => !!o.deleted_at || o.order_status === "Closed" || o.order_status === "Cancelled" || o.batch_status === "Order Closed";
 export const isOpen = (o) => !isFinished(o);
+// Production Done = the batch is made. The order leaves the main list and every raw material / packing calculation,
+// but stays open (in "Awaiting dispatch") until the dispatch details are entered and it is closed.
+export const isProdDone = (o) => o.batch_status === "Production Done";
+export const isPlanning = (o) => isOpen(o) && !isProdDone(o);
+export const isAwaitingDispatch = (o) => isOpen(o) && isProdDone(o);
 
 // One packing material line: available >= required (and something required) = Available; some but not enough = Partial; otherwise Not Available
 export function availability(required, available) {
@@ -76,7 +81,7 @@ export function withLivePacking(orders, packingRows, materials) {
 // The dashboard: open orders, due in the next 7 days, delayed, packing problems, under production
 export function dashboardOf(orders, today) {
   const week = addDays(today, 7);
-  const open = orders.filter(isOpen);
+  const open = orders.filter(isPlanning);
   const live = open.filter((o) => o.order_status !== "Dispatched");
   const byDispatch = (a, b) => (a.expected_dispatch_date || "").localeCompare(b.expected_dispatch_date || "");
   return {
@@ -127,7 +132,7 @@ export const MISSING = {
   advDispatch: ["Advance received, no dispatch date", (o) => (!blank(o.advance_received_date) || o.advance_state === "received") && blank(o.expected_dispatch_date)],
 };
 export function insightsOf(orders, today) {
-  const open = orders.filter(isOpen);
+  const open = orders.filter(isPlanning);
   const sum = (a) => a.reduce((s, o) => s + (Number(o.order_value) || 0), 0);
   const byBatch = BATCH_STATUSES.map(([k, c]) => ({ k, c, n: open.filter((o) => o.batch_status === k).length })).filter((x) => x.k !== "Order Closed");
   const ageing = AGE_BUCKETS.map(([label, lo, hi, color]) => ({ label, color, lo, n: open.filter((o) => { const a = ageDays(o, today); return a != null && a >= lo && a <= hi; }).length }));
