@@ -3,14 +3,16 @@ import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { fmtDateTime } from "../lib/dates";
 import { Field, Modal, useConfirm } from "./ui";
-import { dispatchMail, dispatchGaps, parseEmails } from "../lib/dispatchMail";
+import { dispatchMail, dispatchGaps, parseEmails, whatsappPreview, mobile10 } from "../lib/dispatchMail";
 
 // "Send to party": preview the dispatch email, send it, and keep a log on the order. Uses the saved order (save first if you just changed the dispatch details).
-export default function TpSendToParty({ row, partyEmail }) {
-  const [log, setLog] = useState([]); const [open, setOpen] = useState(false); const [ask, dialog] = useConfirm();
+export default function TpSendToParty({ row, partyEmail, partyPhone }) {
+  const [log, setLog] = useState([]); const [wlog, setWlog] = useState([]); const [open, setOpen] = useState(false); const [wopen, setWopen] = useState(false); const [ask, dialog] = useConfirm();
   const load = useCallback(async () => {
     const { data } = await supabase.from("tpo_dispatch_mails").select("id, to_addrs, cc_addrs, subject, body, status, error, sent_by_name, sent_at").eq("order_id", row.id).order("sent_at", { ascending: false });
     setLog(data || []);
+    const w = await supabase.from("tpo_wa_messages").select("id, phone, status, sent_by_name, created_at").eq("order_id", row.id).eq("direction", "out").order("created_at", { ascending: false });
+    setWlog(w.data || []);
   }, [row.id]);
   useEffect(() => { load(); }, [load]);
   const gaps = dispatchGaps(row); const sent = log.filter((m) => m.status === "sent");
@@ -20,12 +22,15 @@ export default function TpSendToParty({ row, partyEmail }) {
       <h4 className="tp-h">Send to party</h4>
       <div className="qc-filters" style={{ flexWrap: "wrap", gap: 8 }}>
         <button type="button" className="btn-primary sm" onClick={() => setOpen(true)} disabled={gaps.length > 0}>✉ Send dispatch details by email…</button>
+        <button type="button" className="btn-primary sm" style={{ background: "#16a34a", borderColor: "#16a34a" }} onClick={() => setWopen(true)} disabled={gaps.length > 0}>💬 Send on WhatsApp…</button>
         {gaps.length > 0 && <span className="small-muted">Save first: {gaps.join(", ")}.</span>}
         {gaps.length === 0 && !to0.trim() && <span className="small-muted" style={{ color: "#b45309" }}>⚠ No email address on this order or party. You can type one in the preview.</span>}
         {sent.length > 0 && <span className="small-muted" style={{ color: "#15803d", fontWeight: 700 }}>✔ Sent {fmtDateTime(sent[0].sent_at)}</span>}
       </div>
       {log.length > 0 && <div style={{ marginTop: 6 }}>{log.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }} title={m.error || m.subject}>
         {m.status === "sent" ? "✔" : "✖"} {fmtDateTime(m.sent_at)} · {m.sent_by_name || "—"} · to {m.to_addrs.join(", ")}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
+      {wlog.length > 0 && <div style={{ marginTop: 6 }}>{wlog.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }}>💬 ✔ {fmtDateTime(m.created_at)} · {m.sent_by_name || "—"} · WhatsApp to {m.phone}</div>)}</div>}
+      {wopen && <WaPreview row={row} phone0={mobile10(row.contact_no) || mobile10(partyPhone)} alreadySent={wlog.length > 0} ask={ask} onClose={() => setWopen(false)} onDone={() => { setWopen(false); load(); }} />}
       {open && <Preview row={row} to0={to0} alreadySent={sent.length > 0} ask={ask} onClose={() => setOpen(false)} onDone={() => { setOpen(false); load(); }} onFail={load} />}
       {dialog}
     </>
@@ -56,6 +61,29 @@ function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail }) {
       </div>
       <Field label="Subject"><input className="form-inp" value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>
       <Field label="Message (written automatically, change it if you like)"><textarea className="form-inp" rows={13} value={body} onChange={(e) => setBody(e.target.value)} /></Field>
+    </Modal>
+  );
+}
+
+function WaPreview({ row, phone0, alreadySent, ask, onClose, onDone }) {
+  const [phone, setPhone] = useState(phone0); const [busy, setBusy] = useState(false); const text = useMemo(() => whatsappPreview(row), [row]);
+  const send = async () => {
+    const d = mobile10(phone);
+    if (d.length !== 10) { toast("Enter a 10 digit mobile number", "err"); return; }
+    if (!(await ask({ title: alreadySent ? "Send it AGAIN on WhatsApp?" : "Send on WhatsApp now?", body: `${alreadySent ? "A WhatsApp message for this order was already sent. " : ""}To: +91 ${d}\nA message cannot be taken back once sent.`, okText: "Send" }))) return;
+    setBusy(true);
+    const { error } = await supabase.functions.invoke("tpo-wa-send", { body: { order_id: row.id, to: d, force: alreadySent } });
+    setBusy(false);
+    if (error) { let msg = error.message; try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch { /* keep generic */ } toast(msg, "err"); return; }
+    toast("WhatsApp message sent"); onDone();
+  };
+  return (
+    <Modal title={`WhatsApp to party · ${row.company_name}`} onClose={onClose}
+      actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={send} disabled={busy}>{busy ? "Sending…" : "💬 Send"}</button></>}>
+      <div className="small-muted" style={{ marginBottom: 8 }}>This is the approved Velite message the party will receive. Nothing is sent until you press Send. It goes from the Velite blue-tick number; the party's reply shows under "Party replies".</div>
+      <Field label="Party's mobile number (10 digits)" hint="From the order's contact number, else the party. Change it if needed."><input className="form-inp" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" /></Field>
+      <div className="form-label">Message</div>
+      <div style={{ whiteSpace: "pre-wrap", background: "#dcf8c6", borderRadius: 10, padding: "10px 12px", fontSize: 14, lineHeight: 1.45, color: "#111", border: "1px solid #bfe3a8" }}>{text}</div>
     </Modal>
   );
 }

@@ -15,3 +15,13 @@ export function dispatchMail(o) {
   const body = `Dear ${o.company_name || "Sir / Madam"},\n\nGreetings from Velite.\n\nYour order has been dispatched. The details are:\n\n${L.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\nPlease let us know once the goods are received. For any query, just reply to this email.\n\nThank you for your business.\n\nRegards,\nVelite Third-Party Team`;
   return { subject, body };
 }
+
+// The WhatsApp version: the approved template third_party_order_dispatched (7 values). The server builds the same text; this is the preview.
+const WA_TEXT = "Hello {{1}}, your order has been dispatched.\n\nProduct: {{2}}\nInvoice no.: {{3}}\nQuantity: {{4}} pcs\nDispatch date: {{5}}\nTransporter: {{6}}\nLR / tracking no.: {{7}}\n\nPlease reply to this message if you need any help. Thank you, Velite.";
+export function whatsappPreview(o) {
+  const clean = (s) => String(s ?? "").replace(/[\r\n\t]+/g, " ").trim();
+  const p = [clean(o.company_name) || "Sir / Madam", [clean(o.brand_name), clean(o.pack_size)].filter(Boolean).join(" ") || "-", clean(o.invoice_no), String(Number(o.dispatched_qty) || ""),
+    o.dispatch_date ? fmtDate(o.dispatch_date) : "", clean(o.transporter) || "-", clean(o.lr_no) || "-"];
+  return WA_TEXT.replace(/\{\{(\d+)\}\}/g, (_, n) => p[Number(n) - 1] ?? "");
+}
+export const mobile10 = (s) => String(s || "").split(/[,/;]/)[0].replace(/\D/g, "").slice(-10);
