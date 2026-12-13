@@ -56,7 +56,13 @@ function Detail({ d, r, lines, onClose }) {
   const lost = async () => { const why = window.prompt("Why was this quote lost? (price, competitor, no reply, product not needed, other)"); if (why && why.trim()) status("lost", why.trim()); };
   const pdfLines = lines.map((l) => ({ ...l, price: prices[l.id]?.price }));
   const printed = r.include_printed;
-  const pdf = () => downloadQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) });
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const pdf = async () => {
+    setPdfBusy(true);
+    try { await downloadQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) }); toast(`PDF ${r.quote_no || "quote"} downloaded (check your Downloads)`); }
+    catch (e) { console.error("quote pdf", e); toast("Could not make the PDF: " + (e?.message || e) + (/dynamically imported|Importing a module/i.test(String(e?.message)) ? " — the page is out of date, press Ctrl+F5 and try again." : "")); }
+    setPdfBusy(false);
+  };
   return <Modal wide title={`${r.quote_no || "Quote request"} · ${r.customer_name}`} onClose={onClose} actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
     {dialog}
     <div className="small-muted" style={{ marginBottom: 8 }}>{STATUS[r.status]?.[0]} · asked by {r.created_by_name} on {dmy(r.created_at)} · {company?.name || "No company chosen"}{r.approved_by ? ` · approved by ${r.approved_by}` : ""}</div>
@@ -71,7 +77,7 @@ function Detail({ d, r, lines, onClose }) {
       <button className="btn-ghost" disabled={busy} onClick={() => status("cancelled", "Cancelled by approver")}>Cancel request</button></div>}
     {!d.isApprover && r.status === "requested" && <div className="small-muted" style={{ margin: "8px 0" }}>Waiting for the price to be approved.</div>}
     {r.status !== "requested" && r.status !== "cancelled" && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
-      <button className="btn-primary" onClick={pdf}>Download PDF</button>
+      <button className="btn-primary" disabled={pdfBusy} onClick={pdf}>{pdfBusy ? "Making PDF…" : "Download PDF"}</button>
       {["approved", "sent"].includes(r.status) && <button className="btn-primary" onClick={() => { setFollow(false); setMailOpen(true); }}>✉ Email to the party…</button>}
       {r.status === "sent" && <><button className="btn-ghost" onClick={() => { setFollow(true); setMailOpen(true); }}>✉ Send a reminder to the party…</button><button className="btn-ghost" disabled={busy} onClick={noteFollowup}>📝 I followed up (note it)</button></>}
       {r.status === "approved" && <button className="btn-ghost" disabled={busy} onClick={() => status("sent")}>Mark as shared (sent another way)</button>}
