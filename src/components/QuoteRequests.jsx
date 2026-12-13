@@ -2,15 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
-import { STATUS, isPrinted, lineCost, quoteBuild, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
+import { STATUS, isPrinted, lineCost, quoteBuild, packKey, rateOutliers, buildSnapshot, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
 import { downloadQuotePdf, buildQuotePdf } from "../lib/quotePdf";
 
 const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
 const rpc = async (name, args) => { const { data, error } = await supabase.rpc(name, args); if (error) { toast(error.message, "err"); return { error }; } return { data }; };
 
 // ---------- list ----------
-export function Requests({ d }) {
+export function Requests({ d, focus, onFocused }) {
   const [f, setF] = useState(""); const [q, setQ] = useState(""); const [open, setOpen] = useState(null);
+  useEffect(() => { if (focus) { setOpen(focus); onFocused && onFocused(); } }, [focus]); // eslint-disable-line
   const by = useMemo(() => { const m = {}; for (const l of d.lines.rows) (m[l.request_id] ||= []).push(l); return m; }, [d.lines.rows]);
   const lastContact = useMemo(() => { const m = {}; for (const r of d.requests.rows) if (r.status === "sent" && r.sent_at) m[r.id] = new Date(r.sent_at).getTime(); for (const e of d.events.rows) if ((e.kind === "followup" || e.kind === "emailed") && m[e.request_id] !== undefined) m[e.request_id] = Math.max(m[e.request_id], new Date(e.at).getTime()); return m; }, [d.requests.rows, d.events.rows]);
   const age = (t) => Math.floor((Date.now() - t) / 86400000);
@@ -46,7 +47,7 @@ function Detail({ d, r, lines, onClose }) {
   const pricing = d.isApprover && r.status === "requested";
   const done = async (p) => { setBusy(true); await p; setBusy(false); d.reloadAll(); };
   const approve = async () => {
-    const map = {}; for (const l of lines) map[l.id] = { price: draft[l.id]?.price, cost_pc: draft[l.id]?.cost, note: draft[l.id]?.note };
+    const map = {}; for (const l of lines) map[l.id] = { price: draft[l.id]?.price, cost_pc: draft[l.id]?.cost, note: draft[l.id]?.note, build: draft[l.id]?.build || null };
     const low = lines.filter((l) => { const c = draft[l.id]?.cost, p = Number(draft[l.id]?.price); return c && p && p < c * (1 + MIN_MARKUP / 100); });
     if (low.length && !(await ask({ title: "Price below BOM cost + 40%", body: low.map((l) => l.product_name).join(", ") + " — priced below BOM cost plus 40%. Approve anyway?", okText: "Approve anyway" }))) return;
     const res = await rpc("zq_approve", { p_request: r.id, p_prices: map, p_valid_days: Number(valid) || 15 });
@@ -92,6 +93,19 @@ function Detail({ d, r, lines, onClose }) {
   </Modal>;
 }
 
+function BuildView({ b }) {
+  const rows = [["Material cost (raw material only)", b.material], ["Processing", b.processing], [`Wastage (${b.wastage_pct}% on material)`, b.wastage], [`Margin ${b.margin_pct}%`, b.margin]];
+  return <div style={{ marginTop: 8, fontSize: 12.5, background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "6px 10px" }}><b>How this price was built</b>
+    <table className="tbl" style={{ fontSize: 12.5 }}><tbody>
+      {rows.map(([k, v]) => <tr key={k}><td>{k}</td><td style={{ textAlign: "right" }}>{money(v)}</td></tr>)}
+      <tr><td><b>A = Material cost + margin</b></td><td style={{ textAlign: "right" }}><b>{money(b.a)}</b></td></tr>
+      {(b.packing || []).filter((x) => x.counted).map((x, i) => <tr key={i}><td>{x.name} <small className="small-muted">{x.qty} × {money(x.rate)} · {x.src}{x.date ? ` ${dmy(x.date)}` : ""}</small></td><td style={{ textAlign: "right" }}>{money(x.qty * x.rate)}</td></tr>)}
+      {(b.misc || []).map((x, i) => <tr key={"m" + i}><td>{x.name || "Miscellaneous"}</td><td style={{ textAlign: "right" }}>{money(x.amt)}</td></tr>)}
+      <tr><td><b>Total (A + packing + misc)</b></td><td style={{ textAlign: "right" }}><b>{money(b.total)}</b></td></tr>
+      {b.bom_sell_price ? <tr><td className="small-muted">BOM sell price at that time</td><td style={{ textAlign: "right" }}>{money(b.bom_sell_price)}</td></tr> : null}
+    </tbody></table></div>;
+}
+
 function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   // A request made without a formula (or with the wrong one): the approver can choose it here, for this pricing.
   const [fq, setFq] = useState("");
@@ -100,7 +114,6 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   const tagged = apx?.tagged || [];
   // Several formulas under one approval: the comparison table below lists them all. The cost box needs one of them for the raw material cost,
   // so the one with the same pack size as the quote line is used (else the first), and the packing is picked from Purchase.
-  const packKey = (t) => { const m = String(t || "").toLowerCase().replace(/\s/g, "").match(/^([\d.]+)([a-z]?)/); return m ? `${Number(m[1])}${m[2]}` : ""; };
   const refCode = useMemo(() => { if (l.formula_code || tagged.length < 2 || !pricing) return ""; const want = packKey(l.pack_size); const ok = tagged.filter((t) => d.costs.some((c) => c.code === t.code)); return (ok.find((t) => want && packKey(t.fill) === want) || ok[0])?.code || ""; }, [l.formula_code, l.pack_size, tagged, d.costs, pricing]);
   const refSame = !!refCode && packKey(tagged.find((t) => t.code === refCode)?.fill) === packKey(l.pack_size);
   const fcode = draft.formula || l.formula_code || refCode;
@@ -127,6 +140,11 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   const qb = pricing ? quoteBuild(lc, draft.pct, misc, printed) : null;
   const cost = qb ? Math.round(qb.costBefore * 100) / 100 : null; // cost before margin: stored with the approval for the insights
   const setMisc = (i, v) => setDraft({ misc: misc.map((x, j) => j === i ? { ...x, ...v } : x) });
+  const outliers = useMemo(() => pricing ? rateOutliers(d.purchaseItems, d.purchaseRates) : {}, [pricing, d.purchaseItems, d.purchaseRates]);
+  // keep a snapshot of how the price is built with the draft, so it is saved when the price is approved
+  const snap = useMemo(() => pricing ? buildSnapshot({ qb, lc, misc, sell, formula: fcode, printed, pmMarkup: draft.pmMarkup, refCode }) : null, [pricing, qb, lc, misc, sell, fcode, printed, draft.pmMarkup, refCode]);
+  const snapKey = snap ? JSON.stringify(snap) : "";
+  useEffect(() => { if (snapKey && JSON.stringify(draft.build || null) !== snapKey) setDraft({ build: JSON.parse(snapKey) }); }, [snapKey]); // eslint-disable-line
   const entered = Number(draft.price) || 0;
   const low = cost && entered && entered < cost * (1 + MIN_MARKUP / 100);
   return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
@@ -144,6 +162,7 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
             {fq.trim().length >= 2 && choices.length > 0 && <div style={{ position: "absolute", zIndex: 6, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{choices.map((t) => <div key={t.code} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => chooseFormula(t.code)}>{t.name}</div>)}</div>}</div></div>}</div>
       {price && <b>{inr(price.price)} per piece</b>}
     </div>
+    {!pricing && d.isApprover && d.lineCosts?.rows?.find((c) => c.line_id === l.id)?.build && <BuildView b={d.lineCosts.rows.find((c) => c.line_id === l.id).build} />}
     <div className="small-muted" style={{ fontSize: 12.5 }}>Packaging: {(lpack || []).map((p) => `${p.name}${isPrinted(p.category) ? (printed ? " (printed, included)" : " (printed, left out)") : ""}`).join("; ") || "none chosen"}</div>
     {pricing && <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,320px),1fr))", gap: 14 }}>
       <div>
@@ -157,19 +176,19 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
           <tr><td>Margin <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pct ?? ""} onChange={(e) => setDraft({ pct: e.target.value })} /> %</td><td style={{ textAlign: "right" }}>{money(qb.margin)}</td></tr>
           <tr><td><b>A = Material cost + margin</b></td><td style={{ textAlign: "right" }}><b>{money(qb.A)}</b></td></tr>
           <tr><td colSpan="2" style={{ background: "#f1f5f9" }}><b>2. Packing material</b> <small className="small-muted">(at cost, no margin)</small></td></tr>
-          {lc.items.filter((x) => printed || !x.printed).map((x) => <tr key={x.id}><td style={{ fontSize: 12.5 }}>{x.name}{x.printed ? " (printed)" : ""} <small className="small-muted"><input className="inp" autoComplete="off" style={{ width: 56, padding: "1px 4px" }} type="number" step="0.01" value={(lpack.find((q) => q.id === x.id)?.qty_pc) ?? x.qty} onChange={(e) => setQty(x.id, e.target.value)} title="Quantity per piece" /> × {x.src === "none" ? "no rate" : money(x.rate)}{x.src === "purchase" ? ` · Purchase ${dmy(x.date)}` : x.src === "bom" ? " · BOM rate" : ""}</small>
+          {lc.items.filter((x) => printed || !x.printed).map((x) => <tr key={x.id}><td style={{ fontSize: 12.5 }}>{x.name}{x.printed ? " (printed)" : ""} <small className="small-muted"><input className="inp" autoComplete="off" style={{ width: 56, padding: "1px 4px" }} type="number" step="0.01" value={(lpack.find((q) => q.id === x.id)?.qty_pc) ?? x.qty} onChange={(e) => setQty(x.id, e.target.value)} title="Quantity per piece" /> × {x.src === "none" ? "no rate" : money(x.rate)}{x.src === "purchase" ? ` · Purchase ${dmy(x.date)}` : x.src === "bom" ? " · BOM rate" : ""}</small>{x.src === "purchase" && outliers[purchaseMap[x.id]?.key] && <small style={{ color: "#b45309" }}> ⚠ rate is over 5× the usual for this type ({money(outliers[purchaseMap[x.id].key])}): check the PO</small>}
             {" "}{!String(x.id).startsWith("pu:") && <a href="#pick" style={{ fontSize: 12 }} onClick={(e) => { e.preventDefault(); setPf(pf === x.id ? null : x.id); setPq(""); }}>{x.src === "purchase" ? "change" : "pick from Purchase"}</a>}
             {" "}<a href="#drop" style={{ fontSize: 12, color: "#b91c1c" }} onClick={(e) => { e.preventDefault(); dropPacking(x.id); }}>remove</a>
             {draft.pick?.[x.id] && keyOf(x.id) !== d.purchase?.[x.id]?.key && x.src === "purchase" && <> · <a href="#remember" style={{ fontSize: 12 }} onClick={(e) => { e.preventDefault(); remember(x.id); }}>remember for next quotes</a></>}
             {pf === x.id && <div style={{ position: "relative", maxWidth: 300 }}><input className="inp" autoComplete="off" autoFocus placeholder="Type a bottle, tube, carton… from Purchase" value={pq} onChange={(e) => setPq(e.target.value)} />
-              {pItems.length > 0 && <div style={{ position: "absolute", zIndex: 6, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{pItems.map((m) => { const r = d.purchaseRates?.[m.key]; return <div key={m.key} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 12.5 }} onClick={() => { setDraft({ pick: { ...(draft.pick || {}), [x.id]: m.key } }); setPf(null); setPq(""); }}>{m.name} <small className="small-muted">{r ? `${money(r.rate)} (${dmy(r.date)})` : "no PO rate yet"}</small></div>; })}</div>}</div>}</td>
+              {pItems.length > 0 && <div style={{ position: "absolute", zIndex: 6, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{pItems.map((m) => { const r = d.purchaseRates?.[m.key]; return <div key={m.key} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 12.5 }} onClick={() => { setDraft({ pick: { ...(draft.pick || {}), [x.id]: m.key } }); setPf(null); setPq(""); }}>{m.name} <small className="small-muted">{r ? `${money(r.rate)} (${dmy(r.date)})` : "no PO rate yet"}</small>{outliers[m.key] && <small style={{ color: "#b45309" }}> ⚠ check rate</small>}</div>; })}</div>}</div>}</td>
             <td style={{ textAlign: "right", verticalAlign: "top" }}>{money(x.value)}</td></tr>)}
           {!lc.items.filter((x) => printed || !x.printed).length && <tr><td colSpan="2" className="small-muted">No packing yet. Add it below.</td></tr>}
           <tr><td><b>Packing total</b></td><td style={{ textAlign: "right" }}><b>{money(qb.packing)}</b></td></tr>
         </tbody></table>
         {lc && <div style={{ position: "relative", maxWidth: 420, marginTop: 6 }}><b style={{ fontSize: 12.5 }}>Add packing from Purchase</b>
           <input className="inp" autoComplete="off" placeholder="Type e.g. airless bottle, pump, cap, jar…" value={aq} onChange={(e) => setAq(e.target.value)} />
-          {aHits.length > 0 && <div style={{ position: "absolute", zIndex: 7, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 240, overflow: "auto" }}>{aHits.map((m) => { const r = d.purchaseRates?.[m.key]; return <div key={m.key} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 12.5 }} onClick={() => addPacking(m)}>{m.name} <small className="small-muted">{m.type}{m.printed ? " · printed" : ""} · {r ? `${money(r.rate)} (${dmy(r.date)})` : "no PO rate yet"}</small></div>; })}</div>}</div>}
+          {aHits.length > 0 && <div style={{ position: "absolute", zIndex: 7, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 240, overflow: "auto" }}>{aHits.map((m) => { const r = d.purchaseRates?.[m.key]; return <div key={m.key} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 12.5 }} onClick={() => addPacking(m)}>{m.name} <small className="small-muted">{m.type}{m.printed ? " · printed" : ""} · {r ? `${money(r.rate)} (${dmy(r.date)})` : "no PO rate yet"}</small>{outliers[m.key] && <small style={{ color: "#b45309" }}> ⚠ check rate</small>}</div>; })}</div>}</div>}
         {lc?.fromPurchase?.length > 0 && <div style={{ fontSize: 12.5, marginTop: 4 }}>
           <div className="small-muted">Latest Purchase-app rate (before GST) is used: {lc.fromPurchase.map((x) => `${x.name} ${money(x.base)} (${dmy(x.date)})`).join("; ")}.</div>
           <div>Markup on these Purchase rates <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pmMarkup ?? ""} onChange={(e) => setDraft({ pmMarkup: e.target.value })} /> %{draft.pmMarkup ? ` → ${lc.fromPurchase.map((x) => `${x.name} ${money(x.rate)}`).join("; ")}` : ""}</div></div>}
