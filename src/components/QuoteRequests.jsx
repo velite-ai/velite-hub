@@ -1,0 +1,240 @@
+import { useMemo, useState } from "react";
+import { supabase } from "../supabase";
+import { toast } from "../lib/data";
+import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
+import { STATUS, isPrinted, lineCost, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
+import { downloadQuotePdf } from "../lib/quotePdf";
+
+const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
+const rpc = async (name, args) => { const { data, error } = await supabase.rpc(name, args); if (error) { toast(error.message, "err"); return { error }; } return { data }; };
+
+// ---------- list ----------
+export function Requests({ d }) {
+  const [f, setF] = useState(""); const [q, setQ] = useState(""); const [open, setOpen] = useState(null);
+  const by = useMemo(() => { const m = {}; for (const l of d.lines.rows) (m[l.request_id] ||= []).push(l); return m; }, [d.lines.rows]);
+  const rows = d.requests.rows.filter((r) => (!f || r.status === f) && (!q || `${r.quote_no || ""} ${r.customer_name} ${(by[r.id] || []).map((l) => l.product_name).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  const cnt = (k) => d.requests.rows.filter((r) => r.status === k).length;
+  if (d.requests.loading) return <div className="loading">Loading…</div>;
+  const cur = d.requests.rows.find((r) => r.id === open);
+  return <>
+    <div className="nx-chips">{[["", "All", "#64748b"], ...Object.entries(STATUS).map(([k, [l, c]]) => [k, l, c])].map(([k, l, c]) => (k && !cnt(k)) ? null : <button key={k} className={f === k ? "on" : ""} style={{ "--c": c }} onClick={() => setF(f === k ? "" : k)}><i />{l}<b>{k ? cnt(k) : d.requests.rows.length}</b></button>)}</div>
+    <div style={{ marginBottom: 10, maxWidth: 360 }}><SearchBox value={q} onChange={setQ} placeholder="Quote number, customer or product…" /></div>
+    {!d.requests.rows.length ? <Empty>No quote requests yet. Use “New quote” to start one.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Quote</th><th>Asked on</th><th>Customer</th><th>Products</th><th>By</th><th>Status</th></tr></thead><tbody>
+      {rows.map((r) => { const ls = by[r.id] || []; return <tr key={r.id} style={{ cursor: "pointer" }} onClick={() => setOpen(r.id)}>
+        <td><b>{r.quote_no || "—"}</b></td><td>{dmy(r.created_at)}</td><td>{r.customer_name}</td>
+        <td>{ls.slice(0, 2).map((l) => l.product_name).join(", ")}{ls.length > 2 ? ` +${ls.length - 2}` : ""}</td><td>{r.created_by_name}</td>
+        <td><span style={{ color: STATUS[r.status]?.[1], fontWeight: 600 }}>{STATUS[r.status]?.[0]}</span></td></tr>; })}
+    </tbody></table></div>}
+    {cur && <Detail d={d} r={cur} lines={by[cur.id] || []} onClose={() => setOpen(null)} />}
+  </>;
+}
+
+// ---------- one request: pricing (approvers), PDF and sharing ----------
+function Detail({ d, r, lines, onClose }) {
+  const [ask, dialog] = useConfirm();
+  const prices = useMemo(() => Object.fromEntries(d.prices.rows.filter((p) => p.request_id === r.id).map((p) => [p.line_id, p])), [d.prices.rows, r.id]);
+  const events = d.events.rows.filter((e) => e.request_id === r.id);
+  const [draft, setDraft] = useState({}); const [busy, setBusy] = useState(false); const [valid, setValid] = useState(r.valid_days || 15);
+  const company = d.companies.rows.find((c) => c.id === r.company_id);
+  const pricing = d.isApprover && r.status === "requested";
+  const done = async (p) => { setBusy(true); await p; setBusy(false); d.reloadAll(); };
+  const approve = async () => {
+    const map = {}; for (const l of lines) map[l.id] = { price: draft[l.id]?.price, cost_pc: draft[l.id]?.cost, note: draft[l.id]?.note };
+    const low = lines.filter((l) => { const c = draft[l.id]?.cost, p = Number(draft[l.id]?.price); return c && p && p < c * (1 + MIN_MARKUP / 100); });
+    if (low.length && !(await ask({ title: "Price below BOM cost + 40%", body: low.map((l) => l.product_name).join(", ") + " — priced below BOM cost plus 40%. Approve anyway?", okText: "Approve anyway" }))) return;
+    const res = await rpc("zq_approve", { p_request: r.id, p_prices: map, p_valid_days: Number(valid) || 15 });
+    if (res.data) { toast(`Approved as ${res.data}`); d.reloadAll(); }
+  };
+  const status = async (s, reason) => done(rpc("zq_set_status", { p_request: r.id, p_status: s, p_reason: reason || null }).then((x) => { if (!x.error) toast("Saved"); }));
+  const lost = async () => { const why = window.prompt("Why was this quote lost? (price, competitor, no reply, product not needed, other)"); if (why && why.trim()) status("lost", why.trim()); };
+  const pdfLines = lines.map((l) => ({ ...l, price: prices[l.id]?.price }));
+  const printed = r.include_printed;
+  const pdf = () => downloadQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) });
+  return <Modal wide title={`${r.quote_no || "Quote request"} · ${r.customer_name}`} onClose={onClose} actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
+    {dialog}
+    <div className="small-muted" style={{ marginBottom: 8 }}>{STATUS[r.status]?.[0]} · asked by {r.created_by_name} on {dmy(r.created_at)} · {company?.name || "No company chosen"}{r.approved_by ? ` · approved by ${r.approved_by}` : ""}</div>
+    <div style={{ fontSize: 14, marginBottom: 8 }}>{[r.contact_person, r.company_line, r.city, r.state, r.country].filter(Boolean).join(" · ")}{r.email ? ` · ${r.email}` : ""}{r.phone ? ` · ${r.phone}` : ""}</div>
+    {lines.map((l) => <LineCard key={l.id} d={d} r={r} l={l} pricing={pricing} price={prices[l.id]} draft={draft[l.id] || {}} setDraft={(v) => setDraft((x) => ({ ...x, [l.id]: { ...x[l.id], ...v } }))} printed={printed} />)}
+    {r.note_text && <p style={{ whiteSpace: "pre-wrap", fontSize: 13 }}><b>Note on the quote:</b> {r.note_text}</p>}
+    {r.remarks && <p style={{ fontSize: 13 }}><b>Internal remarks:</b> {r.remarks}</p>}
+    <details style={{ marginBottom: 8 }}><summary>Terms on this quote ({(r.terms || []).length})</summary><ol style={{ fontSize: 12.5 }}>{(r.terms || []).map((t, i) => <li key={i}>{t}</li>)}</ol></details>
+    {pricing && <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", margin: "10px 0" }}>
+      <label>Valid for <input className="inp" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label>
+      <button className="btn-primary" disabled={busy} onClick={approve}>Approve prices and give the quote its number</button>
+      <button className="btn-ghost" disabled={busy} onClick={() => status("cancelled", "Cancelled by approver")}>Cancel request</button></div>}
+    {!d.isApprover && r.status === "requested" && <div className="small-muted" style={{ margin: "8px 0" }}>Waiting for the price to be approved.</div>}
+    {r.status !== "requested" && r.status !== "cancelled" && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
+      <button className="btn-primary" onClick={pdf}>Download PDF</button>
+      {r.status === "approved" && <button className="btn-ghost" disabled={busy} onClick={() => status("sent")}>Mark as shared with the party</button>}
+      {["approved", "sent"].includes(r.status) && <><button className="btn-ghost" disabled={busy} onClick={() => status("accepted")}>Party accepted</button><button className="btn-ghost" disabled={busy} onClick={lost}>Lost</button><button className="btn-ghost" disabled={busy} onClick={() => status("expired")}>Expired</button></>}
+    </div>}
+    {r.outcome_reason && <div className="small-muted">Reason: {r.outcome_reason}</div>}
+    {r.status === "requested" && r.created_by === d.me.id && <button className="btn-ghost sm" disabled={busy} onClick={() => status("cancelled", "Cancelled by the person who asked")}>Cancel my request</button>}
+    {events.length > 0 && <div className="small-muted" style={{ marginTop: 8 }}>{events.map((e) => `${dmy(e.at)} ${e.kind} (${e.by_name || ""})`).join(" · ")}</div>}
+  </Modal>;
+}
+
+function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
+  const costRow = d.costs.find((c) => c.code === l.formula_code);
+  const lc = pricing ? lineCost(costRow, l.packaging, d.rates, printed) : null;
+  const zohoIds = useMemo(() => [r.contact_id, ...d.contacts.filter((c) => r.party_id && c.party_id === r.party_id).map((c) => c.zoho_id)].filter(Boolean), [r, d.contacts]);
+  const ep = useMemo(() => pricing ? earlierPrices(d.history, l.product_name, zohoIds) : { mine: [], all: [] }, [pricing, d.history, l.product_name, zohoIds]);
+  const cost = draft.includeBox ? lc?.totalWithBox : lc?.total;
+  const entered = Number(draft.price) || 0;
+  const low = cost && entered && entered < cost * (1 + MIN_MARKUP / 100);
+  return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+      <div><b>{l.product_name}</b> <span className="small-muted">{l.pack_size} · {Number(l.qty || 0).toLocaleString("en-IN")} {l.unit}{l.approval_no ? ` · ${l.approval_no}` : ""}{l.formula_code ? ` · formula ${l.formula_code}` : ""}</span>
+        {!l.formula_code && pricing && <div style={{ color: "#b45309", fontSize: 13 }}>No formula linked in the BOM. Create it in the BOM app (Approved or Proposed), then refresh the BOM sync.</div>}</div>
+      {price && <b>{inr(price.price)} per piece</b>}
+    </div>
+    <div className="small-muted" style={{ fontSize: 12.5 }}>Packaging: {(l.packaging || []).map((p) => `${p.name}${isPrinted(p.category) ? (printed ? " (printed, included)" : " (printed, left out)") : ""}`).join("; ") || "none chosen"}</div>
+    {pricing && <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "minmax(240px,1fr) minmax(240px,1fr)", gap: 14 }}>
+      <div>
+        <b style={{ fontSize: 13 }}>BOM cost per piece</b>
+        {!lc ? <div className="small-muted">No BOM cost for this product yet. {l.formula_code ? "Refresh the BOM sync after the BOM app update." : ""} You can still type a price.</div> : <table className="tbl" style={{ fontSize: 13 }}><tbody>
+          <tr><td>Materials</td><td style={{ textAlign: "right" }}>{money(lc.parts.rm)}</td></tr>
+          <tr><td>Unprinted packaging</td><td style={{ textAlign: "right" }}>{money(lc.parts.unprinted)}</td></tr>
+          {printed && <tr><td>Printed packaging</td><td style={{ textAlign: "right" }}>{money(lc.parts.printed)}</td></tr>}
+          <tr><td>Processing</td><td style={{ textAlign: "right" }}>{money(lc.parts.processing)}</td></tr>
+          <tr><td>Wastage ({lc.wastePct}%)</td><td style={{ textAlign: "right" }}>{money(lc.parts.waste)}</td></tr>
+          <tr><td><b>BOM cost</b></td><td style={{ textAlign: "right" }}><b>{money(lc.total)}</b></td></tr>
+          <tr style={{ color: "#64748b" }}><td><label><input type="checkbox" checked={!!draft.includeBox} onChange={(e) => setDraft({ includeBox: e.target.checked })} /> Box items (separate)</label></td><td style={{ textAlign: "right" }}>{money(lc.parts.box)}</td></tr>
+          {draft.includeBox && <tr><td><b>Cost with box items</b></td><td style={{ textAlign: "right" }}><b>{money(lc.totalWithBox)}</b></td></tr>}
+        </tbody></table>}
+        {lc?.missing?.length > 0 && <div style={{ color: "#b45309", fontSize: 12.5 }}>No rate for: {lc.missing.join(", ")}. Cost is understated.</div>}
+        {lc && <div style={{ marginTop: 6, fontSize: 13 }}>Add <input className="inp" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pct ?? ""} onChange={(e) => setDraft({ pct: e.target.value })} /> % to BOM cost → <b>{draft.pct !== undefined && draft.pct !== "" ? money(cost * (1 + Number(draft.pct) / 100)) : "—"}</b> {draft.pct !== undefined && draft.pct !== "" && <button className="btn-ghost sm" onClick={() => setDraft({ price: (Math.round(cost * (1 + Number(draft.pct) / 100) * 100) / 100).toFixed(2), cost })}>Use this price</button>}</div>}
+      </div>
+      <div>
+        <b style={{ fontSize: 13 }}>Earlier prices for “{l.product_name}”</b>
+        {!ep.all.length ? <div className="small-muted">No earlier quote found for this name.</div> : <div style={{ fontSize: 12.5 }}>
+          <div><u>To this customer</u>: {ep.mine.length ? ep.mine.slice(0, 4).map((x) => `${money(x.price)} (${dmy(x.date)})`).join(", ") : "none"}</div>
+          <div><u>To others</u>: {ep.all.slice(0, 6).map((x) => `${money(x.price)}${x.qty ? ` ×${x.qty.toLocaleString("en-IN")}` : ""} (${dmy(x.date)})`).join(", ")}</div>
+          <div className="small-muted">{ep.all.length} earlier quotes · lowest {money(Math.min(...ep.all.map((x) => x.price)))} · highest {money(Math.max(...ep.all.map((x) => x.price)))}</div></div>}
+        <div style={{ marginTop: 8 }}><label>Final price per piece (INR) <input className="inp" style={{ width: 110 }} type="number" step="0.01" min="0" value={draft.price ?? ""} onChange={(e) => setDraft({ price: e.target.value, cost })} /></label></div>
+        {low && <div style={{ color: "#b45309", fontSize: 12.5 }}>Below BOM cost + {MIN_MARKUP}% ({money(cost * (1 + MIN_MARKUP / 100))}). You can still approve.</div>}
+        {cost && entered > 0 && <div className="small-muted" style={{ fontSize: 12.5 }}>{(((entered - cost) / cost) * 100).toFixed(1)}% above BOM cost · margin on price {(((entered - cost) / entered) * 100).toFixed(1)}%</div>}
+      </div>
+    </div>}
+  </div>;
+}
+
+// ---------- new quote request (preparers and approvers) ----------
+export function NewQuote({ d, onDone }) {
+  const empty = () => ({ product_name: "", approval_no: "", formula_code: "", description: "", pack_size: "", qty: "", packaging: [] });
+  const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", customer_name: "", contact_person: "", company_line: "", city: "", state: "", country: "India", email: "", phone: "", party_id: "", contact_id: "", include_printed: false, remarks: "", note_id: d.terms.rows.find((t) => t.kind === "note" && t.default_on)?.id || "" });
+  const [lines, setLines] = useState([empty()]); const [picked, setPicked] = useState(null); const [busy, setBusy] = useState(false);
+  const terms = d.terms.rows.filter((t) => t.kind === "term" && t.is_active).sort((a, b) => a.sort - b.sort);
+  const [sel, setSel] = useState(() => terms.filter((t) => t.default_on).map((t) => t.id));
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  const setLine = (i, v) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, ...v } : l));
+  const pickContact = (c) => setF((x) => ({ ...x, contact_id: c.zoho_id, party_id: c.party_id || "", customer_name: c.company_name || c.display_name, contact_person: c.display_name, company_line: c.company_name || "", city: c.city || "", state: c.state || "", country: c.country || "India", email: c.email || "", phone: c.phone || "" }));
+  const toggleTerm = (t) => setSel((s) => { const on = s.includes(t.id); let n = on ? s.filter((x) => x !== t.id) : [...s, t.id]; if (!on && t.grp) n = n.filter((id) => id === t.id || terms.find((y) => y.id === id)?.grp !== t.grp); return n; });
+  const setPrinted = (v) => {
+    set("include_printed", v);
+    const grp = terms.filter((t) => t.grp === "printed"); const want = grp.find((t) => v ? /^Printed packaging included/i.test(t.label) : /^Printed packaging not included/i.test(t.label));
+    if (want) setSel((s) => [...s.filter((id) => !grp.some((g) => g.id === id)), want.id]);
+    const note = d.terms.rows.find((t) => t.kind === "note" && (v ? /^Printed packaging included/i.test(t.label) : /^Printed packaging not included/i.test(t.label))); if (note) set("note_id", note.id);
+  };
+  const save = async () => {
+    if (!f.customer_name.trim()) return toast("Please enter the customer.", "err");
+    const bad = lines.findIndex((l) => !l.product_name.trim() || !Number(l.qty)); if (bad >= 0) return toast(`Line ${bad + 1}: product and quantity are needed.`, "err");
+    setBusy(true);
+    const note = d.terms.rows.find((t) => t.id === f.note_id);
+    const body = { company_id: f.company_id || null, party_id: f.party_id || null, contact_id: f.contact_id || null, customer_name: f.customer_name.trim(), contact_person: f.contact_person || null, company_line: f.company_line || null, city: f.city || null, state: f.state || null, country: f.country || null, email: f.email || null, phone: f.phone || null,
+      include_printed: f.include_printed, note_id: f.note_id || null, note_text: note?.body || null, terms: termsFor(terms, f.include_printed, sel), remarks: f.remarks || null };
+    const { data, error } = await supabase.from("zq_requests").insert(body).select("id").single();
+    if (error) { setBusy(false); return toast(error.message, "err"); }
+    const ins = await supabase.from("zq_request_lines").insert(lines.map((l, i) => ({ request_id: data.id, line_no: i + 1, approval_no: l.approval_no || null, formula_code: l.formula_code || null, product_name: l.product_name.trim(), description: l.description || null, pack_size: l.pack_size || null, qty: Number(l.qty), packaging: l.packaging })));
+    setBusy(false); if (ins.error) return toast(ins.error.message, "err");
+    toast("Sent to the approver for price"); d.reloadAll(); onDone();
+  };
+  return <div style={{ maxWidth: 920 }}>
+    <p className="small-muted">Fill in who the quote is for and what is needed. The price is set by the approver; you will not see the BOM cost.</p>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
+      <Field label="Quote from"><select className="inp" value={f.company_id} onChange={(e) => set("company_id", e.target.value)}>{d.companies.rows.filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+      <Field label="Find the customer (from Zoho history)"><ContactPicker contacts={d.contacts} onPick={pickContact} /></Field>
+      <Field label="Customer / company *"><input className="inp" value={f.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
+      <Field label="Contact person (“To,”)"><input className="inp" value={f.contact_person} onChange={(e) => set("contact_person", e.target.value)} /></Field>
+      <Field label="Company line (e.g. M/s …)"><input className="inp" value={f.company_line} onChange={(e) => set("company_line", e.target.value)} /></Field>
+      <Field label="City"><input className="inp" value={f.city} onChange={(e) => set("city", e.target.value)} /></Field>
+      <Field label="State"><input className="inp" value={f.state} onChange={(e) => set("state", e.target.value)} /></Field>
+      <Field label="Country"><input className="inp" value={f.country} onChange={(e) => set("country", e.target.value)} /></Field>
+      <Field label="Email"><input className="inp" value={f.email} onChange={(e) => set("email", e.target.value)} /></Field>
+      <Field label="Phone"><input className="inp" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
+    </div>
+    <h4 style={{ margin: "16px 0 6px" }}>Products</h4>
+    {lines.map((l, i) => <LineForm key={i} d={d} l={l} n={i + 1} set={(v) => setLine(i, v)} remove={lines.length > 1 ? () => setLines((ls) => ls.filter((_, j) => j !== i)) : null} printed={f.include_printed} />)}
+    <button className="btn-ghost" onClick={() => setLines((ls) => [...ls, empty()])}>＋ Add another product</button>
+    <h4 style={{ margin: "16px 0 6px" }}>Packaging and terms</h4>
+    <label style={{ display: "block", marginBottom: 6 }}><input type="checkbox" checked={f.include_printed} onChange={(e) => setPrinted(e.target.checked)} /> Exception: include the <b>printed</b> packaging (cartons, labels) in this quote’s price</label>
+    <Field label="Note under the table"><select className="inp" value={f.note_id} onChange={(e) => set("note_id", e.target.value)}><option value="">No note</option>{d.terms.rows.filter((t) => t.kind === "note").sort((a, b) => a.sort - b.sort).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></Field>
+    <details><summary>Terms &amp; Conditions printed ({sel.length} chosen)</summary>{terms.map((t) => <label key={t.id} style={{ display: "block", fontSize: 13, margin: "3px 0" }}><input type="checkbox" checked={sel.includes(t.id)} onChange={() => toggleTerm(t)} /> {t.label}<small className="small-muted"> — {t.body.slice(0, 90)}…</small></label>)}</details>
+    <Field label="Remarks for the approver (not on the quote)"><textarea className="inp" rows="2" value={f.remarks} onChange={(e) => set("remarks", e.target.value)} /></Field>
+    <button className="btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Send to approver for price"}</button>
+  </div>;
+}
+
+function ContactPicker({ contacts, onPick }) {
+  const [q, setQ] = useState(""); const hits = q.length < 2 ? [] : contacts.filter((c) => `${c.display_name} ${c.company_name || ""} ${c.email || ""} ${c.phone || ""}`.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
+  return <div style={{ position: "relative" }}><input className="inp" placeholder="Type a name, company, email or phone…" value={q} onChange={(e) => setQ(e.target.value)} />
+    {hits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 240, overflow: "auto" }}>
+      {hits.map((c) => <div key={c.zoho_id} style={{ padding: "6px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => { onPick(c); setQ(""); }}><b>{c.display_name}</b>{c.company_name ? ` · ${c.company_name}` : ""}<small className="small-muted"> {c.city || ""} {c.party_id ? "· existing party" : ""}</small></div>)}</div>}</div>;
+}
+
+function LineForm({ d, l, n, set, remove, printed }) {
+  const [aq, setAq] = useState(""); const [pq, setPq] = useState(""); const [fq, setFq] = useState("");
+  const cat = d.catalog || { approvals: [], formulas: [], packing: [] };
+  const fByCode = useMemo(() => Object.fromEntries(cat.formulas.map((x) => [x.code, x])), [cat.formulas]);
+  const pById = useMemo(() => Object.fromEntries(cat.packing.map((x) => [x.id, x])), [cat.packing]);
+  const apHits = aq.length < 2 ? [] : cat.approvals.filter((a) => `${a.no} ${a.cosmetic || ""} ${a.products || ""}`.toLowerCase().includes(aq.toLowerCase())).slice(0, 8);
+  const fHits = fq.length < 2 ? [] : cat.formulas.filter((x) => `${x.code} ${x.name} ${x.brand || ""}`.toLowerCase().includes(fq.toLowerCase())).slice(0, 8);
+  const pHits = pq.length < 2 ? [] : cat.packing.filter((x) => `${x.name} ${x.category || ""}`.toLowerCase().includes(pq.toLowerCase())).slice(0, 8);
+  const packFrom = (code) => { const fm = fByCode[code]; const pcs = Number(fm?.pcs) || 1; return (fm?.pack || []).map((p) => ({ id: p.id, name: pById[p.id]?.name || p.id, category: pById[p.id]?.category || "", qty_pc: Math.round((p.qty / pcs) * 10000) / 10000 })); };
+  const useApproval = (a) => { set({ approval_no: a.no, formula_code: a.formula || "", product_name: l.product_name || a.cosmetic || a.products || "", description: a.ingredients || l.description, packaging: a.formula ? packFrom(a.formula) : l.packaging }); setAq(""); };
+  const useFormula = (x) => { set({ formula_code: x.code, product_name: l.product_name || x.name, packaging: packFrom(x.code) }); setFq(""); };
+  const ap = cat.approvals.find((a) => a.no === l.approval_no);
+  return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
+    <div style={{ display: "flex", justifyContent: "space-between" }}><b>Product {n}</b>{remove && <button className="btn-ghost sm" onClick={remove}>Remove</button>}</div>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 10 }}>
+      <Field label="Approval number (search)"><div style={{ position: "relative" }}><input className="inp" placeholder={l.approval_no || "Type approval no. or product…"} value={aq} onChange={(e) => setAq(e.target.value)} />
+        {apHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{apHits.map((a) => <div key={a.no} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => useApproval(a)}><b>{a.no}</b> {a.cosmetic || a.products} {!a.formula && <small style={{ color: "#b45309" }}> · no formula in BOM</small>}</div>)}</div>}</div>
+        {l.approval_no && <small className="small-muted">{l.approval_no}{ap && !ap.formula ? " — no formula in the BOM. Create it in the BOM app (Approved), then the price can be worked out." : ""}</small>}</Field>
+      <Field label="Or pick a formula (for Proposed / Velite products)"><div style={{ position: "relative" }}><input className="inp" placeholder={l.formula_code || "Type formula name or code…"} value={fq} onChange={(e) => setFq(e.target.value)} />
+        {fHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{fHits.map((x) => <div key={x.code} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => useFormula(x)}><b>{x.code}</b> {x.name}</div>)}</div>}</div></Field>
+      <Field label="Product name on the quote *"><input className="inp" value={l.product_name} onChange={(e) => set({ product_name: e.target.value })} /></Field>
+      <Field label="Pack size"><input className="inp" value={l.pack_size} onChange={(e) => set({ pack_size: e.target.value })} placeholder="e.g. 50g, 100ml" /></Field>
+      <Field label="Quantity (pcs) *"><input className="inp" type="number" min="1" value={l.qty} onChange={(e) => set({ qty: e.target.value })} /></Field>
+    </div>
+    <Field label="Ingredients / description (printed in grey under the name)"><textarea className="inp" rows="2" value={l.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+    <div><b style={{ fontSize: 13 }}>Packaging used for this quote</b>
+      {(l.packaging || []).map((p, i) => <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, margin: "3px 0" }}><span style={{ flex: 1 }}>{p.name} <small className="small-muted">{p.category}{isPrinted(p.category) ? (printed ? " · printed, included" : " · printed, left out of the price") : ""}</small></span>
+        <input className="inp" style={{ width: 70 }} type="number" step="0.01" value={p.qty_pc} onChange={(e) => set({ packaging: l.packaging.map((x, j) => j === i ? { ...x, qty_pc: e.target.value } : x) })} title="Quantity per piece" /><button className="btn-ghost sm" onClick={() => set({ packaging: l.packaging.filter((_, j) => j !== i) })}>×</button></div>)}
+      <div style={{ position: "relative", maxWidth: 360 }}><input className="inp" placeholder="Change or add packaging: type a bottle, tube, jar, pump…" value={pq} onChange={(e) => setPq(e.target.value)} />
+        {pHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{pHits.map((x) => <div key={x.id} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => { set({ packaging: [...(l.packaging || []), { id: x.id, name: x.name, category: x.category || "", qty_pc: 1 }] }); setPq(""); }}>{x.name} <small className="small-muted">{x.category}</small></div>)}</div>}</div>
+    </div>
+  </div>;
+}
+
+// ---------- settings: company details and terms ----------
+export function QuoteSettings({ d }) {
+  const [edit, setEdit] = useState(null);
+  const saveCo = async () => { const b = { name: edit.name.trim(), address: edit.address || null, gstin: edit.gstin || null, is_active: edit.is_active !== false }; if (!b.name) return toast("Company name is needed", "err");
+    const q = edit.id ? supabase.from("zq_companies").update(b).eq("id", edit.id) : supabase.from("zq_companies").insert({ ...b, sort: d.companies.rows.length + 1 }); const { error } = await q; if (error) return toast(error.message, "err"); toast("Saved"); setEdit(null); d.companies.reload(); };
+  const toggleTerm = async (t, field) => { const { error } = await supabase.from("zq_terms").update({ [field]: !t[field] }).eq("id", t.id); if (error) toast(error.message, "err"); else d.terms.reload(); };
+  return <div style={{ maxWidth: 820 }}>
+    <h4>Companies that issue quotes</h4>
+    <table className="tbl"><thead><tr><th>Name</th><th>Address</th><th>GSTIN</th><th /></tr></thead><tbody>{d.companies.rows.map((c) => <tr key={c.id}><td>{c.name}{!c.is_active && <small className="small-muted"> (off)</small>}</td><td>{c.address}</td><td>{c.gstin}</td><td>{d.isOwner && <button className="btn-ghost sm" onClick={() => setEdit(c)}>Edit</button>}</td></tr>)}</tbody></table>
+    {d.isOwner && <p><button className="btn-primary sm" onClick={() => setEdit({ name: "", address: "", gstin: "" })}>＋ Add a company (e.g. Velite Pharmaceuticals)</button></p>}
+    <h4 style={{ marginTop: 18 }}>Terms &amp; Conditions and notes</h4>
+    <div className="small-muted">Tick which terms are on by default for new quotes. People preparing a quote can still change them for that quote.</div>
+    <table className="tbl"><thead><tr><th>Kind</th><th>Name</th><th>On by default</th><th>In use</th></tr></thead><tbody>{[...d.terms.rows].sort((a, b) => a.kind.localeCompare(b.kind) || a.sort - b.sort).map((t) => <tr key={t.id}><td>{t.kind === "note" ? "Note" : "Term"}</td><td>{t.label}<small className="small-muted" style={{ display: "block" }}>{t.body.slice(0, 120)}</small></td>
+      <td><input type="checkbox" disabled={!d.isApprover} checked={t.default_on} onChange={() => toggleTerm(t, "default_on")} /></td><td><input type="checkbox" disabled={!d.isApprover} checked={t.is_active} onChange={() => toggleTerm(t, "is_active")} /></td></tr>)}</tbody></table>
+    {edit && <Modal title={edit.id ? "Edit company" : "Add a company"} onClose={() => setEdit(null)} actions={<><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" onClick={saveCo}>Save</button></>}>
+      <Field label="Company name"><input className="inp" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+      <Field label="Address (as printed on the quote)"><textarea className="inp" rows="3" value={edit.address || ""} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
+      <Field label="GSTIN"><input className="inp" value={edit.gstin || ""} onChange={(e) => setEdit({ ...edit, gstin: e.target.value })} /></Field>
+      {edit.id && <label><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} /> In use</label>}
+    </Modal>}
+  </div>;
+}
