@@ -16,10 +16,11 @@ export default function QuoteInsights({ d, quotes }) {
     const toShare = R.filter((r) => r.approved_at && r.sent_at).map((r) => (new Date(r.sent_at) - new Date(r.approved_at)) / 36e5);
     const reasons = {}; for (const r of R) if (r.status === "lost") { const k = String(r.outcome_reason || "No reason").trim().toLowerCase(); reasons[k] = (reasons[k] || 0) + 1; }
     const lineOf = Object.fromEntries(d.lines.rows.map((l) => [l.id, l]));
-    const marks = d.prices.rows.filter((p) => p.cost_pc > 0 && p.price > 0).map((p) => ({ up: (p.price / p.cost_pc - 1) * 100, name: lineOf[p.line_id]?.product_name }));
+    const costOf = Object.fromEntries((d.lineCosts?.rows || []).map((c) => [c.line_id, c.cost_pc]));
+    const marks = d.prices.rows.filter((p) => costOf[p.line_id] > 0 && p.price > 0).map((p) => ({ up: (p.price / costOf[p.line_id] - 1) * 100, name: lineOf[p.line_id]?.product_name }));
     return { total: R.length, by, won, lost, exp, decided, conv: decided ? Math.round(won / decided * 100) : null, toApprove: median(toApprove), toShare: median(toShare), reasons: Object.entries(reasons).sort((a, b) => b[1] - a[1]),
       markAvg: marks.length ? marks.reduce((s, m) => s + m.up, 0) / marks.length : null, markN: marks.length, below40: marks.filter((m) => m.up < 40).length };
-  }, [R, d.prices.rows, d.lines.rows]);
+  }, [R, d.prices.rows, d.lines.rows, d.lineCosts]);
 
   const hist = useMemo(() => {
     const sent = quotes.filter((q) => q.status === "sent");

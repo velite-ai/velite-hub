@@ -70,3 +70,29 @@ export function termsFor(terms, includePrinted, picked) {
 export const inr = (n) => n == null || n === "" ? "" : "₹" + Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const money = (n) => Number(n).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const dmy = (d) => d ? String(d).slice(0, 10).split("-").reverse().join("/") : "";
+
+// "50gm", "50 g", "50G" -> "50g" ; "50ml" -> "50m": used to match the pack size of a quote line with the BOM products under an approval.
+export const packKey = (t) => { const m = String(t || "").toLowerCase().replace(/\s/g, "").match(/^([\d.]+)([a-z]?)/); return m ? `${Number(m[1])}${m[2]}` : ""; };
+
+// Purchase rates that look wrong: a rate more than 5 times the typical (median) rate of other items of the same type. Returns { purchaseKey: typicalRate }.
+export function rateOutliers(items, rates) {
+  const byType = {};
+  for (const it of items || []) { const r = num(rates?.[it.key]?.rate); if (r > 0) (byType[it.type || "?"] ||= []).push(r); }
+  const med = {}; for (const [t, a] of Object.entries(byType)) { if (a.length < 5) continue; const s = [...a].sort((x, y) => x - y), m = Math.floor(s.length / 2); med[t] = s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+  const out = {};
+  for (const it of items || []) { const r = num(rates?.[it.key]?.rate), m = med[it.type || "?"]; if (r > 0 && m > 0 && r > m * 5) out[it.key] = m; }
+  return out;
+}
+
+// What is saved with an approved price: how it was built, so it can be read back and analysed later.
+export function buildSnapshot({ qb, lc, misc, sell, formula, printed, pmMarkup, refCode }) {
+  if (!qb || !lc) return null;
+  const r4 = (n) => Math.round(num(n) * 10000) / 10000;
+  return {
+    v: 1, formula: formula || null, formula_auto: !!refCode, include_printed: !!printed, pm_markup_pct: num(pmMarkup),
+    material: r4(qb.rm), processing: r4(qb.processing), wastage_pct: qb.wastePct, wastage: r4(qb.wasteMat), margin_pct: qb.marginPct, margin: r4(qb.margin), a: r4(qb.A),
+    packing: lc.items.map((x) => ({ name: x.name, category: x.category || "", qty: x.qty, rate: x.rate, src: x.src, date: x.date || null, printed: !!x.printed, counted: !!printed || !x.printed })),
+    packing_total: r4(qb.packing), misc: (misc || []).filter((x) => num(x.amt) !== 0 || String(x.name || "").trim()).map((x) => ({ name: String(x.name || "").trim(), amt: r4(x.amt) })), misc_total: r4(qb.miscTotal),
+    total: r4(qb.total), cost_before_margin: r4(qb.costBefore), bom_sell_price: sell?.price > 0 ? num(sell.price) : null,
+  };
+}
