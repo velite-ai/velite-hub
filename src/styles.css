@@ -1308,3 +1308,24 @@ img.av-photo{border-radius:50%;object-fit:cover;display:inline-block;flex:none}
 @media (min-width:1366px){.table-wrap:has(.tp-orders-tbl){overflow-x:clip;overflow-y:visible}}
 @media (max-width:1365px){.tp-orders-tbl thead th{position:static}}
 .nx.nx-ind:has(.tp-orders-tbl){overflow:clip}
+
+/* ===== Quotes: full width on a PC, tablet and phone friendly ===== */
+.modal.modal-xl{max-width:min(1280px,96vw)}
+[data-area="quotes"] .nx-main .tbl{width:100%}
+@media(max-width:1100px){
+  [data-area="quotes"].nx{border-radius:12px}
+  [data-area="quotes"] .nx-side{padding:10px 12px;gap:4px;align-items:center}
+  [data-area="quotes"] .nx-brand{padding:0 8px 0 4px;border:0;margin:0}
+  [data-area="quotes"] .nx-sec{display:none}
+  [data-area="quotes"] .nx-side-foot{display:none}
+}
+@media(max-width:760px){
+  [data-area="quotes"] .nx-main{padding:14px 12px 22px}
+  [data-area="quotes"] .nx-top h2{font-size:21px}
+  [data-area="quotes"] .nx-link{padding:7px 10px;font-size:13px}
+  [data-area="quotes"] .nx-brand{display:none}
+  [data-area="quotes"] .nx-main .tbl{display:block;overflow-x:auto;white-space:nowrap}
+  .modal.modal-xl{padding:16px 14px;border-radius:12px}
+  .modal.modal-xl .tbl{display:block;overflow-x:auto}
+  .modal.modal-xl .modal-actions{bottom:-16px}
+}
