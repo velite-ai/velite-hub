@@ -12,18 +12,21 @@ const rpc = async (name, args) => { const { data, error } = await supabase.rpc(n
 export function Requests({ d }) {
   const [f, setF] = useState(""); const [q, setQ] = useState(""); const [open, setOpen] = useState(null);
   const by = useMemo(() => { const m = {}; for (const l of d.lines.rows) (m[l.request_id] ||= []).push(l); return m; }, [d.lines.rows]);
-  const rows = d.requests.rows.filter((r) => (!f || r.status === f) && (!q || `${r.quote_no || ""} ${r.customer_name} ${(by[r.id] || []).map((l) => l.product_name).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
-  const cnt = (k) => d.requests.rows.filter((r) => r.status === k).length;
+  const lastContact = useMemo(() => { const m = {}; for (const r of d.requests.rows) if (r.status === "sent" && r.sent_at) m[r.id] = new Date(r.sent_at).getTime(); for (const e of d.events.rows) if ((e.kind === "followup" || e.kind === "emailed") && m[e.request_id] !== undefined) m[e.request_id] = Math.max(m[e.request_id], new Date(e.at).getTime()); return m; }, [d.requests.rows, d.events.rows]);
+  const age = (t) => Math.floor((Date.now() - t) / 86400000);
+  const due = (r) => r.status === "sent" && lastContact[r.id] !== undefined && age(lastContact[r.id]) >= 2;
+  const rows = d.requests.rows.filter((r) => (!f || (f === "due" ? due(r) : r.status === f)) && (!q || `${r.quote_no || ""} ${r.customer_name} ${(by[r.id] || []).map((l) => l.product_name).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  const cnt = (k) => k === "due" ? d.requests.rows.filter(due).length : d.requests.rows.filter((r) => r.status === k).length;
   if (d.requests.loading) return <div className="loading">Loading…</div>;
   const cur = d.requests.rows.find((r) => r.id === open);
   return <>
-    <div className="nx-chips">{[["", "All", "#64748b"], ...Object.entries(STATUS).map(([k, [l, c]]) => [k, l, c])].map(([k, l, c]) => (k && !cnt(k)) ? null : <button key={k} className={f === k ? "on" : ""} style={{ "--c": c }} onClick={() => setF(f === k ? "" : k)}><i />{l}<b>{k ? cnt(k) : d.requests.rows.length}</b></button>)}</div>
+    <div className="nx-chips">{[["", "All", "#64748b"], ["due", "Follow-up due", "#ea580c"], ...Object.entries(STATUS).map(([k, [l, c]]) => [k, l, c])].map(([k, l, c]) => (k && !cnt(k)) ? null : <button key={k} className={f === k ? "on" : ""} style={{ "--c": c }} onClick={() => setF(f === k ? "" : k)}><i />{l}<b>{k ? cnt(k) : d.requests.rows.length}</b></button>)}</div>
     <div style={{ marginBottom: 10, maxWidth: 360 }}><SearchBox value={q} onChange={setQ} placeholder="Quote number, customer or product…" /></div>
     {!d.requests.rows.length ? <Empty>No quote requests yet. Use “New quote” to start one.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Quote</th><th>Asked on</th><th>Customer</th><th>Products</th><th>By</th><th>Status</th></tr></thead><tbody>
       {rows.map((r) => { const ls = by[r.id] || []; return <tr key={r.id} style={{ cursor: "pointer" }} onClick={() => setOpen(r.id)}>
         <td><b>{r.quote_no || "—"}</b></td><td>{dmy(r.created_at)}</td><td>{r.customer_name}</td>
         <td>{ls.slice(0, 2).map((l) => l.product_name).join(", ")}{ls.length > 2 ? ` +${ls.length - 2}` : ""}</td><td>{r.created_by_name}</td>
-        <td><span style={{ color: STATUS[r.status]?.[1], fontWeight: 600 }}>{STATUS[r.status]?.[0]}</span></td></tr>; })}
+        <td><span style={{ color: STATUS[r.status]?.[1], fontWeight: 600 }}>{STATUS[r.status]?.[0]}</span>{r.status === "sent" && r.sent_at && <small className="small-muted"> · {age(new Date(r.sent_at).getTime())}d ago</small>}{due(r) && <b style={{ color: "#ea580c" }}> · follow up</b>}</td></tr>; })}
     </tbody></table></div>}
     {cur && <Detail d={d} r={cur} lines={by[cur.id] || []} onClose={() => setOpen(null)} />}
   </>;
@@ -36,7 +39,8 @@ function Detail({ d, r, lines, onClose }) {
   const events = d.events.rows.filter((e) => e.request_id === r.id);
   const [draft, setDraft] = useState({}); const [busy, setBusy] = useState(false); const [valid, setValid] = useState(r.valid_days || 15);
   const company = d.companies.rows.find((c) => c.id === r.company_id);
-  const [mails, setMails] = useState([]); const [mailOpen, setMailOpen] = useState(false);
+  const [mails, setMails] = useState([]); const [mailOpen, setMailOpen] = useState(false); const [follow, setFollow] = useState(false);
+  const noteFollowup = async () => { const note = window.prompt("What did you do? (e.g. called, messaged on WhatsApp) and what did the party say?"); if (note && note.trim()) done(rpc("zq_followup_done", { p_request: r.id, p_note: note.trim() }).then((x) => { if (!x.error) toast("Follow-up noted"); })); };
   const loadMails = useCallback(async () => { const { data } = await supabase.from("zq_mails").select("id, to_addrs, status, error, attachments, sent_by_name, sent_at").eq("request_id", r.id).order("sent_at", { ascending: false }); setMails(data || []); }, [r.id]);
   useEffect(() => { if (r.status !== "requested") loadMails(); }, [loadMails, r.status]);
   const pricing = d.isApprover && r.status === "requested";
@@ -68,12 +72,13 @@ function Detail({ d, r, lines, onClose }) {
     {!d.isApprover && r.status === "requested" && <div className="small-muted" style={{ margin: "8px 0" }}>Waiting for the price to be approved.</div>}
     {r.status !== "requested" && r.status !== "cancelled" && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
       <button className="btn-primary" onClick={pdf}>Download PDF</button>
-      {["approved", "sent"].includes(r.status) && <button className="btn-primary" onClick={() => setMailOpen(true)}>✉ Email to the party…</button>}
+      {["approved", "sent"].includes(r.status) && <button className="btn-primary" onClick={() => { setFollow(false); setMailOpen(true); }}>✉ Email to the party…</button>}
+      {r.status === "sent" && <><button className="btn-ghost" onClick={() => { setFollow(true); setMailOpen(true); }}>✉ Send a reminder to the party…</button><button className="btn-ghost" disabled={busy} onClick={noteFollowup}>📝 I followed up (note it)</button></>}
       {r.status === "approved" && <button className="btn-ghost" disabled={busy} onClick={() => status("sent")}>Mark as shared (sent another way)</button>}
       {["approved", "sent"].includes(r.status) && <><button className="btn-ghost" disabled={busy} onClick={() => status("accepted")}>Party accepted</button><button className="btn-ghost" disabled={busy} onClick={lost}>Lost</button><button className="btn-ghost" disabled={busy} onClick={() => status("expired")}>Expired</button></>}
     </div>}
     {mails.length > 0 && <div style={{ margin: "6px 0" }}>{mails.map((m) => <div key={m.id} className="small-muted" title={m.error || ""}>{m.status === "sent" ? "✔" : "✖"} {dmy(m.sent_at)} · {m.sent_by_name || "—"} · emailed to {m.to_addrs.join(", ")} · {(m.attachments || []).join(", ")}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
-    {mailOpen && <MailQuote r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent")} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
+    {mailOpen && <MailQuote followup={follow} r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent")} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
     {r.outcome_reason && <div className="small-muted">Reason: {r.outcome_reason}</div>}
     {r.status === "requested" && r.created_by === d.me.id && <button className="btn-ghost sm" disabled={busy} onClick={() => status("cancelled", "Cancelled by the person who asked")}>Cancel my request</button>}
     {events.length > 0 && <div className="small-muted" style={{ marginTop: 8 }}>{events.map((e) => `${dmy(e.at)} ${e.kind} (${e.by_name || ""})`).join(" · ")}</div>}
@@ -251,12 +256,12 @@ const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
 const parseMails = (s) => { const p = String(s || "").split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean); return { list: [...new Set(p.filter((x) => EMAIL_RE.test(x)))], bad: p.filter((x) => !EMAIL_RE.test(x)) }; };
 
 // Email the approved quote: the PDF is made here, and packaging pictures can be added. Nothing is sent until Send is pressed.
-function MailQuote({ r, company, makePdf, already, onClose, onDone, onFail }) {
+function MailQuote({ r, company, makePdf, already, followup, onClose, onDone, onFail }) {
   const [ask, dialog] = useConfirm();
   const cname = company?.name || "Velite";
   const [to, setTo] = useState(r.email || ""); const [cc, setCc] = useState("");
-  const [subject, setSubject] = useState(`Quotation ${r.quote_no} from ${cname}`);
-  const [body, setBody] = useState(`Dear ${r.contact_person || "Sir / Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${r.quote_no}${r.valid_days ? `, valid for ${r.valid_days} days` : ""}.\n\nKindly go through the rates and terms. Please write to us if you need any change.\n\nRegards,\n${cname}`);
+  const [subject, setSubject] = useState(followup ? `Following up: Quotation ${r.quote_no} from ${cname}` : `Quotation ${r.quote_no} from ${cname}`);
+  const [body, setBody] = useState(followup ? `Dear ${r.contact_person || "Sir / Madam"},\n\nWe shared our quotation ${r.quote_no} with you${r.sent_at ? ` on ${dmy(r.sent_at)}` : ""}. We would like to know if you have had a chance to look at it and whether you need any clarification or change.\n\nThe quote is attached again for your convenience.\n\nRegards,\n${cname}` : `Dear ${r.contact_person || "Sir / Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${r.quote_no}${r.valid_days ? `, valid for ${r.valid_days} days` : ""}.\n\nKindly go through the rates and terms. Please write to us if you need any change.\n\nRegards,\n${cname}`);
   const [files, setFiles] = useState([]); const [busy, setBusy] = useState(false);
   const wantsImage = /image/i.test(r.note_text || "");
   const pick = (e) => { const f = [...e.target.files]; e.target.value = ""; setFiles((x) => [...x, ...f].slice(0, 5)); };
@@ -276,7 +281,7 @@ function MailQuote({ r, company, makePdf, already, onClose, onDone, onFail }) {
       toast("Quote emailed"); onDone();
     } catch (e) { toast(e.message || "Could not send", "err"); setBusy(false); }
   };
-  return <Modal wide title={`Email ${r.quote_no} · ${r.customer_name}`} onClose={onClose}
+  return <Modal wide title={`${followup ? "Reminder for" : "Email"} ${r.quote_no} · ${r.customer_name}`} onClose={onClose}
     actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={send} disabled={busy}>{busy ? "Sending…" : "✉ Send"}</button></>}>
     {dialog}
     <div className="small-muted" style={{ marginBottom: 8 }}>This is what the party will receive, with the quote PDF attached. Nothing is sent until you press Send. It leaves from thirdparty@velite.in; replies come back there.</div>
