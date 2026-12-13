@@ -7,6 +7,7 @@ import TpWaInbox, { useWaMessages } from "../components/TpWaInbox";
 import { Parties, Products, Commercials, Approvals, EqProducts, VeliteProducts, PackingMaterials } from "./TpMasters";
 import Analytics from "./TpAnalytics";
 import TpBom from "./TpBom";
+import TpQuotes from "../components/TpQuotes";
 import { ReadinessProvider } from "../lib/readiness";
 
 // Read-only planning view for the people an owner ticked in Admin: only the reports they need, nothing else of the Third-Party module
@@ -38,8 +39,8 @@ export default function ThirdParty() {
   const wa = useWaMessages(); const waNew = wa.rows.filter((m) => m.direction === "in" && !m.read_at).length;
   const d = dashboardOf(tpoOrders.rows.filter((o) => !o.deleted_at), todayISO());
   const on = (r) => r.rows.filter((x) => x.is_active).length;
-  const NAV = [["dashboard", "🏠", "Dashboard"], ["orders", "📋", "Orders", d.open.length], ["replies", "💬", "Party replies", waNew || null], ["dispatch", "🚚", "Awaiting dispatch", tpoOrders.rows.filter((o) => !o.deleted_at && isAwaitingDispatch(o)).length], ["_m", "Masters"], ["parties", "🤝", "Parties", on(tpoParties)], ["products", "🧴", "Products", on(tpoProducts)], ["eq", "🔁", "Eq. Products", on(tpoEqProducts)], ["velite", "🏭", "Velite Products", on(tpoVeliteProducts)], ["commercials", "💰", "Agreed rates", on(tpoCommercials)], ["approvals", "📑", "Approvals", on(tpoApprovals)], ["packmat", "📦", "Packing Materials", on(tpoPackingMaterials)], ["_r", "Reports"], ["bom", "🧪", "Raw material needed"], ["analytics", "📊", "Analytics"]];
-  const SUB = { dashboard: "Overview of your orders and packing status", orders: "Orders still being planned, with their batch and packing status", replies: "WhatsApp messages from parties, and what was sent to them", dispatch: "Production is done. Enter the dispatch details here to close each order", parties: "The third-party parties", products: "Their products", eq: "Equivalent (Eq.) products an order can be matched to", velite: "Velite's own products", packmat: "Packing materials you buy and their stock", commercials: "Rates agreed with each party", approvals: "Retention approvals", bom: "Exact raw and packing material for the pending orders, from the BOM formulas", analytics: "Categories, packing shortage, approvals and quiet parties" };
+  const NAV = [["dashboard", "🏠", "Dashboard"], ["orders", "📋", "Orders", d.open.length], ["replies", "💬", "Party replies", waNew || null], ["dispatch", "🚚", "Awaiting dispatch", tpoOrders.rows.filter((o) => !o.deleted_at && isAwaitingDispatch(o)).length], ["_m", "Masters"], ["parties", "🤝", "Parties", on(tpoParties)], ["products", "🧴", "Products", on(tpoProducts)], ["eq", "🔁", "Eq. Products", on(tpoEqProducts)], ["velite", "🏭", "Velite Products", on(tpoVeliteProducts)], ["commercials", "💰", "Agreed rates", on(tpoCommercials)], ["approvals", "📑", "Approvals", on(tpoApprovals)], ["packmat", "📦", "Packing Materials", on(tpoPackingMaterials)], ["quotes", "📑", "Quotes"], ["_r", "Reports"], ["bom", "🧪", "Raw material needed"], ["analytics", "📊", "Analytics"]];
+  const SUB = { dashboard: "Overview of your orders and packing status", orders: "Orders still being planned, with their batch and packing status", quotes: "Quotes made in Zoho Invoice, their customers and items, linked to your parties", replies: "WhatsApp messages from parties, and what was sent to them", dispatch: "Production is done. Enter the dispatch details here to close each order", parties: "The third-party parties", products: "Their products", eq: "Equivalent (Eq.) products an order can be matched to", velite: "Velite's own products", packmat: "Packing materials you buy and their stock", commercials: "Rates agreed with each party", approvals: "Retention approvals", bom: "Exact raw and packing material for the pending orders, from the BOM formulas", analytics: "Categories, packing shortage, approvals and quiet parties" };
   const goOrders = (filter) => { setPreset(filter); setView("orders"); setOpenId(null); };
   const go = (k) => { setView(k); setPreset(null); setOpenId(null); setBomFocus(null); };
   return (
@@ -57,6 +58,7 @@ export default function ThirdParty() {
           : view === "dashboard" ? <Dashboard openOrder={(o) => { setView("orders"); setOpenId(o.id); }} goOrders={goOrders} goBom={(q) => { setBomFocus({ tab: "match", q, n: Date.now() }); setView("bom"); setPreset(null); setOpenId(null); }} />
           : view === "orders" ? <Orders preset={preset} setPreset={setPreset} openId={openId} setOpenId={setOpenId} />
           : view === "replies" ? <TpWaInbox msgs={wa} />
+          : view === "quotes" ? <TpQuotes />
           : view === "dispatch" ? <Orders dispatchOnly preset={null} setPreset={setPreset} openId={openId} setOpenId={setOpenId} />
           : view === "bom" ? <TpBom focus={bomFocus} openOrder={(id) => { setView("orders"); setOpenId(id); }} />
           : view === "analytics" ? <Analytics openOrder={(o) => { setView("orders"); setPreset(null); setOpenId(o.id); }} />
