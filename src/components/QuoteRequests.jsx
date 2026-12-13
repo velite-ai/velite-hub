@@ -90,11 +90,18 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   // A request made without a formula (or with the wrong one): the approver can choose it here, for this pricing.
   const [fq, setFq] = useState("");
   const cat = d.catalog || { approvals: [], formulas: [], packing: [] };
-  const fcode = draft.formula || l.formula_code;
-  const lpack = draft.packaging || l.packaging;
   const apx = cat.approvals.find((a) => a.no === l.approval_no);
+  const tagged = apx?.tagged || [];
+  // Several formulas under one approval: the comparison table below lists them all. The cost box needs one of them for the raw material cost,
+  // so the one with the same pack size as the quote line is used (else the first), and the packing is picked from Purchase.
+  const packKey = (t) => { const m = String(t || "").toLowerCase().replace(/\s/g, "").match(/^([\d.]+)([a-z]?)/); return m ? `${Number(m[1])}${m[2]}` : ""; };
+  const refCode = useMemo(() => { if (l.formula_code || tagged.length < 2 || !pricing) return ""; const want = packKey(l.pack_size); const ok = tagged.filter((t) => d.costs.some((c) => c.code === t.code)); return (ok.find((t) => want && packKey(t.fill) === want) || ok[0])?.code || ""; }, [l.formula_code, l.pack_size, tagged, d.costs, pricing]);
+  const refSame = !!refCode && packKey(tagged.find((t) => t.code === refCode)?.fill) === packKey(l.pack_size);
+  const fcode = draft.formula || l.formula_code || refCode;
+  const packOf = (code) => { const fm = cat.formulas.find((x) => x.code === code); if (!fm) return []; const pcs = Number(fm.pcs) || 1; const pb = Object.fromEntries(cat.packing.map((x) => [x.id, x])); return (fm.pack || []).map((q) => ({ id: q.id, name: pb[q.id]?.name || q.id, category: pb[q.id]?.category || "", qty_pc: Math.round((q.qty / pcs) * 10000) / 10000 })); };
+  const lpack = draft.packaging || (l.packaging?.length ? l.packaging : (refCode ? packOf(refCode) : l.packaging));
   const choices = useMemo(() => { const t = apx?.tagged || []; const q = fq.trim().toLowerCase(); if (q.length >= 2) return cat.formulas.filter((x) => `${x.code} ${x.name}`.toLowerCase().includes(q)).slice(0, 10).map((x) => ({ code: x.code, name: x.name })); return fq ? [] : t; }, [apx, fq, cat.formulas]);
-  const chooseFormula = (code) => { const fm = cat.formulas.find((x) => x.code === code); if (!fm) return; const pcs = Number(fm.pcs) || 1; const pb = Object.fromEntries(cat.packing.map((x) => [x.id, x])); setDraft({ formula: code, packaging: (fm.pack || []).map((q) => ({ id: q.id, name: pb[q.id]?.name || q.id, category: pb[q.id]?.category || "", qty_pc: Math.round((q.qty / pcs) * 10000) / 10000 })), pick: {} }); setFq(""); };
+  const chooseFormula = (code) => { if (!cat.formulas.some((x) => x.code === code)) return; setDraft({ formula: code, packaging: packOf(code), pick: {} }); setFq(""); };
   const costRow = d.costs.find((c) => c.code === fcode);
   const [pf, setPf] = useState(null); const [pq, setPq] = useState("");
   // Purchase rate per packing line: the item picked for THIS quote first, else the remembered BOM-to-Purchase link
@@ -112,8 +119,13 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
     <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
       <div><b>{l.product_name}</b> <span className="small-muted">{l.pack_size} · {Number(l.qty || 0).toLocaleString("en-IN")} {l.unit}{l.approval_no ? ` · ${l.approval_no}` : ""}{l.formula_code ? ` · formula ${l.formula_code}` : ""}</span>
+        {pricing && !l.formula_code && tagged.length > 1 && <div style={{ fontSize: 12.5, marginTop: 6 }}>
+          <b>{l.approval_no} is already on {tagged.length} products in the BOM</b>
+          <table className="tbl" style={{ fontSize: 12.5 }}><thead><tr><th>Product</th><th>Pack</th><th style={{ textAlign: "right" }}>BOM sell price</th><th style={{ textAlign: "right" }}>Material cost</th></tr></thead><tbody>
+            {[...tagged].sort((a, b) => (packKey(b.fill) === packKey(l.pack_size)) - (packKey(a.fill) === packKey(l.pack_size)) || a.name.localeCompare(b.name)).map((t) => { const sp = d.sell?.[t.code]; const cr = d.costs.find((c) => c.code === t.code); const same = packKey(t.fill) === packKey(l.pack_size); return <tr key={t.code} style={same ? { background: "#f0fdf4" } : undefined}><td>{t.name}{t.code === fcode ? " ✔" : ""}</td><td>{t.fill || "—"}</td><td style={{ textAlign: "right" }}>{sp?.price > 0 ? money(sp.price) : <span className="small-muted">not set</span>}</td><td style={{ textAlign: "right" }}>{cr ? money(cr.cost?.rm_pc) : "—"}</td></tr>; })}</tbody></table>
+          <div className="small-muted">Material cost is raw material only. Green rows have the same pack size as this quote ({l.pack_size || "not given"}). The cost box below uses {tagged.find((t) => t.code === fcode)?.name || "none"}{refCode && !draft.formula ? (refSame ? " (same pack size)" : " (no product with the same pack size, so the first was used)") : ""}; choose the packing from Purchase.</div></div>}
         {pricing && !l.formula_code && <div style={{ fontSize: 13, marginTop: 4 }}>
-          <span style={{ color: draft.formula ? "#047857" : "#b45309" }}>{draft.formula ? `Using formula ${draft.formula} for this price.` : "No formula was chosen for this request."}</span>{" "}
+          <span style={{ color: draft.formula ? "#047857" : "#b45309" }}>{draft.formula ? `Using formula ${draft.formula} for this price.` : tagged.length > 1 ? "Or choose a different formula for the cost:" : "No formula was chosen for this request."}</span>{" "}
           {choices.length > 0 && !fq && <select className="inp" style={{ maxWidth: 320 }} value={draft.formula || ""} onChange={(e) => e.target.value && chooseFormula(e.target.value)}><option value="">{l.approval_no} is on {choices.length} formulas: choose one…</option>{choices.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}</select>}
           <div style={{ position: "relative", maxWidth: 320, marginTop: 4 }}><input className="inp" autoComplete="off" placeholder="…or search any formula by name" value={fq} onChange={(e) => setFq(e.target.value)} />
             {fq.trim().length >= 2 && choices.length > 0 && <div style={{ position: "absolute", zIndex: 6, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{choices.map((t) => <div key={t.code} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => chooseFormula(t.code)}>{t.name}</div>)}</div>}</div></div>}</div>
