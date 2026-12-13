@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
-import { useData, useTable, toast } from "../lib/data";
+import { toast } from "../lib/data";
 import { Modal, Empty, SearchBox } from "./ui";
 import { readTable, whatIs, contactRows, itemRows, quoteRows, chunks } from "../lib/zqImport";
 
@@ -8,28 +8,8 @@ const inr = (n) => n == null ? "" : "₹" + Number(n).toLocaleString("en-IN", { 
 const dmy = (d) => d ? d.split("-").reverse().join("-") : "";
 const OUT = { never_sent: ["Never sent", "#94a3b8"], unknown: ["Sent, result not recorded", "#2563eb"], open: ["Open", "#0d9488"], accepted: ["Accepted", "#16a34a"], lost: ["Lost", "#dc2626"], expired: ["Expired", "#b45309"] };
 
-// Quotes history (Phase 1): the quotes made in Zoho Invoice, their customers and items, linked to the Third-Party parties. Read-only; making new quotes comes next.
-export default function TpQuotes() {
-  const { isOwner, tpoParties } = useData();
-  const quotes = useTable("zq_quotes", { order: "quote_date", ascending: false });
-  const lines = useTable("zq_quote_lines", { order: "line_no", ascending: true });
-  const contacts = useTable("zq_contacts", { order: "display_name", ascending: true });
-  const items = useTable("zq_items", { order: "name", ascending: true });
-  const [tab, setTab] = useState("quotes");
-  const TABS = [["quotes", "Quotes", quotes.rows.length], ["customers", "Customers", contacts.rows.length], ["items", "Items", items.rows.length], ...(isOwner ? [["load", "Load from Zoho files"]] : [])];
-  const reloadAll = () => { quotes.reload(); lines.reload(); contacts.reload(); items.reload(); };
-  return (
-    <div>
-      <div className="nx-chips" style={{ "--c": "#ec4899" }}>{TABS.map(([k, l, n]) => <button key={k} className={tab === k ? "on" : ""} style={{ "--c": "#ec4899" }} onClick={() => setTab(k)}>{l}{n != null && <b>{n}</b>}</button>)}</div>
-      {tab === "quotes" && <QuoteList quotes={quotes} lines={lines} parties={tpoParties.rows} />}
-      {tab === "customers" && <Customers contacts={contacts} quotes={quotes.rows} parties={tpoParties.rows} reload={reloadAll} isOwner={isOwner} />}
-      {tab === "items" && <ItemList items={items} />}
-      {tab === "load" && isOwner && <Load reload={reloadAll} counts={[quotes.rows.length, contacts.rows.length, items.rows.length]} />}
-    </div>
-  );
-}
-
-function QuoteList({ quotes, lines, parties }) {
+// The Quotes screens (history from Zoho). The Quotes tab (src/pages/Quotes.jsx) shows them; they are read-only, making new quotes comes next.
+export function QuoteList({ quotes, lines, parties }) {
   const [q, setQ] = useState(""); const [f, setF] = useState(""); const [sel, setSel] = useState(null);
   const pname = useMemo(() => Object.fromEntries(parties.map((p) => [p.id, p.name])), [parties]);
   const byQ = useMemo(() => { const m = {}; for (const l of lines.rows) (m[l.quote_number] ||= []).push(l); return m; }, [lines.rows]);
@@ -63,7 +43,7 @@ function QuoteList({ quotes, lines, parties }) {
   </>;
 }
 
-function Customers({ contacts, quotes, parties, reload, isOwner }) {
+export function Customers({ contacts, quotes, parties, reload, isOwner }) {
   const [f, setF] = useState("maybe"); const [q, setQ] = useState(""); const [pick, setPick] = useState({});
   const nq = useMemo(() => { const m = {}; for (const x of quotes) m[x.zoho_customer_id] = (m[x.zoho_customer_id] || 0) + 1; return m; }, [quotes]);
   const pname = useMemo(() => Object.fromEntries(parties.map((p) => [p.id, p.name])), [parties]);
@@ -92,7 +72,7 @@ function Customers({ contacts, quotes, parties, reload, isOwner }) {
   </>;
 }
 
-function ItemList({ items }) {
+export function ItemList({ items }) {
   const [q, setQ] = useState("");
   const rows = items.rows.filter((i) => !q || `${i.name} ${i.sku || ""} ${i.hsn || ""}`.toLowerCase().includes(q.toLowerCase()));
   if (items.loading) return <div className="loading">Loading…</div>;
@@ -107,7 +87,7 @@ function ItemList({ items }) {
 }
 
 // Owner only: pick the Zoho exports, see what is in them, load them in small batches. Loading again updates, it never duplicates.
-function Load({ reload, counts }) {
+export function Load({ reload, counts }) {
   const [found, setFound] = useState({}); const [busy, setBusy] = useState(false); const [log, setLog] = useState([]);
   const input = useRef(null);
   const add = (m) => setLog((l) => [...l, m]);
