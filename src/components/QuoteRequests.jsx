@@ -79,6 +79,7 @@ function Detail({ d, r, lines, onClose }) {
     </div>}
     {mails.length > 0 && <div style={{ margin: "6px 0" }}>{mails.map((m) => <div key={m.id} className="small-muted" title={m.error || ""}>{m.status === "sent" ? "✔" : "✖"} {dmy(m.sent_at)} · {m.sent_by_name || "—"} · emailed to {m.to_addrs.join(", ")} · {(m.attachments || []).join(", ")}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
     {mailOpen && <MailQuote followup={follow} r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent")} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
+    {r.status === "accepted" && <ClientPanel d={d} r={r} lines={lines} done={done} busy={busy} />}
     {r.outcome_reason && <div className="small-muted">Reason: {r.outcome_reason}</div>}
     {r.status === "requested" && r.created_by === d.me.id && <button className="btn-ghost sm" disabled={busy} onClick={() => status("cancelled", "Cancelled by the person who asked")}>Cancel my request</button>}
     {events.length > 0 && <div className="small-muted" style={{ marginTop: 8 }}>{events.map((e) => `${dmy(e.at)} ${e.kind} (${e.by_name || ""})`).join(" · ")}</div>}
@@ -295,4 +296,24 @@ function MailQuote({ r, company, makePdf, already, followup, onClose, onDone, on
     <label className="btn-ghost sm" style={{ display: "inline-block", marginTop: 6, cursor: "pointer" }}>＋ Add a packaging picture or PDF<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple style={{ display: "none" }} onChange={pick} /></label>
     {wantsImage && !files.length && <div className="small-muted" style={{ color: "#b45309", marginTop: 4 }}>⚠ The note on this quote refers to an image. Add the packaging picture.</div>}
   </Modal>;
+}
+
+
+// After the party accepts: make them a client in Third-Party Orders and start draft orders from the accepted lines.
+function ClientPanel({ d, r, lines, done, busy }) {
+  const open = lines.filter((l) => !l.order_id); const [sel, setSel] = useState(() => open.map((l) => l.id));
+  const party = r.party_id ? d.tpoParties?.rows?.find((p) => p.id === r.party_id) : null;
+  if (!d.canTpo) return <div className="small-muted" style={{ margin: "8px 0" }}>The party accepted. Someone with Third-Party Orders access can add them as a client and start the order.</div>;
+  const go = () => done(supabase.rpc("zq_create_party_and_orders", { p_request: r.id, p_lines: sel }).then(({ data, error }) => {
+    if (error) { toast(error.message, "err"); return; }
+    toast(`${data.linked_existing ? "Linked to the existing party " : data.orders || !r.party_id ? "Client ready: " : ""}${data.party_name}${data.orders ? ` · ${data.orders} draft order${data.orders > 1 ? "s" : ""} created` : ""}`);
+    d.tpoParties?.reload?.(); d.tpoOrders?.reload?.();
+  }));
+  return <div style={{ border: "1px solid #bbf7d0", background: "#f0fdf4", borderRadius: 8, padding: "10px 12px", margin: "10px 0" }}>
+    <b>🤝 Make them a client</b>
+    <div className="small-muted" style={{ margin: "4px 0 6px" }}>{party ? `✔ Client in Third-Party Orders: ${party.name}.` : r.party_id ? "✔ Already linked to a client." : `${r.customer_name} is not a client in Third-Party Orders yet. Pressing the button adds them (or links the same name if it exists).`}</div>
+    {lines.map((l) => <label key={l.id} style={{ display: "block", fontSize: 13 }}><input type="checkbox" disabled={!!l.order_id} checked={!l.order_id && sel.includes(l.id)} onChange={(e) => setSel((x) => e.target.checked ? [...x, l.id] : x.filter((i) => i !== l.id))} /> {l.product_name}{l.pack_size ? ` · ${l.pack_size}` : ""} · {Number(l.qty || 0).toLocaleString("en-IN")} pcs {l.order_id && <b style={{ color: "#15803d" }}>· draft order created</b>}</label>)}
+    <div className="small-muted" style={{ margin: "4px 0" }}>Each ticked line becomes a draft order (brand, pack, quantity, approval number and value from this quote). Open it in Third-Party Orders to complete the details.</div>
+    <button className="btn-primary" disabled={busy || (!sel.length && !!r.party_id)} onClick={go}>{sel.length ? `Add as client and create ${sel.length} draft order${sel.length > 1 ? "s" : ""}` : r.party_id ? "Nothing to create" : "Add as client only"}</button>
+  </div>;
 }
