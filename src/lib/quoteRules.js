@@ -25,7 +25,7 @@ export function lineCost(costRow, packaging, rates, includePrinted, purchase, ma
     } else if (num(rates?.[p.id]) > 0) { rate = num(rates[p.id]); src = "bom"; }
     else missing.push(p.name);
     const v = num(p.qty_pc ?? 1) * rate;
-    const printed = isPrinted(p.category);
+    const printed = p.printed ?? isPrinted(p.category);
     if (printed) pr += v; else un += v;
     items.push({ id: p.id, name: p.name, category: p.category, qty: num(p.qty_pc ?? 1), rate: r2(rate), base, date, src, value: v, printed });
   }
