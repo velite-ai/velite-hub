@@ -52,6 +52,10 @@ function Users() {
     const r = await run(supabase.rpc("hub_admin_set_export", { p_user: p.id, p_on: !p.export_access }), "Export access updated");
     if (r.ok) profiles.reload();
   };
+  const setQuotes = async (p) => {
+    const r = await run(supabase.rpc("hub_admin_set_quotes", { p_user: p.id, p_on: !p.quotes_access }), "Quotes access updated");
+    if (r.ok) profiles.reload();
+  };
   const setNpd = async (p, view, edit) => {
     const r = await run(supabase.rpc("hub_admin_set_npd", { p_user: p.id, p_view: view, p_edit: edit }), "NPD access updated");
     if (r.ok) profiles.reload();
@@ -119,6 +123,7 @@ function Users() {
             <th title="MSDS, ingredients, formulas">Regulatory</th>
             <th title="Trademark records, notices, undertakings">Trademarks</th>
             <th title="Buyers, prices and export papers. Even managers need this tick.">Export</th>
+            <th title="Quote history, customers and (soon) making and sending quotes. Shows prices.">Quotes</th>
             <th title="New-product projects and formulas">NPD</th>
             <th title="Parties, rates, approvals and orders. Even managers need this tick. View = look only.">Third-party</th>
             <th>Status</th><th>Actions</th>
@@ -154,6 +159,7 @@ function Users() {
                   <td>{top ? all : cb(!!p.reg_access, () => setReg(p), "", "Formulas are confidential. Only owners can approve an MSDS.")}</td>
                   <td>{top ? all : cb(!!p.ipr_access, () => setIpr(p), "", "Can add and change trademark records; only owners restore deleted ones.")}</td>
                   <td>{owner ? all : cb(!!p.export_access, () => setExport(p), "", "Export shows buyers, prices and export papers.")}</td>
+                  <td>{owner ? all : cb(!!p.quotes_access, () => setQuotes(p), "", "Quotes show prices and customer details. Even managers need this tick.")}</td>
                   <td>{owner ? all : <>
                     {cb(!!p.npd_access, () => setNpd(p, !p.npd_access, false), "View", "May look at NPD projects and formulas (not third-party projects unless named on them).")}
                     {cb(!!p.npd_edit, () => setNpd(p, true, !p.npd_edit), "Edit", "May change NPD projects, formulas and trials.")}
