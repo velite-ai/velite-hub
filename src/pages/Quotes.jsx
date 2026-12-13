@@ -1,3 +1,4 @@
+import QuoteInsights from "../components/QuoteInsights";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, useTable } from "../lib/data";
@@ -31,8 +32,8 @@ export default function Quotes() {
   const history = useMemo(() => { if (!isApprover) return []; const qm = Object.fromEntries(quotes.rows.map((q) => [q.quote_number, q])); return hist.rows.map((l) => ({ ...l, quote_date: qm[l.quote_number]?.quote_date, customer_name: qm[l.quote_number]?.customer_name, zoho_customer_id: qm[l.quote_number]?.zoho_customer_id })); }, [isApprover, hist.rows, quotes.rows]);
   const d = { isOwner, isApprover, me, canTpo, tpoParties, tpoOrders, requests, lines, prices, events, companies, terms, contacts: contacts.rows, catalog, costs: cd.costs, rates: cd.rates, purchase: cd.purchase, history, reloadAll };
   const waiting = requests.rows.filter((r) => r.status === "requested").length;
-  const NAV = [["requests", "📋", "Quote requests", waiting || null], ["new", "➕", "New quote"], ["_h", "History from Zoho"], ["quotes", "📑", "Old quotes", quotes.rows.length], ["customers", "🤝", "Customers", contacts.rows.length], ["items", "🧴", "Items", items.rows.length], ["_s", "Setup"], ["settings", "⚙️", "Companies and terms"], ...(isOwner ? [["load", "⬆️", "Load from Zoho files"]] : [])];
-  const SUB = { requests: isApprover ? "Open a request to see the BOM cost and earlier prices, then set the price and approve" : "Your quote requests and their prices once approved", new: "Ask for a quote. The approver sets the price", quotes: "Quotes made in Zoho Invoice, with their products, GST and terms", customers: "Zoho customers, linked to your Third-Party parties", items: "Products with HSN, pack size and packing-cost notes", settings: "Who issues the quote and the terms printed on it", load: "Load or refresh the history from the Zoho export files" };
+  const NAV = [["requests", "📋", "Quote requests", waiting || null], ["new", "➕", "New quote"], ["_h", "History from Zoho"], ["quotes", "📑", "Old quotes", quotes.rows.length], ["customers", "🤝", "Customers", contacts.rows.length], ["items", "🧴", "Items", items.rows.length], ...(isApprover ? [["_i", "Insights"], ["insights", "📊", "How quotes are going"]] : []), ["_s", "Setup"], ["settings", "⚙️", "Companies and terms"], ...(isOwner ? [["load", "⬆️", "Load from Zoho files"]] : [])];
+  const SUB = { requests: isApprover ? "Open a request to see the BOM cost and earlier prices, then set the price and approve" : "Your quote requests and their prices once approved", new: "Ask for a quote. The approver sets the price", quotes: "Quotes made in Zoho Invoice, with their products, GST and terms", customers: "Zoho customers, linked to your Third-Party parties", items: "Products with HSN, pack size and packing-cost notes", insights: "Speed, results and prices, from the Hub and from the Zoho history", settings: "Who issues the quote and the terms printed on it", load: "Load or refresh the history from the Zoho export files" };
   return (
     <div className="nx nx-ind" data-area="quotes">
       <aside className="nx-side">
@@ -45,6 +46,7 @@ export default function Quotes() {
         {view === "requests" ? <Requests d={d} />
           : view === "new" ? <NewQuote d={d} onDone={() => setView("requests")} />
           : view === "settings" ? <QuoteSettings d={d} />
+          : view === "insights" && isApprover ? <QuoteInsights d={d} quotes={quotes.rows} />
           : view === "quotes" ? <QuoteList quotes={quotes} lines={hist} parties={parties} />
           : view === "customers" ? <Customers contacts={contacts} quotes={quotes.rows} parties={parties} reload={reloadAll} isOwner={isOwner} />
           : view === "items" ? <ItemList items={items} />
