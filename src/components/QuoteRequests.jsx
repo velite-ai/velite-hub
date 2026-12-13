@@ -88,7 +88,7 @@ function Detail({ d, r, lines, onClose }) {
 
 function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   const costRow = d.costs.find((c) => c.code === l.formula_code);
-  const lc = pricing ? lineCost(costRow, l.packaging, d.rates, printed) : null;
+  const lc = pricing ? lineCost(costRow, l.packaging, d.rates, printed, d.purchase, draft.pmMarkup) : null;
   const zohoIds = useMemo(() => [r.contact_id, ...d.contacts.filter((c) => r.party_id && c.party_id === r.party_id).map((c) => c.zoho_id)].filter(Boolean), [r, d.contacts]);
   const ep = useMemo(() => pricing ? earlierPrices(d.history, l.product_name, zohoIds) : { mine: [], all: [] }, [pricing, d.history, l.product_name, zohoIds]);
   const cost = draft.includeBox ? lc?.totalWithBox : lc?.total;
@@ -114,6 +114,9 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
           <tr style={{ color: "#64748b" }}><td><label><input type="checkbox" checked={!!draft.includeBox} onChange={(e) => setDraft({ includeBox: e.target.checked })} /> Box items (separate)</label></td><td style={{ textAlign: "right" }}>{money(lc.parts.box)}</td></tr>
           {draft.includeBox && <tr><td><b>Cost with box items</b></td><td style={{ textAlign: "right" }}><b>{money(lc.totalWithBox)}</b></td></tr>}
         </tbody></table>}
+        {lc?.fromPurchase?.length > 0 && <div style={{ fontSize: 12.5, marginTop: 4 }}>
+          <div className="small-muted">No BOM rate, so the latest Purchase-app rate (before GST) is used: {lc.fromPurchase.map((x) => `${x.name} ${money(x.base)} (${dmy(x.date)})`).join("; ")}.</div>
+          <div>Markup on these Purchase rates <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pmMarkup ?? ""} onChange={(e) => setDraft({ pmMarkup: e.target.value })} /> %{draft.pmMarkup ? ` → ${lc.fromPurchase.map((x) => `${x.name} ${money(x.rate)}`).join("; ")}` : ""}</div></div>}
         {lc?.missing?.length > 0 && <div style={{ color: "#b45309", fontSize: 12.5 }}>No rate for: {lc.missing.join(", ")}. Cost is understated.</div>}
         {lc && <div style={{ marginTop: 6, fontSize: 13 }}>Add <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pct ?? ""} onChange={(e) => setDraft({ pct: e.target.value })} /> % to BOM cost → <b>{draft.pct !== undefined && draft.pct !== "" ? money(cost * (1 + Number(draft.pct) / 100)) : "—"}</b> {draft.pct !== undefined && draft.pct !== "" && <button className="btn-ghost sm" onClick={() => setDraft({ price: (Math.round(cost * (1 + Number(draft.pct) / 100) * 100) / 100).toFixed(2), cost })}>Use this price</button>}</div>}
       </div>

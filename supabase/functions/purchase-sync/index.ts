@@ -54,11 +54,14 @@ Deno.serve(async (req) => {
       if (!seen.has(k)) seen.set(k, { purchase_key: k, material_name: cleanName(it.name), material_type: c.type, print_kind: c.kind, unit: it.unit || "Pcs", stock_qty: 0, source: "purchase", is_active: true, synced_at: now });
       seen.get(k).stock_qty += Number(it.stock || 0);
       const row = seen.get(k);
+      // latest purchase-order rate (before GST); the same item in two companies keeps the newer one
+      if (it.last_rate != null && it.last_rate_date && Number(it.last_rate) > 0 && (!row._rate || String(it.last_rate_date) > row._rate.date)) row._rate = { rate: Number(it.last_rate), date: String(it.last_rate_date).slice(0, 10) };
       if (it.photo_url && it.photo_path && !row._photo) row._photo = { src: it.photo_path, url: it.photo_url };
     }
     const all = [...seen.values()];
     const photos = all.filter((x) => x._photo).map((x) => ({ key: x.purchase_key, ...x._photo }));
-    const rows = all.map(({ _photo, ...rest }) => rest);
+    const rateRows = all.filter((x) => x._rate).map((x) => ({ purchase_key: x.purchase_key, rate: x._rate.rate, rate_date: x._rate.date }));
+    const rows = all.map(({ _photo, _rate, ...rest }) => rest);
     if (rows.length < 100) return reply(502, { error: `Only ${rows.length} packing items came through; nothing was changed.` });
 
     const db = createClient(url, svc);
@@ -82,7 +85,25 @@ Deno.serve(async (req) => {
     for (let i = 0; i < gone.length; i += 200) await db.from("tpo_packing_materials").update({ is_active: false, synced_at: now }).in("purchase_key", gone.slice(i, i + 200));
     const off = { data: gone };
 
-    if (stockOnly) return reply(200, { ok: true, stock_only: true, items: rows.length, changed: changed.length, switched_off: off.data?.length || 0, at: now });
+    // latest purchase rates go to their own table (only Quotes approvers can read it); a failure here never stops the stock sync
+    let ratesChanged = 0;
+    try {
+      const er = new Map<string, any>();
+      for (let from = 0; ; from += 1000) {
+        const g = await db.from("tpo_packing_rates").select("purchase_key,rate,rate_date").range(from, from + 999);
+        if (g.error) throw new Error(g.error.message);
+        for (const x of g.data || []) er.set(x.purchase_key, x);
+        if (!g.data || g.data.length < 1000) break;
+      }
+      const rc = rateRows.filter((r) => { const e = er.get(r.purchase_key); return !e || Number(e.rate) !== r.rate || String(e.rate_date).slice(0, 10) !== r.rate_date; });
+      for (let i = 0; i < rc.length; i += 200) {
+        const w = await db.from("tpo_packing_rates").upsert(rc.slice(i, i + 200).map((r) => ({ ...r, synced_at: now })), { onConflict: "purchase_key" });
+        if (w.error) throw new Error(w.error.message);
+      }
+      ratesChanged = rc.length;
+    } catch (e) { console.log("purchase rates not saved:", String((e as Error)?.message || e)); }
+
+    if (stockOnly) return reply(200, { ok: true, stock_only: true, items: rows.length, changed: changed.length, rates_changed: ratesChanged, switched_off: off.data?.length || 0, at: now });
 
     // photos: copy new or changed ones into Hub's private bucket (a few minutes of work at most per refresh)
     const have = new Map<string, string>();
