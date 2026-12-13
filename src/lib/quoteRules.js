@@ -11,25 +11,29 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const r2 = (n) => Math.round(n * 100) / 100;
 
 // Cost per piece for one line, from the BOM cost parts (exported by the BOM app) and the packing the quote uses.
-// Materials + chosen packing (+ printed packing only when the quote includes it) + processing + wastage on materials and packing. Box items stay a separate line.
-// The packing rate is the BOM rate; where the BOM has none, the latest Purchase-app rate (before GST) plus the chosen markup %.
+// Materials (raw material only) + chosen packing (+ printed packing only when the quote includes it) + processing + wastage on materials and packing. Box items stay a separate line.
+// Packing rate: the latest Purchase-app rate (before GST) plus the chosen markup %, where the packing item has a Purchase match (picked for this quote, or remembered);
+// otherwise the BOM rate. `items` lists each packing line with where its rate came from.
 export function lineCost(costRow, packaging, rates, includePrinted, purchase, markupPct) {
   const c = costRow?.cost; if (!c) return null;
-  let un = 0, pr = 0, missing = []; const fromPurchase = [];
+  let un = 0, pr = 0; const missing = [], fromPurchase = [], items = [];
   for (const p of packaging || []) {
-    let rate = rates?.[p.id];
-    if (!(num(rate) > 0) && purchase?.[p.id] && num(purchase[p.id].rate) > 0) {
-      const base = num(purchase[p.id].rate); rate = base * (1 + num(markupPct) / 100);
-      fromPurchase.push({ name: p.name, base, date: purchase[p.id].date, rate: r2(rate) });
-    } else if (!(num(rate) > 0)) missing.push(p.name);
-    const v = num(p.qty_pc ?? 1) * num(rate);
-    if (isPrinted(p.category)) pr += v; else un += v;
+    let rate = 0, src = "none", base = 0, date = null;
+    if (purchase?.[p.id] && num(purchase[p.id].rate) > 0) {
+      base = num(purchase[p.id].rate); date = purchase[p.id].date; rate = base * (1 + num(markupPct) / 100); src = "purchase";
+      fromPurchase.push({ name: p.name, base, date, rate: r2(rate) });
+    } else if (num(rates?.[p.id]) > 0) { rate = num(rates[p.id]); src = "bom"; }
+    else missing.push(p.name);
+    const v = num(p.qty_pc ?? 1) * rate;
+    const printed = isPrinted(p.category);
+    if (printed) pr += v; else un += v;
+    items.push({ id: p.id, name: p.name, category: p.category, qty: num(p.qty_pc ?? 1), rate: r2(rate), base, date, src, value: v, printed });
   }
   const pm = un + (includePrinted ? pr : 0);
   const waste = num(c.wastage_pct) / 100 * (num(c.rm_pc) + pm);
   const parts = { rm: num(c.rm_pc), unprinted: un, printed: pr, processing: num(c.processing_pc), waste, box: num(c.box_pc) };
   const total = parts.rm + pm + parts.processing + waste;
-  return { parts, total: r2(total), totalWithBox: r2(total + parts.box), missing, fromPurchase, wastePct: num(c.wastage_pct) };
+  return { parts, total: r2(total), totalWithBox: r2(total + parts.box), missing, fromPurchase, items, wastePct: num(c.wastage_pct) };
 }
 
 // Earlier quotes (Zoho history, 816 of them) for a product: to this customer, and to everyone.

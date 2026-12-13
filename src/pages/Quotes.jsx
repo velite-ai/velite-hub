@@ -20,17 +20,17 @@ export default function Quotes() {
   const events = useTable("zq_events", { order: "at" });
   const companies = useTable("zq_companies", { order: "sort", ascending: true });
   const terms = useTable("zq_terms", { order: "sort", ascending: true });
-  const [parties, setParties] = useState([]); const [catalog, setCatalog] = useState(null); const [cd, setCd] = useState({ costs: [], rates: {}, purchase: {} });
+  const [parties, setParties] = useState([]); const [catalog, setCatalog] = useState(null); const [cd, setCd] = useState({ costs: [], rates: {}, purchase: {}, sell: {}, purchaseRates: {}, purchaseItems: [] });
   const loadMore = useCallback(async () => {
     const [p, c] = await Promise.all([supabase.rpc("zq_parties"), supabase.rpc("zq_catalog")]); setParties(p.data || []); setCatalog(c.data && c.data.approvals ? c.data : null);
-    if (isApprover) { const k = await supabase.rpc("zq_cost_data"); if (k.data?.costs) setCd({ costs: k.data.costs, rates: k.data.rates || {}, purchase: k.data.purchase || {} }); }
+    if (isApprover) { const k = await supabase.rpc("zq_cost_data"); if (k.data?.costs) setCd({ costs: k.data.costs, rates: k.data.rates || {}, purchase: k.data.purchase || {}, sell: k.data.sell || {}, purchaseRates: k.data.purchase_rates || {}, purchaseItems: k.data.purchase_items || [] }); }
   }, [isApprover]);
   useEffect(() => { loadMore(); }, [loadMore]);
   const [view, setView] = useState("requests");
   const reloadAll = () => { for (const t of [quotes, hist, contacts, items, requests, lines, prices, events, companies, terms]) t.reload(); loadMore(); };
   // earlier quotes joined to their customer, for the "earlier prices" box (approvers only)
   const history = useMemo(() => { if (!isApprover) return []; const qm = Object.fromEntries(quotes.rows.map((q) => [q.quote_number, q])); return hist.rows.map((l) => ({ ...l, quote_date: qm[l.quote_number]?.quote_date, customer_name: qm[l.quote_number]?.customer_name, zoho_customer_id: qm[l.quote_number]?.zoho_customer_id })); }, [isApprover, hist.rows, quotes.rows]);
-  const d = { isOwner, isApprover, me, canTpo, tpoParties, tpoOrders, requests, lines, prices, events, companies, terms, contacts: contacts.rows, catalog, costs: cd.costs, rates: cd.rates, purchase: cd.purchase, history, reloadAll };
+  const d = { isOwner, isApprover, me, canTpo, tpoParties, tpoOrders, requests, lines, prices, events, companies, terms, contacts: contacts.rows, catalog, costs: cd.costs, rates: cd.rates, purchase: cd.purchase, sell: cd.sell, purchaseRates: cd.purchaseRates, purchaseItems: cd.purchaseItems, history, reloadAll };
   const waiting = requests.rows.filter((r) => r.status === "requested").length;
   const NAV = [["requests", "📋", "Quote requests", waiting || null], ["new", "➕", "New quote"], ["_h", "History from Zoho"], ["quotes", "📑", "Old quotes", quotes.rows.length], ["customers", "🤝", "Customers", contacts.rows.length], ["items", "🧴", "Items", items.rows.length], ...(isApprover ? [["_i", "Insights"], ["insights", "📊", "How quotes are going"]] : []), ["_s", "Setup"], ["settings", "⚙️", "Companies and terms"], ...(isOwner ? [["load", "⬆️", "Load from Zoho files"]] : [])];
   const SUB = { requests: isApprover ? "Open a request to see the BOM cost and earlier prices, then set the price and approve" : "Your quote requests and their prices once approved", new: "Ask for a quote. The approver sets the price", quotes: "Quotes made in Zoho Invoice, with their products, GST and terms", customers: "Zoho customers, linked to your Third-Party parties", items: "Products with HSN, pack size and packing-cost notes", insights: "Speed, results and prices, from the Hub and from the Zoho history", settings: "Who issues the quote and the terms printed on it", load: "Load or refresh the history from the Zoho export files" };

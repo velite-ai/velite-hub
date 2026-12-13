@@ -88,7 +88,14 @@ function Detail({ d, r, lines, onClose }) {
 
 function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   const costRow = d.costs.find((c) => c.code === l.formula_code);
-  const lc = pricing ? lineCost(costRow, l.packaging, d.rates, printed, d.purchase, draft.pmMarkup) : null;
+  const [pf, setPf] = useState(null); const [pq, setPq] = useState("");
+  // Purchase rate per packing line: the item picked for THIS quote first, else the remembered BOM-to-Purchase link
+  const purchaseMap = useMemo(() => { const m = { ...(d.purchase || {}) }; for (const [id, key] of Object.entries(draft.pick || {})) { const r = d.purchaseRates?.[key]; if (r) m[id] = { rate: r.rate, date: r.date, key }; else delete m[id]; } return m; }, [d.purchase, d.purchaseRates, draft.pick]);
+  const lc = pricing ? lineCost(costRow, l.packaging, d.rates, printed, purchaseMap, draft.pmMarkup) : null;
+  const sell = pricing ? d.sell?.[l.formula_code] : null;
+  const pItems = useMemo(() => pq.length < 2 ? [] : (d.purchaseItems || []).filter((x) => `${x.name} ${x.type || ""}`.toLowerCase().includes(pq.toLowerCase())).slice(0, 8), [pq, d.purchaseItems]);
+  const keyOf = (id) => draft.pick?.[id] || d.purchase?.[id]?.key;
+  const remember = async (id) => { const key = draft.pick?.[id]; if (!key) return; const { error } = await supabase.rpc("zq_link_packing", { p_bom_pm: id, p_key: key }); if (error) toast("Could not remember: " + error.message); else { toast("Remembered for later quotes"); d.reloadAll(); } };
   const zohoIds = useMemo(() => [r.contact_id, ...d.contacts.filter((c) => r.party_id && c.party_id === r.party_id).map((c) => c.zoho_id)].filter(Boolean), [r, d.contacts]);
   const ep = useMemo(() => pricing ? earlierPrices(d.history, l.product_name, zohoIds) : { mine: [], all: [] }, [pricing, d.history, l.product_name, zohoIds]);
   const cost = draft.includeBox ? lc?.totalWithBox : lc?.total;
@@ -103,19 +110,23 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
     <div className="small-muted" style={{ fontSize: 12.5 }}>Packaging: {(l.packaging || []).map((p) => `${p.name}${isPrinted(p.category) ? (printed ? " (printed, included)" : " (printed, left out)") : ""}`).join("; ") || "none chosen"}</div>
     {pricing && <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "minmax(240px,1fr) minmax(240px,1fr)", gap: 14 }}>
       <div>
-        <b style={{ fontSize: 13 }}>BOM cost per piece</b>
+        <b style={{ fontSize: 13 }}>Cost per piece</b>
         {!lc ? <div className="small-muted">No BOM cost for this product yet. {l.formula_code ? "Refresh the BOM sync after the BOM app update." : ""} You can still type a price.</div> : <table className="tbl" style={{ fontSize: 13 }}><tbody>
-          <tr><td>Materials</td><td style={{ textAlign: "right" }}>{money(lc.parts.rm)}</td></tr>
-          <tr><td>Unprinted packaging</td><td style={{ textAlign: "right" }}>{money(lc.parts.unprinted)}</td></tr>
-          {printed && <tr><td>Printed packaging</td><td style={{ textAlign: "right" }}>{money(lc.parts.printed)}</td></tr>}
+          <tr><td>Material cost <small className="small-muted">(raw material only)</small></td><td style={{ textAlign: "right" }}>{money(lc.parts.rm)}</td></tr>
+          {lc.items.filter((x) => printed || !x.printed).map((x) => <tr key={x.id}><td style={{ fontSize: 12.5 }}>{x.name}{x.printed ? " (printed)" : ""} <small className="small-muted">{x.qty} × {x.src === "none" ? "no rate" : money(x.rate)}{x.src === "purchase" ? ` · Purchase ${dmy(x.date)}` : x.src === "bom" ? " · BOM rate" : ""}</small>
+            {" "}<a href="#pick" style={{ fontSize: 12 }} onClick={(e) => { e.preventDefault(); setPf(pf === x.id ? null : x.id); setPq(""); }}>{x.src === "purchase" ? "change" : "pick from Purchase"}</a>
+            {draft.pick?.[x.id] && keyOf(x.id) !== d.purchase?.[x.id]?.key && x.src === "purchase" && <> · <a href="#remember" style={{ fontSize: 12 }} onClick={(e) => { e.preventDefault(); remember(x.id); }}>remember for next quotes</a></>}
+            {pf === x.id && <div style={{ position: "relative", maxWidth: 300 }}><input className="inp" autoComplete="off" autoFocus placeholder="Type a bottle, tube, carton… from Purchase" value={pq} onChange={(e) => setPq(e.target.value)} />
+              {pItems.length > 0 && <div style={{ position: "absolute", zIndex: 6, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{pItems.map((m) => { const r = d.purchaseRates?.[m.key]; return <div key={m.key} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 12.5 }} onClick={() => { setDraft({ pick: { ...(draft.pick || {}), [x.id]: m.key } }); setPf(null); setPq(""); }}>{m.name} <small className="small-muted">{r ? `${money(r.rate)} (${dmy(r.date)})` : "no PO rate yet"}</small></div>; })}</div>}</div>}</td>
+            <td style={{ textAlign: "right", verticalAlign: "top" }}>{money(x.value)}</td></tr>)}
           <tr><td>Processing</td><td style={{ textAlign: "right" }}>{money(lc.parts.processing)}</td></tr>
           <tr><td>Wastage ({lc.wastePct}%)</td><td style={{ textAlign: "right" }}>{money(lc.parts.waste)}</td></tr>
-          <tr><td><b>BOM cost</b></td><td style={{ textAlign: "right" }}><b>{money(lc.total)}</b></td></tr>
+          <tr><td><b>Cost</b></td><td style={{ textAlign: "right" }}><b>{money(lc.total)}</b></td></tr>
           <tr style={{ color: "#64748b" }}><td><label><input type="checkbox" checked={!!draft.includeBox} onChange={(e) => setDraft({ includeBox: e.target.checked })} /> Box items (separate)</label></td><td style={{ textAlign: "right" }}>{money(lc.parts.box)}</td></tr>
           {draft.includeBox && <tr><td><b>Cost with box items</b></td><td style={{ textAlign: "right" }}><b>{money(lc.totalWithBox)}</b></td></tr>}
         </tbody></table>}
         {lc?.fromPurchase?.length > 0 && <div style={{ fontSize: 12.5, marginTop: 4 }}>
-          <div className="small-muted">No BOM rate, so the latest Purchase-app rate (before GST) is used: {lc.fromPurchase.map((x) => `${x.name} ${money(x.base)} (${dmy(x.date)})`).join("; ")}.</div>
+          <div className="small-muted">Latest Purchase-app rate (before GST) is used: {lc.fromPurchase.map((x) => `${x.name} ${money(x.base)} (${dmy(x.date)})`).join("; ")}.</div>
           <div>Markup on these Purchase rates <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pmMarkup ?? ""} onChange={(e) => setDraft({ pmMarkup: e.target.value })} /> %{draft.pmMarkup ? ` → ${lc.fromPurchase.map((x) => `${x.name} ${money(x.rate)}`).join("; ")}` : ""}</div></div>}
         {lc?.missing?.length > 0 && <div style={{ color: "#b45309", fontSize: 12.5 }}>No rate for: {lc.missing.join(", ")}. Cost is understated.</div>}
         {lc && <div style={{ marginTop: 6, fontSize: 13 }}>Add <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pct ?? ""} onChange={(e) => setDraft({ pct: e.target.value })} /> % to BOM cost → <b>{draft.pct !== undefined && draft.pct !== "" ? money(cost * (1 + Number(draft.pct) / 100)) : "—"}</b> {draft.pct !== undefined && draft.pct !== "" && <button className="btn-ghost sm" onClick={() => setDraft({ price: (Math.round(cost * (1 + Number(draft.pct) / 100) * 100) / 100).toFixed(2), cost })}>Use this price</button>}</div>}
@@ -126,6 +137,8 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
           <div><u>To this customer</u>: {ep.mine.length ? ep.mine.slice(0, 4).map((x) => `${money(x.price)} (${dmy(x.date)})`).join(", ") : "none"}</div>
           <div><u>To others</u>: {ep.all.slice(0, 6).map((x) => `${money(x.price)}${x.qty ? ` ×${x.qty.toLocaleString("en-IN")}` : ""} (${dmy(x.date)})`).join(", ")}</div>
           <div className="small-muted">{ep.all.length} earlier quotes · lowest {money(Math.min(...ep.all.map((x) => x.price)))} · highest {money(Math.max(...ep.all.map((x) => x.price)))}</div></div>}
+        {sell?.price > 0 && <div style={{ marginTop: 8, fontSize: 13, background: "#f1f5f9", borderRadius: 6, padding: "6px 8px" }}>BOM sell price: <b>{money(sell.price)}</b>{sell.date ? <small className="small-muted"> (set {dmy(sell.date)})</small> : ""}{sell.mrp > 0 ? <small className="small-muted"> · MRP {money(sell.mrp)}</small> : ""}
+          {cost ? <div className="small-muted" style={{ fontSize: 12.5 }}>{(((sell.price - cost) / cost) * 100).toFixed(1)}% above this cost{entered > 0 ? ` · your price is ${(((entered - sell.price) / sell.price) * 100).toFixed(1)}% ${entered >= sell.price ? "above" : "below"} the BOM sell price` : ""}</div> : null}</div>}
         <div style={{ marginTop: 8 }}><label>Final price per piece (INR) <input className="inp" autoComplete="off" style={{ width: 110 }} type="number" step="0.01" min="0" value={draft.price ?? ""} onChange={(e) => setDraft({ price: e.target.value, cost })} /></label></div>
         {low && <div style={{ color: "#b45309", fontSize: 12.5 }}>Below BOM cost + {MIN_MARKUP}% ({money(cost * (1 + MIN_MARKUP / 100))}). You can still approve.</div>}
         {cost && entered > 0 && <div className="small-muted" style={{ fontSize: 12.5 }}>{(((entered - cost) / cost) * 100).toFixed(1)}% above BOM cost · margin on price {(((entered - cost) / entered) * 100).toFixed(1)}%</div>}
@@ -206,15 +219,19 @@ function LineForm({ d, l, n, set, remove, printed }) {
   const fHits = fq.length < 2 ? [] : cat.formulas.filter((x) => `${x.code} ${x.name} ${x.brand || ""}`.toLowerCase().includes(fq.toLowerCase())).slice(0, 8);
   const pHits = pq.length < 2 ? [] : cat.packing.filter((x) => `${x.name} ${x.category || ""}`.toLowerCase().includes(pq.toLowerCase())).slice(0, 8);
   const packFrom = (code) => { const fm = fByCode[code]; const pcs = Number(fm?.pcs) || 1; return (fm?.pack || []).map((p) => ({ id: p.id, name: pById[p.id]?.name || p.id, category: pById[p.id]?.category || "", qty_pc: Math.round((p.qty / pcs) * 10000) / 10000 })); };
-  const useApproval = (a) => { set({ approval_no: a.no, formula_code: a.formula || "", product_name: l.product_name || a.cosmetic || a.products || "", description: a.ingredients || l.description, packaging: a.formula ? packFrom(a.formula) : l.packaging }); setAq(""); };
+  const tagsOf = (a) => (a?.tagged || []);
+  // One linked formula, or exactly one tagged formula: use it. Several tagged formulas (e.g. every NANO-50 sunscreen under RVH-15): the preparer picks which one below.
+  const useApproval = (a) => { const only = a.formula || (tagsOf(a).length === 1 ? tagsOf(a)[0].code : ""); set({ approval_no: a.no, formula_code: only, product_name: l.product_name || a.cosmetic || a.products || "", description: a.ingredients || l.description, packaging: only ? packFrom(only) : l.packaging }); setAq(""); };
   const useFormula = (x) => { set({ formula_code: x.code, product_name: l.product_name || x.name, packaging: packFrom(x.code) }); setFq(""); };
   const ap = cat.approvals.find((a) => a.no === l.approval_no);
   return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
     <div style={{ display: "flex", justifyContent: "space-between" }}><b>Product {n}</b>{remove && <button className="btn-ghost sm" onClick={remove}>Remove</button>}</div>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 10 }}>
       <Field label="Approval number (search)"><div style={{ position: "relative" }}><input className="inp" autoComplete="off" placeholder={l.approval_no || "Type approval no. or product…"} value={aq} onChange={(e) => setAq(e.target.value)} />
-        {apHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{apHits.map((a) => <div key={a.no} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => useApproval(a)}><b>{a.no}</b> {a.cosmetic || a.products} {!a.formula && <small style={{ color: "#b45309" }}> · no formula in BOM</small>}</div>)}</div>}</div>
-        {l.approval_no && <small className="small-muted">{l.approval_no}{ap && !ap.formula ? " — no formula in the BOM. Create it in the BOM app (Approved), then the price can be worked out." : ""}</small>}</Field>
+        {apHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{apHits.map((a) => <div key={a.no} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => useApproval(a)}><b>{a.no}</b> {a.cosmetic || a.products} {!a.formula && !tagsOf(a).length && <small style={{ color: "#b45309" }}> · no formula in BOM</small>}{!a.formula && tagsOf(a).length > 0 && <small style={{ color: "#047857" }}> · {tagsOf(a).length} formula{tagsOf(a).length > 1 ? "s" : ""} in BOM</small>}</div>)}</div>}</div>
+        {l.approval_no && <small className="small-muted">{l.approval_no}{ap && !ap.formula && !tagsOf(ap).length ? " — no formula in the BOM. Create it in the BOM app (Approved), then the price can be worked out." : ""}</small>}
+        {ap && !ap.formula && tagsOf(ap).length > 1 && <div style={{ marginTop: 6 }}><small className="small-muted">{ap.no} is on {tagsOf(ap).length} formulas in the BOM. Which one is this quote for?</small>
+          <select className="inp" value={l.formula_code || ""} onChange={(e) => { const x = tagsOf(ap).find((t) => t.code === e.target.value); if (x) set({ formula_code: x.code, product_name: l.product_name || x.name, packaging: packFrom(x.code) }); }}><option value="">Choose the formula…</option>{tagsOf(ap).map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}</select></div>}</Field>
       <Field label="Or pick a formula (for Proposed / Velite products)"><div style={{ position: "relative" }}><input className="inp" autoComplete="off" placeholder={l.formula_code || "Type formula name or code…"} value={fq} onChange={(e) => setFq(e.target.value)} />
         {fHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{fHits.map((x) => <div key={x.code} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => useFormula(x)}><b>{x.code}</b> {x.name}</div>)}</div>}</div></Field>
       <Field label="Product name on the quote *"><input className="inp" autoComplete="off" value={l.product_name} onChange={(e) => set({ product_name: e.target.value })} /></Field>
