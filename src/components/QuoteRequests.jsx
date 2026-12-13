@@ -9,8 +9,9 @@ const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
 const rpc = async (name, args) => { const { data, error } = await supabase.rpc(name, args); if (error) { toast(error.message, "err"); return { error }; } return { data }; };
 
 // ---------- list ----------
-export function Requests({ d }) {
+export function Requests({ d, focus, onFocused }) {
   const [f, setF] = useState(""); const [q, setQ] = useState(""); const [open, setOpen] = useState(null);
+  useEffect(() => { if (focus) { setOpen(focus); onFocused && onFocused(); } }, [focus]); // eslint-disable-line
   const by = useMemo(() => { const m = {}; for (const l of d.lines.rows) (m[l.request_id] ||= []).push(l); return m; }, [d.lines.rows]);
   const lastContact = useMemo(() => { const m = {}; for (const r of d.requests.rows) if (r.status === "sent" && r.sent_at) m[r.id] = new Date(r.sent_at).getTime(); for (const e of d.events.rows) if ((e.kind === "followup" || e.kind === "emailed") && m[e.request_id] !== undefined) m[e.request_id] = Math.max(m[e.request_id], new Date(e.at).getTime()); return m; }, [d.requests.rows, d.events.rows]);
   const age = (t) => Math.floor((Date.now() - t) / 86400000);

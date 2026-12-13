@@ -26,6 +26,7 @@ export default function Quotes() {
   const companies = useTable("zq_companies", { order: "sort", ascending: true });
   const terms = useTable("zq_terms", { order: "sort", ascending: true });
   const [parties, setParties] = useState([]); const [catalog, setCatalog] = useState(null); const [cd, setCd] = useState({ costs: [], rates: {}, purchase: {}, sell: {}, purchaseRates: {}, purchaseItems: [] });
+  const [focusId, setFocusId] = useState(null);
   const [cnt, setCnt] = useState({ q: 0, i: 0 });
   const loadMore = useCallback(async () => {
     Promise.all([supabase.from("zq_quotes").select("quote_number", { count: "exact", head: true }), supabase.from("zq_items").select("name", { count: "exact", head: true })]).then(([a, b]) => setCnt({ q: a.count || 0, i: b.count || 0 }));
@@ -36,7 +37,7 @@ export default function Quotes() {
   const reloadAll = () => { for (const t of [quotes, hist, contacts, items, requests, lines, prices, lineCosts, events, companies, terms]) t.reload(); loadMore(); };
   // earlier quotes joined to their customer, for the "earlier prices" box (approvers only)
   const history = useMemo(() => { if (!isApprover) return []; const qm = Object.fromEntries(quotes.rows.map((q) => [q.quote_number, q])); return hist.rows.map((l) => ({ ...l, quote_date: qm[l.quote_number]?.quote_date, customer_name: qm[l.quote_number]?.customer_name, zoho_customer_id: qm[l.quote_number]?.zoho_customer_id })); }, [isApprover, hist.rows, quotes.rows]);
-  const d = { isOwner, isApprover, me, canTpo, tpoParties, tpoOrders, requests, lines, prices, lineCosts, events, companies, terms, contacts: contacts.rows, catalog, costs: cd.costs, rates: cd.rates, purchase: cd.purchase, sell: cd.sell, purchaseRates: cd.purchaseRates, purchaseItems: cd.purchaseItems, history, reloadAll };
+  const d = { isOwner, isApprover, me, canTpo, tpoParties, tpoOrders, openRequest: (id) => { setFocusId(id); setView("requests"); }, requests, lines, prices, lineCosts, events, companies, terms, contacts: contacts.rows, catalog, costs: cd.costs, rates: cd.rates, purchase: cd.purchase, sell: cd.sell, purchaseRates: cd.purchaseRates, purchaseItems: cd.purchaseItems, history, reloadAll };
   const NAV = [["requests", "📋", "Quote requests", waiting || null], ["new", "➕", "New quote"], ["_h", "History from Zoho"], ["quotes", "📑", "Old quotes", quotes.rows.length || cnt.q], ["customers", "🤝", "Customers", contacts.rows.length], ["items", "🧴", "Items", items.rows.length || cnt.i], ...(isApprover ? [["_i", "Insights"], ["insights", "📊", "How quotes are going"]] : []), ["_s", "Setup"], ["settings", "⚙️", "Companies and terms"], ...(isOwner ? [["load", "⬆️", "Load from Zoho files"]] : [])];
   const SUB = { requests: isApprover ? "Open a request to see the BOM cost and earlier prices, then set the price and approve" : "Your quote requests and their prices once approved", new: "Ask for a quote. The approver sets the price", quotes: "Quotes made in Zoho Invoice, with their products, GST and terms", customers: "Zoho customers, linked to your Third-Party parties", items: "Products with HSN, pack size and packing-cost notes", insights: "Speed, results and prices, from the Hub and from the Zoho history", settings: "Who issues the quote and the terms printed on it", load: "Load or refresh the history from the Zoho export files" };
   return (
@@ -48,7 +49,7 @@ export default function Quotes() {
       </aside>
       <div className="nx-main">
         <div className="nx-top"><div><h2>{NAV.find((n) => n[0] === view)?.[2]}</h2><p>{SUB[view]}</p></div></div>
-        {view === "requests" ? <Requests d={d} />
+        {view === "requests" ? <Requests d={d} focus={focusId} onFocused={() => setFocusId(null)} />
           : view === "new" ? <NewQuote d={d} onDone={() => setView("requests")} />
           : view === "settings" ? <QuoteSettings d={d} />
           : view === "insights" && isApprover ? <QuoteInsights d={d} quotes={quotes.rows} />
