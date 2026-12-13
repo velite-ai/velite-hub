@@ -59,7 +59,7 @@ function Detail({ d, r, lines, onClose }) {
     {r.remarks && <p style={{ fontSize: 13 }}><b>Internal remarks:</b> {r.remarks}</p>}
     <details style={{ marginBottom: 8 }}><summary>Terms on this quote ({(r.terms || []).length})</summary><ol style={{ fontSize: 12.5 }}>{(r.terms || []).map((t, i) => <li key={i}>{t}</li>)}</ol></details>
     {pricing && <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", margin: "10px 0" }}>
-      <label>Valid for <input className="inp" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label>
+      <label>Valid for <input className="inp" autoComplete="off" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label>
       <button className="btn-primary" disabled={busy} onClick={approve}>Approve prices and give the quote its number</button>
       <button className="btn-ghost" disabled={busy} onClick={() => status("cancelled", "Cancelled by approver")}>Cancel request</button></div>}
     {!d.isApprover && r.status === "requested" && <div className="small-muted" style={{ margin: "8px 0" }}>Waiting for the price to be approved.</div>}
@@ -103,7 +103,7 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
           {draft.includeBox && <tr><td><b>Cost with box items</b></td><td style={{ textAlign: "right" }}><b>{money(lc.totalWithBox)}</b></td></tr>}
         </tbody></table>}
         {lc?.missing?.length > 0 && <div style={{ color: "#b45309", fontSize: 12.5 }}>No rate for: {lc.missing.join(", ")}. Cost is understated.</div>}
-        {lc && <div style={{ marginTop: 6, fontSize: 13 }}>Add <input className="inp" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pct ?? ""} onChange={(e) => setDraft({ pct: e.target.value })} /> % to BOM cost → <b>{draft.pct !== undefined && draft.pct !== "" ? money(cost * (1 + Number(draft.pct) / 100)) : "—"}</b> {draft.pct !== undefined && draft.pct !== "" && <button className="btn-ghost sm" onClick={() => setDraft({ price: (Math.round(cost * (1 + Number(draft.pct) / 100) * 100) / 100).toFixed(2), cost })}>Use this price</button>}</div>}
+        {lc && <div style={{ marginTop: 6, fontSize: 13 }}>Add <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pct ?? ""} onChange={(e) => setDraft({ pct: e.target.value })} /> % to BOM cost → <b>{draft.pct !== undefined && draft.pct !== "" ? money(cost * (1 + Number(draft.pct) / 100)) : "—"}</b> {draft.pct !== undefined && draft.pct !== "" && <button className="btn-ghost sm" onClick={() => setDraft({ price: (Math.round(cost * (1 + Number(draft.pct) / 100) * 100) / 100).toFixed(2), cost })}>Use this price</button>}</div>}
       </div>
       <div>
         <b style={{ fontSize: 13 }}>Earlier prices for “{l.product_name}”</b>
@@ -111,7 +111,7 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
           <div><u>To this customer</u>: {ep.mine.length ? ep.mine.slice(0, 4).map((x) => `${money(x.price)} (${dmy(x.date)})`).join(", ") : "none"}</div>
           <div><u>To others</u>: {ep.all.slice(0, 6).map((x) => `${money(x.price)}${x.qty ? ` ×${x.qty.toLocaleString("en-IN")}` : ""} (${dmy(x.date)})`).join(", ")}</div>
           <div className="small-muted">{ep.all.length} earlier quotes · lowest {money(Math.min(...ep.all.map((x) => x.price)))} · highest {money(Math.max(...ep.all.map((x) => x.price)))}</div></div>}
-        <div style={{ marginTop: 8 }}><label>Final price per piece (INR) <input className="inp" style={{ width: 110 }} type="number" step="0.01" min="0" value={draft.price ?? ""} onChange={(e) => setDraft({ price: e.target.value, cost })} /></label></div>
+        <div style={{ marginTop: 8 }}><label>Final price per piece (INR) <input className="inp" autoComplete="off" style={{ width: 110 }} type="number" step="0.01" min="0" value={draft.price ?? ""} onChange={(e) => setDraft({ price: e.target.value, cost })} /></label></div>
         {low && <div style={{ color: "#b45309", fontSize: 12.5 }}>Below BOM cost + {MIN_MARKUP}% ({money(cost * (1 + MIN_MARKUP / 100))}). You can still approve.</div>}
         {cost && entered > 0 && <div className="small-muted" style={{ fontSize: 12.5 }}>{(((entered - cost) / cost) * 100).toFixed(1)}% above BOM cost · margin on price {(((entered - cost) / entered) * 100).toFixed(1)}%</div>}
       </div>
@@ -154,14 +154,14 @@ export function NewQuote({ d, onDone }) {
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
       <Field label="Quote from"><select className="inp" value={f.company_id} onChange={(e) => set("company_id", e.target.value)}>{d.companies.rows.filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       <Field label="Find the customer (from Zoho history)"><ContactPicker contacts={d.contacts} onPick={pickContact} /></Field>
-      <Field label="Customer / company *"><input className="inp" value={f.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
-      <Field label="Contact person (“To,”)"><input className="inp" value={f.contact_person} onChange={(e) => set("contact_person", e.target.value)} /></Field>
-      <Field label="Company line (e.g. M/s …)"><input className="inp" value={f.company_line} onChange={(e) => set("company_line", e.target.value)} /></Field>
-      <Field label="City"><input className="inp" value={f.city} onChange={(e) => set("city", e.target.value)} /></Field>
-      <Field label="State"><input className="inp" value={f.state} onChange={(e) => set("state", e.target.value)} /></Field>
-      <Field label="Country"><input className="inp" value={f.country} onChange={(e) => set("country", e.target.value)} /></Field>
-      <Field label="Email"><input className="inp" value={f.email} onChange={(e) => set("email", e.target.value)} /></Field>
-      <Field label="Phone"><input className="inp" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
+      <Field label="Customer / company *"><input className="inp" autoComplete="off" value={f.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
+      <Field label="Contact person (“To,”)"><input className="inp" autoComplete="off" value={f.contact_person} onChange={(e) => set("contact_person", e.target.value)} /></Field>
+      <Field label="Company line (e.g. M/s …)"><input className="inp" autoComplete="off" value={f.company_line} onChange={(e) => set("company_line", e.target.value)} /></Field>
+      <Field label="City"><input className="inp" autoComplete="off" value={f.city} onChange={(e) => set("city", e.target.value)} /></Field>
+      <Field label="State"><input className="inp" autoComplete="off" value={f.state} onChange={(e) => set("state", e.target.value)} /></Field>
+      <Field label="Country"><input className="inp" autoComplete="off" value={f.country} onChange={(e) => set("country", e.target.value)} /></Field>
+      <Field label="Email"><input className="inp" autoComplete="off" value={f.email} onChange={(e) => set("email", e.target.value)} /></Field>
+      <Field label="Phone"><input className="inp" autoComplete="off" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></Field>
     </div>
     <h4 style={{ margin: "16px 0 6px" }}>Products</h4>
     {lines.map((l, i) => <LineForm key={i} d={d} l={l} n={i + 1} set={(v) => setLine(i, v)} remove={lines.length > 1 ? () => setLines((ls) => ls.filter((_, j) => j !== i)) : null} printed={f.include_printed} />)}
@@ -177,7 +177,7 @@ export function NewQuote({ d, onDone }) {
 
 function ContactPicker({ contacts, onPick }) {
   const [q, setQ] = useState(""); const hits = q.length < 2 ? [] : contacts.filter((c) => `${c.display_name} ${c.company_name || ""} ${c.email || ""} ${c.phone || ""}`.toLowerCase().includes(q.toLowerCase())).slice(0, 8);
-  return <div style={{ position: "relative" }}><input className="inp" placeholder="Type a name, company, email or phone…" value={q} onChange={(e) => setQ(e.target.value)} />
+  return <div style={{ position: "relative" }}><input className="inp" autoComplete="off" placeholder="Type a name, company, email or phone…" value={q} onChange={(e) => setQ(e.target.value)} />
     {hits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 240, overflow: "auto" }}>
       {hits.map((c) => <div key={c.zoho_id} style={{ padding: "6px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => { onPick(c); setQ(""); }}><b>{c.display_name}</b>{c.company_name ? ` · ${c.company_name}` : ""}<small className="small-muted"> {c.city || ""} {c.party_id ? "· existing party" : ""}</small></div>)}</div>}</div>;
 }
@@ -197,20 +197,20 @@ function LineForm({ d, l, n, set, remove, printed }) {
   return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
     <div style={{ display: "flex", justifyContent: "space-between" }}><b>Product {n}</b>{remove && <button className="btn-ghost sm" onClick={remove}>Remove</button>}</div>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 10 }}>
-      <Field label="Approval number (search)"><div style={{ position: "relative" }}><input className="inp" placeholder={l.approval_no || "Type approval no. or product…"} value={aq} onChange={(e) => setAq(e.target.value)} />
+      <Field label="Approval number (search)"><div style={{ position: "relative" }}><input className="inp" autoComplete="off" placeholder={l.approval_no || "Type approval no. or product…"} value={aq} onChange={(e) => setAq(e.target.value)} />
         {apHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{apHits.map((a) => <div key={a.no} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => useApproval(a)}><b>{a.no}</b> {a.cosmetic || a.products} {!a.formula && <small style={{ color: "#b45309" }}> · no formula in BOM</small>}</div>)}</div>}</div>
         {l.approval_no && <small className="small-muted">{l.approval_no}{ap && !ap.formula ? " — no formula in the BOM. Create it in the BOM app (Approved), then the price can be worked out." : ""}</small>}</Field>
-      <Field label="Or pick a formula (for Proposed / Velite products)"><div style={{ position: "relative" }}><input className="inp" placeholder={l.formula_code || "Type formula name or code…"} value={fq} onChange={(e) => setFq(e.target.value)} />
+      <Field label="Or pick a formula (for Proposed / Velite products)"><div style={{ position: "relative" }}><input className="inp" autoComplete="off" placeholder={l.formula_code || "Type formula name or code…"} value={fq} onChange={(e) => setFq(e.target.value)} />
         {fHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{fHits.map((x) => <div key={x.code} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => useFormula(x)}><b>{x.code}</b> {x.name}</div>)}</div>}</div></Field>
-      <Field label="Product name on the quote *"><input className="inp" value={l.product_name} onChange={(e) => set({ product_name: e.target.value })} /></Field>
-      <Field label="Pack size"><input className="inp" value={l.pack_size} onChange={(e) => set({ pack_size: e.target.value })} placeholder="e.g. 50g, 100ml" /></Field>
-      <Field label="Quantity (pcs) *"><input className="inp" type="number" min="1" value={l.qty} onChange={(e) => set({ qty: e.target.value })} /></Field>
+      <Field label="Product name on the quote *"><input className="inp" autoComplete="off" value={l.product_name} onChange={(e) => set({ product_name: e.target.value })} /></Field>
+      <Field label="Pack size"><input className="inp" autoComplete="off" value={l.pack_size} onChange={(e) => set({ pack_size: e.target.value })} placeholder="e.g. 50g, 100ml" /></Field>
+      <Field label="Quantity (pcs) *"><input className="inp" autoComplete="off" type="number" min="1" value={l.qty} onChange={(e) => set({ qty: e.target.value })} /></Field>
     </div>
     <Field label="Ingredients / description (printed in grey under the name)"><textarea className="inp" rows="2" value={l.description} onChange={(e) => set({ description: e.target.value })} /></Field>
     <div><b style={{ fontSize: 13 }}>Packaging used for this quote</b>
       {(l.packaging || []).map((p, i) => <div key={i} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, margin: "3px 0" }}><span style={{ flex: 1 }}>{p.name} <small className="small-muted">{p.category}{isPrinted(p.category) ? (printed ? " · printed, included" : " · printed, left out of the price") : ""}</small></span>
-        <input className="inp" style={{ width: 70 }} type="number" step="0.01" value={p.qty_pc} onChange={(e) => set({ packaging: l.packaging.map((x, j) => j === i ? { ...x, qty_pc: e.target.value } : x) })} title="Quantity per piece" /><button className="btn-ghost sm" onClick={() => set({ packaging: l.packaging.filter((_, j) => j !== i) })}>×</button></div>)}
-      <div style={{ position: "relative", maxWidth: 360 }}><input className="inp" placeholder="Change or add packaging: type a bottle, tube, jar, pump…" value={pq} onChange={(e) => setPq(e.target.value)} />
+        <input className="inp" autoComplete="off" style={{ width: 70 }} type="number" step="0.01" value={p.qty_pc} onChange={(e) => set({ packaging: l.packaging.map((x, j) => j === i ? { ...x, qty_pc: e.target.value } : x) })} title="Quantity per piece" /><button className="btn-ghost sm" onClick={() => set({ packaging: l.packaging.filter((_, j) => j !== i) })}>×</button></div>)}
+      <div style={{ position: "relative", maxWidth: 360 }}><input className="inp" autoComplete="off" placeholder="Change or add packaging: type a bottle, tube, jar, pump…" value={pq} onChange={(e) => setPq(e.target.value)} />
         {pHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{pHits.map((x) => <div key={x.id} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => { set({ packaging: [...(l.packaging || []), { id: x.id, name: x.name, category: x.category || "", qty_pc: 1 }] }); setPq(""); }}>{x.name} <small className="small-muted">{x.category}</small></div>)}</div>}</div>
     </div>
   </div>;
@@ -231,9 +231,9 @@ export function QuoteSettings({ d }) {
     <table className="tbl"><thead><tr><th>Kind</th><th>Name</th><th>On by default</th><th>In use</th></tr></thead><tbody>{[...d.terms.rows].sort((a, b) => a.kind.localeCompare(b.kind) || a.sort - b.sort).map((t) => <tr key={t.id}><td>{t.kind === "note" ? "Note" : "Term"}</td><td>{t.label}<small className="small-muted" style={{ display: "block" }}>{t.body.slice(0, 120)}</small></td>
       <td><input type="checkbox" disabled={!d.isApprover} checked={t.default_on} onChange={() => toggleTerm(t, "default_on")} /></td><td><input type="checkbox" disabled={!d.isApprover} checked={t.is_active} onChange={() => toggleTerm(t, "is_active")} /></td></tr>)}</tbody></table>
     {edit && <Modal title={edit.id ? "Edit company" : "Add a company"} onClose={() => setEdit(null)} actions={<><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" onClick={saveCo}>Save</button></>}>
-      <Field label="Company name"><input className="inp" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
+      <Field label="Company name"><input className="inp" autoComplete="off" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
       <Field label="Address (as printed on the quote)"><textarea className="inp" rows="3" value={edit.address || ""} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
-      <Field label="GSTIN"><input className="inp" value={edit.gstin || ""} onChange={(e) => setEdit({ ...edit, gstin: e.target.value })} /></Field>
+      <Field label="GSTIN"><input className="inp" autoComplete="off" value={edit.gstin || ""} onChange={(e) => setEdit({ ...edit, gstin: e.target.value })} /></Field>
       {edit.id && <label><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} /> In use</label>}
     </Modal>}
   </div>;
