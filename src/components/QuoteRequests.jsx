@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
 import { STATUS, isPrinted, lineCost, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
-import { downloadQuotePdf } from "../lib/quotePdf";
+import { downloadQuotePdf, buildQuotePdf } from "../lib/quotePdf";
 
 const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
 const rpc = async (name, args) => { const { data, error } = await supabase.rpc(name, args); if (error) { toast(error.message, "err"); return { error }; } return { data }; };
@@ -36,6 +36,9 @@ function Detail({ d, r, lines, onClose }) {
   const events = d.events.rows.filter((e) => e.request_id === r.id);
   const [draft, setDraft] = useState({}); const [busy, setBusy] = useState(false); const [valid, setValid] = useState(r.valid_days || 15);
   const company = d.companies.rows.find((c) => c.id === r.company_id);
+  const [mails, setMails] = useState([]); const [mailOpen, setMailOpen] = useState(false);
+  const loadMails = useCallback(async () => { const { data } = await supabase.from("zq_mails").select("id, to_addrs, status, error, attachments, sent_by_name, sent_at").eq("request_id", r.id).order("sent_at", { ascending: false }); setMails(data || []); }, [r.id]);
+  useEffect(() => { if (r.status !== "requested") loadMails(); }, [loadMails, r.status]);
   const pricing = d.isApprover && r.status === "requested";
   const done = async (p) => { setBusy(true); await p; setBusy(false); d.reloadAll(); };
   const approve = async () => {
@@ -65,9 +68,12 @@ function Detail({ d, r, lines, onClose }) {
     {!d.isApprover && r.status === "requested" && <div className="small-muted" style={{ margin: "8px 0" }}>Waiting for the price to be approved.</div>}
     {r.status !== "requested" && r.status !== "cancelled" && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
       <button className="btn-primary" onClick={pdf}>Download PDF</button>
-      {r.status === "approved" && <button className="btn-ghost" disabled={busy} onClick={() => status("sent")}>Mark as shared with the party</button>}
+      {["approved", "sent"].includes(r.status) && <button className="btn-primary" onClick={() => setMailOpen(true)}>✉ Email to the party…</button>}
+      {r.status === "approved" && <button className="btn-ghost" disabled={busy} onClick={() => status("sent")}>Mark as shared (sent another way)</button>}
       {["approved", "sent"].includes(r.status) && <><button className="btn-ghost" disabled={busy} onClick={() => status("accepted")}>Party accepted</button><button className="btn-ghost" disabled={busy} onClick={lost}>Lost</button><button className="btn-ghost" disabled={busy} onClick={() => status("expired")}>Expired</button></>}
     </div>}
+    {mails.length > 0 && <div style={{ margin: "6px 0" }}>{mails.map((m) => <div key={m.id} className="small-muted" title={m.error || ""}>{m.status === "sent" ? "✔" : "✖"} {dmy(m.sent_at)} · {m.sent_by_name || "—"} · emailed to {m.to_addrs.join(", ")} · {(m.attachments || []).join(", ")}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
+    {mailOpen && <MailQuote r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent")} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
     {r.outcome_reason && <div className="small-muted">Reason: {r.outcome_reason}</div>}
     {r.status === "requested" && r.created_by === d.me.id && <button className="btn-ghost sm" disabled={busy} onClick={() => status("cancelled", "Cancelled by the person who asked")}>Cancel my request</button>}
     {events.length > 0 && <div className="small-muted" style={{ marginTop: 8 }}>{events.map((e) => `${dmy(e.at)} ${e.kind} (${e.by_name || ""})`).join(" · ")}</div>}
@@ -237,4 +243,51 @@ export function QuoteSettings({ d }) {
       {edit.id && <label><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} /> In use</label>}
     </Modal>}
   </div>;
+}
+
+
+const b64 = (file) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(",")[1]); fr.onerror = () => no(new Error("Could not read the file")); fr.readAsDataURL(file); });
+const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
+const parseMails = (s) => { const p = String(s || "").split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean); return { list: [...new Set(p.filter((x) => EMAIL_RE.test(x)))], bad: p.filter((x) => !EMAIL_RE.test(x)) }; };
+
+// Email the approved quote: the PDF is made here, and packaging pictures can be added. Nothing is sent until Send is pressed.
+function MailQuote({ r, company, makePdf, already, onClose, onDone, onFail }) {
+  const [ask, dialog] = useConfirm();
+  const cname = company?.name || "Velite";
+  const [to, setTo] = useState(r.email || ""); const [cc, setCc] = useState("");
+  const [subject, setSubject] = useState(`Quotation ${r.quote_no} from ${cname}`);
+  const [body, setBody] = useState(`Dear ${r.contact_person || "Sir / Madam"},\n\nThank you for your enquiry. Please find attached our quotation ${r.quote_no}${r.valid_days ? `, valid for ${r.valid_days} days` : ""}.\n\nKindly go through the rates and terms. Please write to us if you need any change.\n\nRegards,\n${cname}`);
+  const [files, setFiles] = useState([]); const [busy, setBusy] = useState(false);
+  const wantsImage = /image/i.test(r.note_text || "");
+  const pick = (e) => { const f = [...e.target.files]; e.target.value = ""; setFiles((x) => [...x, ...f].slice(0, 5)); };
+  const send = async () => {
+    const t = parseMails(to), c = parseMails(cc);
+    if (!t.list.length) { toast("Enter the party's email address", "err"); return; }
+    if (t.bad.length || c.bad.length) { toast(`These do not look like email addresses: ${[...t.bad, ...c.bad].join(", ")}`, "err"); return; }
+    if (wantsImage && !files.length && !(await ask({ title: "No picture attached", body: "The note on this quote mentions an image, but no picture is attached. Send without it?", okText: "Send anyway" }))) return;
+    if (!(await ask({ title: already ? "Email it AGAIN?" : "Email the quote now?", body: `${already ? "This quote was already emailed. " : ""}To: ${t.list.join(", ")}\nVelite is copied automatically.\nAn email cannot be taken back once sent.`, okText: "Send" }))) return;
+    setBusy(true);
+    try {
+      const doc = await makePdf(); const pdf = doc.output("datauristring").split(",")[1];
+      const attachments = [{ name: `${r.quote_no}.pdf`, content: pdf }];
+      for (const f of files) attachments.push({ name: f.name, content: await b64(f) });
+      const { error } = await supabase.functions.invoke("zq-send-mail", { body: { request_id: r.id, to: t.list, cc: c.list, subject, body, attachments, force: already } });
+      if (error) { let msg = error.message; try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch { /* keep generic */ } toast(msg, "err"); onFail(); setBusy(false); return; }
+      toast("Quote emailed"); onDone();
+    } catch (e) { toast(e.message || "Could not send", "err"); setBusy(false); }
+  };
+  return <Modal wide title={`Email ${r.quote_no} · ${r.customer_name}`} onClose={onClose}
+    actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={send} disabled={busy}>{busy ? "Sending…" : "✉ Send"}</button></>}>
+    {dialog}
+    <div className="small-muted" style={{ marginBottom: 8 }}>This is what the party will receive, with the quote PDF attached. Nothing is sent until you press Send. It leaves from thirdparty@velite.in; replies come back there.</div>
+    <Field label="To" hint="Add more with commas."><input className="inp" autoComplete="off" value={to} onChange={(e) => setTo(e.target.value)} placeholder="party@example.com" /></Field>
+    <Field label="Copy" hint="velite@velite.in is always copied."><input className="inp" autoComplete="off" value={cc} onChange={(e) => setCc(e.target.value)} /></Field>
+    <Field label="Subject"><input className="inp" autoComplete="off" value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>
+    <Field label="Message"><textarea className="inp" rows={9} value={body} onChange={(e) => setBody(e.target.value)} /></Field>
+    <div className="form-label">Attachments</div>
+    <div style={{ fontSize: 13 }}>📄 {r.quote_no}.pdf <small className="small-muted">(made automatically)</small></div>
+    {files.map((f, i) => <div key={i} style={{ fontSize: 13 }}>📎 {f.name} <small className="small-muted">{Math.round(f.size / 1024)} KB</small> <button className="btn-ghost sm" onClick={() => setFiles((x) => x.filter((_, j) => j !== i))}>remove</button></div>)}
+    <label className="btn-ghost sm" style={{ display: "inline-block", marginTop: 6, cursor: "pointer" }}>＋ Add a packaging picture or PDF<input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" multiple style={{ display: "none" }} onChange={pick} /></label>
+    {wantsImage && !files.length && <div className="small-muted" style={{ color: "#b45309", marginTop: 4 }}>⚠ The note on this quote refers to an image. Add the packaging picture.</div>}
+  </Modal>;
 }
