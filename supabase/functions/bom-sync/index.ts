@@ -38,8 +38,11 @@ Deno.serve(async (req) => {
     // selling price + MRP: only when the BOM app sends them (an older export has none and must not wipe what is stored)
     const PRC = d.formulas.filter((f: any) => f.sell_price !== undefined).map((f: any) => ({ code: f.code, sell_price: num(f.sell_price), mrp: num(f.mrp), sell_price_date: f.sell_price_date ? String(f.sell_price_date).slice(0, 10) : null, synced_at: now }));
 
+    // cost per piece in parts and category tags, only when the BOM app sends them (an older export has none and must not wipe what is stored)
+    const CST = d.formulas.filter((f: any) => f.cost && typeof f.cost === "object").map((f: any) => ({ code: f.code, cats: f.cats || null, cost: f.cost, synced_at: now }));
+
     const db = createClient(url, svc);
-    for (const [table, rows, onConflict] of [["bom_raw_materials", R, "id"], ["bom_packing_items", P, "id"], ["bom_formulas", F, "code"], ["bom_approvals", A, "approval_no"], ["bom_formula_prices", PRC, "code"]] as const) {
+    for (const [table, rows, onConflict] of [["bom_raw_materials", R, "id"], ["bom_packing_items", P, "id"], ["bom_formulas", F, "code"], ["bom_approvals", A, "approval_no"], ["bom_formula_prices", PRC, "code"], ["bom_formula_costs", CST, "code"]] as const) {
       for (let i = 0; i < rows.length; i += 200) {
         const w = await db.from(table).upsert(rows.slice(i, i + 200), { onConflict });
         if (w.error) return reply(500, { error: `${table}: ${w.error.message}` });
