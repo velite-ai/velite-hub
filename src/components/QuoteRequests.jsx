@@ -87,12 +87,20 @@ function Detail({ d, r, lines, onClose }) {
 }
 
 function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
-  const costRow = d.costs.find((c) => c.code === l.formula_code);
+  // A request made without a formula (or with the wrong one): the approver can choose it here, for this pricing.
+  const [fq, setFq] = useState("");
+  const cat = d.catalog || { approvals: [], formulas: [], packing: [] };
+  const fcode = draft.formula || l.formula_code;
+  const lpack = draft.packaging || l.packaging;
+  const apx = cat.approvals.find((a) => a.no === l.approval_no);
+  const choices = useMemo(() => { const t = apx?.tagged || []; const q = fq.trim().toLowerCase(); if (q.length >= 2) return cat.formulas.filter((x) => `${x.code} ${x.name}`.toLowerCase().includes(q)).slice(0, 10).map((x) => ({ code: x.code, name: x.name })); return fq ? [] : t; }, [apx, fq, cat.formulas]);
+  const chooseFormula = (code) => { const fm = cat.formulas.find((x) => x.code === code); if (!fm) return; const pcs = Number(fm.pcs) || 1; const pb = Object.fromEntries(cat.packing.map((x) => [x.id, x])); setDraft({ formula: code, packaging: (fm.pack || []).map((q) => ({ id: q.id, name: pb[q.id]?.name || q.id, category: pb[q.id]?.category || "", qty_pc: Math.round((q.qty / pcs) * 10000) / 10000 })), pick: {} }); setFq(""); };
+  const costRow = d.costs.find((c) => c.code === fcode);
   const [pf, setPf] = useState(null); const [pq, setPq] = useState("");
   // Purchase rate per packing line: the item picked for THIS quote first, else the remembered BOM-to-Purchase link
   const purchaseMap = useMemo(() => { const m = { ...(d.purchase || {}) }; for (const [id, key] of Object.entries(draft.pick || {})) { const r = d.purchaseRates?.[key]; if (r) m[id] = { rate: r.rate, date: r.date, key }; else delete m[id]; } return m; }, [d.purchase, d.purchaseRates, draft.pick]);
-  const lc = pricing ? lineCost(costRow, l.packaging, d.rates, printed, purchaseMap, draft.pmMarkup) : null;
-  const sell = pricing ? d.sell?.[l.formula_code] : null;
+  const lc = pricing ? lineCost(costRow, lpack, d.rates, printed, purchaseMap, draft.pmMarkup) : null;
+  const sell = pricing ? d.sell?.[fcode] : null;
   const pItems = useMemo(() => pq.length < 2 ? [] : (d.purchaseItems || []).filter((x) => `${x.name} ${x.type || ""}`.toLowerCase().includes(pq.toLowerCase())).slice(0, 8), [pq, d.purchaseItems]);
   const keyOf = (id) => draft.pick?.[id] || d.purchase?.[id]?.key;
   const remember = async (id) => { const key = draft.pick?.[id]; if (!key) return; const { error } = await supabase.rpc("zq_link_packing", { p_bom_pm: id, p_key: key }); if (error) toast("Could not remember: " + error.message); else { toast("Remembered for later quotes"); d.reloadAll(); } };
@@ -104,10 +112,14 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
     <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
       <div><b>{l.product_name}</b> <span className="small-muted">{l.pack_size} · {Number(l.qty || 0).toLocaleString("en-IN")} {l.unit}{l.approval_no ? ` · ${l.approval_no}` : ""}{l.formula_code ? ` · formula ${l.formula_code}` : ""}</span>
-        {!l.formula_code && pricing && <div style={{ color: "#b45309", fontSize: 13 }}>No formula linked in the BOM. Create it in the BOM app (Approved or Proposed), then refresh the BOM sync.</div>}</div>
+        {pricing && !l.formula_code && <div style={{ fontSize: 13, marginTop: 4 }}>
+          <span style={{ color: draft.formula ? "#047857" : "#b45309" }}>{draft.formula ? `Using formula ${draft.formula} for this price.` : "No formula was chosen for this request."}</span>{" "}
+          {choices.length > 0 && !fq && <select className="inp" style={{ maxWidth: 320 }} value={draft.formula || ""} onChange={(e) => e.target.value && chooseFormula(e.target.value)}><option value="">{l.approval_no} is on {choices.length} formulas: choose one…</option>{choices.map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}</select>}
+          <div style={{ position: "relative", maxWidth: 320, marginTop: 4 }}><input className="inp" autoComplete="off" placeholder="…or search any formula by name" value={fq} onChange={(e) => setFq(e.target.value)} />
+            {fq.trim().length >= 2 && choices.length > 0 && <div style={{ position: "absolute", zIndex: 6, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{choices.map((t) => <div key={t.code} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => chooseFormula(t.code)}>{t.name}</div>)}</div>}</div></div>}</div>
       {price && <b>{inr(price.price)} per piece</b>}
     </div>
-    <div className="small-muted" style={{ fontSize: 12.5 }}>Packaging: {(l.packaging || []).map((p) => `${p.name}${isPrinted(p.category) ? (printed ? " (printed, included)" : " (printed, left out)") : ""}`).join("; ") || "none chosen"}</div>
+    <div className="small-muted" style={{ fontSize: 12.5 }}>Packaging: {(lpack || []).map((p) => `${p.name}${isPrinted(p.category) ? (printed ? " (printed, included)" : " (printed, left out)") : ""}`).join("; ") || "none chosen"}</div>
     {pricing && <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "minmax(240px,1fr) minmax(240px,1fr)", gap: 14 }}>
       <div>
         <b style={{ fontSize: 13 }}>Cost per piece</b>
