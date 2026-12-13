@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
-import { STATUS, isPrinted, lineCost, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
+import { STATUS, isPrinted, lineCost, quoteBuild, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
 import { downloadQuotePdf, buildQuotePdf } from "../lib/quotePdf";
 
 const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
@@ -117,7 +117,10 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   const remember = async (id) => { const key = draft.pick?.[id]; if (!key) return; const { error } = await supabase.rpc("zq_link_packing", { p_bom_pm: id, p_key: key }); if (error) toast("Could not remember: " + error.message); else { toast("Remembered for later quotes"); d.reloadAll(); } };
   const zohoIds = useMemo(() => [r.contact_id, ...d.contacts.filter((c) => r.party_id && c.party_id === r.party_id).map((c) => c.zoho_id)].filter(Boolean), [r, d.contacts]);
   const ep = useMemo(() => pricing ? earlierPrices(d.history, l.product_name, zohoIds) : { mine: [], all: [] }, [pricing, d.history, l.product_name, zohoIds]);
-  const cost = draft.includeBox ? lc?.totalWithBox : lc?.total;
+  const misc = draft.misc || [];
+  const qb = pricing ? quoteBuild(lc, draft.pct, misc, printed) : null;
+  const cost = qb ? Math.round(qb.costBefore * 100) / 100 : null; // cost before margin: stored with the approval for the insights
+  const setMisc = (i, v) => setDraft({ misc: misc.map((x, j) => j === i ? { ...x, ...v } : x) });
   const entered = Number(draft.price) || 0;
   const low = cost && entered && entered < cost * (1 + MIN_MARKUP / 100);
   return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
@@ -138,9 +141,16 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
     <div className="small-muted" style={{ fontSize: 12.5 }}>Packaging: {(lpack || []).map((p) => `${p.name}${isPrinted(p.category) ? (printed ? " (printed, included)" : " (printed, left out)") : ""}`).join("; ") || "none chosen"}</div>
     {pricing && <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "minmax(240px,1fr) minmax(240px,1fr)", gap: 14 }}>
       <div>
-        <b style={{ fontSize: 13 }}>Cost per piece</b>
-        {!lc ? <div className="small-muted">No BOM cost for this product yet. {l.formula_code ? "Refresh the BOM sync after the BOM app update." : ""} You can still type a price.</div> : <table className="tbl" style={{ fontSize: 13 }}><tbody>
-          <tr><td>Material cost <small className="small-muted">(raw material only)</small></td><td style={{ textAlign: "right" }}>{money(lc.parts.rm)}</td></tr>
+        <b style={{ fontSize: 13 }}>How the price is built (per piece)</b>
+        {!lc ? <div className="small-muted">No BOM cost for this product yet. {l.formula_code ? "Refresh the BOM sync after the BOM app update." : ""} You can still type a price.</div> : <>
+        <table className="tbl" style={{ fontSize: 13 }}><tbody>
+          <tr><td colSpan="2" style={{ background: "#f1f5f9" }}><b>1. Material cost + margin</b></td></tr>
+          <tr><td>Material cost <small className="small-muted">(raw material only)</small></td><td style={{ textAlign: "right" }}>{money(qb.rm)}</td></tr>
+          <tr><td>Processing</td><td style={{ textAlign: "right" }}>{money(qb.processing)}</td></tr>
+          <tr><td>Wastage ({qb.wastePct}% on material)</td><td style={{ textAlign: "right" }}>{money(qb.wasteMat)}</td></tr>
+          <tr><td>Margin <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pct ?? ""} onChange={(e) => setDraft({ pct: e.target.value })} /> %</td><td style={{ textAlign: "right" }}>{money(qb.margin)}</td></tr>
+          <tr><td><b>A = Material cost + margin</b></td><td style={{ textAlign: "right" }}><b>{money(qb.A)}</b></td></tr>
+          <tr><td colSpan="2" style={{ background: "#f1f5f9" }}><b>2. Packing material</b> <small className="small-muted">(at cost, no margin)</small></td></tr>
           {lc.items.filter((x) => printed || !x.printed).map((x) => <tr key={x.id}><td style={{ fontSize: 12.5 }}>{x.name}{x.printed ? " (printed)" : ""} <small className="small-muted"><input className="inp" autoComplete="off" style={{ width: 56, padding: "1px 4px" }} type="number" step="0.01" value={(lpack.find((q) => q.id === x.id)?.qty_pc) ?? x.qty} onChange={(e) => setQty(x.id, e.target.value)} title="Quantity per piece" /> × {x.src === "none" ? "no rate" : money(x.rate)}{x.src === "purchase" ? ` · Purchase ${dmy(x.date)}` : x.src === "bom" ? " · BOM rate" : ""}</small>
             {" "}{!String(x.id).startsWith("pu:") && <a href="#pick" style={{ fontSize: 12 }} onClick={(e) => { e.preventDefault(); setPf(pf === x.id ? null : x.id); setPq(""); }}>{x.src === "purchase" ? "change" : "pick from Purchase"}</a>}
             {" "}<a href="#drop" style={{ fontSize: 12, color: "#b91c1c" }} onClick={(e) => { e.preventDefault(); dropPacking(x.id); }}>remove</a>
@@ -148,12 +158,9 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
             {pf === x.id && <div style={{ position: "relative", maxWidth: 300 }}><input className="inp" autoComplete="off" autoFocus placeholder="Type a bottle, tube, carton… from Purchase" value={pq} onChange={(e) => setPq(e.target.value)} />
               {pItems.length > 0 && <div style={{ position: "absolute", zIndex: 6, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{pItems.map((m) => { const r = d.purchaseRates?.[m.key]; return <div key={m.key} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 12.5 }} onClick={() => { setDraft({ pick: { ...(draft.pick || {}), [x.id]: m.key } }); setPf(null); setPq(""); }}>{m.name} <small className="small-muted">{r ? `${money(r.rate)} (${dmy(r.date)})` : "no PO rate yet"}</small></div>; })}</div>}</div>}</td>
             <td style={{ textAlign: "right", verticalAlign: "top" }}>{money(x.value)}</td></tr>)}
-          <tr><td>Processing</td><td style={{ textAlign: "right" }}>{money(lc.parts.processing)}</td></tr>
-          <tr><td>Wastage ({lc.wastePct}%)</td><td style={{ textAlign: "right" }}>{money(lc.parts.waste)}</td></tr>
-          <tr><td><b>Cost</b></td><td style={{ textAlign: "right" }}><b>{money(lc.total)}</b></td></tr>
-          <tr style={{ color: "#64748b" }}><td><label><input type="checkbox" checked={!!draft.includeBox} onChange={(e) => setDraft({ includeBox: e.target.checked })} /> Box items (separate)</label></td><td style={{ textAlign: "right" }}>{money(lc.parts.box)}</td></tr>
-          {draft.includeBox && <tr><td><b>Cost with box items</b></td><td style={{ textAlign: "right" }}><b>{money(lc.totalWithBox)}</b></td></tr>}
-        </tbody></table>}
+          {!lc.items.filter((x) => printed || !x.printed).length && <tr><td colSpan="2" className="small-muted">No packing yet. Add it below.</td></tr>}
+          <tr><td><b>Packing total</b></td><td style={{ textAlign: "right" }}><b>{money(qb.packing)}</b></td></tr>
+        </tbody></table>
         {lc && <div style={{ position: "relative", maxWidth: 420, marginTop: 6 }}><b style={{ fontSize: 12.5 }}>Add packing from Purchase</b>
           <input className="inp" autoComplete="off" placeholder="Type e.g. airless bottle, pump, cap, jar…" value={aq} onChange={(e) => setAq(e.target.value)} />
           {aHits.length > 0 && <div style={{ position: "absolute", zIndex: 7, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 240, overflow: "auto" }}>{aHits.map((m) => { const r = d.purchaseRates?.[m.key]; return <div key={m.key} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 12.5 }} onClick={() => addPacking(m)}>{m.name} <small className="small-muted">{m.type}{m.printed ? " · printed" : ""} · {r ? `${money(r.rate)} (${dmy(r.date)})` : "no PO rate yet"}</small></div>; })}</div>}</div>}
@@ -161,7 +168,14 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
           <div className="small-muted">Latest Purchase-app rate (before GST) is used: {lc.fromPurchase.map((x) => `${x.name} ${money(x.base)} (${dmy(x.date)})`).join("; ")}.</div>
           <div>Markup on these Purchase rates <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pmMarkup ?? ""} onChange={(e) => setDraft({ pmMarkup: e.target.value })} /> %{draft.pmMarkup ? ` → ${lc.fromPurchase.map((x) => `${x.name} ${money(x.rate)}`).join("; ")}` : ""}</div></div>}
         {lc?.missing?.length > 0 && <div style={{ color: "#b45309", fontSize: 12.5 }}>No rate for: {lc.missing.join(", ")}. Cost is understated.</div>}
-        {lc && <div style={{ marginTop: 6, fontSize: 13 }}>Add <input className="inp" autoComplete="off" style={{ width: 64 }} type="number" step="0.5" placeholder="%" value={draft.pct ?? ""} onChange={(e) => setDraft({ pct: e.target.value })} /> % to BOM cost → <b>{draft.pct !== undefined && draft.pct !== "" ? money(cost * (1 + Number(draft.pct) / 100)) : "—"}</b> {draft.pct !== undefined && draft.pct !== "" && <button className="btn-ghost sm" onClick={() => setDraft({ price: (Math.round(cost * (1 + Number(draft.pct) / 100) * 100) / 100).toFixed(2), cost })}>Use this price</button>}</div>}
+        
+        <table className="tbl" style={{ fontSize: 13, marginTop: 6 }}><tbody>
+          <tr><td colSpan="3" style={{ background: "#f1f5f9" }}><b>3. Miscellaneous items</b> <small className="small-muted">(amount per piece)</small></td></tr>
+          {misc.map((x, i) => <tr key={i}><td><input className="inp" autoComplete="off" placeholder="e.g. Freight, mono carton…" value={x.name} onChange={(e) => setMisc(i, { name: e.target.value })} /></td><td style={{ width: 90 }}><input className="inp" autoComplete="off" type="number" step="0.01" placeholder="0.00" value={x.amt} onChange={(e) => setMisc(i, { amt: e.target.value })} /></td><td style={{ width: 24 }}><a href="#x" style={{ color: "#b91c1c" }} onClick={(e) => { e.preventDefault(); setDraft({ misc: misc.filter((_, j) => j !== i) }); }}>×</a></td></tr>)}
+          <tr><td colSpan="3"><button className="btn-ghost sm" onClick={() => setDraft({ misc: [...misc, { name: "", amt: "" }] })}>+ Add another item</button>{lc.parts.box > 0 && !misc.some((x) => x.box) && <> <a href="#b" style={{ fontSize: 12 }} onClick={(e) => { e.preventDefault(); setDraft({ misc: [...misc, { name: "Box items (from BOM)", amt: String(Math.round(lc.parts.box * 100) / 100), box: true }] }); }}>add the BOM's box items ({money(lc.parts.box)})</a></>}</td></tr>
+          <tr><td><b>Miscellaneous total</b></td><td colSpan="2" style={{ textAlign: "right" }}><b>{money(qb.miscTotal)}</b></td></tr>
+          <tr style={{ background: "#eef2ff" }}><td><b>Total = A + Packing + Miscellaneous</b></td><td colSpan="2" style={{ textAlign: "right", fontSize: 15 }}><b>{money(qb.total)}</b></td></tr>
+        </tbody></table></>}
       </div>
       <div>
         <b style={{ fontSize: 13 }}>Earlier prices for “{l.product_name}”</b>
@@ -170,10 +184,11 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
           <div><u>To others</u>: {ep.all.slice(0, 6).map((x) => `${money(x.price)}${x.qty ? ` ×${x.qty.toLocaleString("en-IN")}` : ""} (${dmy(x.date)})`).join(", ")}</div>
           <div className="small-muted">{ep.all.length} earlier quotes · lowest {money(Math.min(...ep.all.map((x) => x.price)))} · highest {money(Math.max(...ep.all.map((x) => x.price)))}</div></div>}
         {sell?.price > 0 && <div style={{ marginTop: 8, fontSize: 13, background: "#f1f5f9", borderRadius: 6, padding: "6px 8px" }}>BOM sell price: <b>{money(sell.price)}</b>{sell.date ? <small className="small-muted"> (set {dmy(sell.date)})</small> : ""}{sell.mrp > 0 ? <small className="small-muted"> · MRP {money(sell.mrp)}</small> : ""}
-          {cost ? <div className="small-muted" style={{ fontSize: 12.5 }}>{(((sell.price - cost) / cost) * 100).toFixed(1)}% above this cost{entered > 0 ? ` · your price is ${(((entered - sell.price) / sell.price) * 100).toFixed(1)}% ${entered >= sell.price ? "above" : "below"} the BOM sell price` : ""}</div> : null}</div>}
-        <div style={{ marginTop: 8 }}><label>Final price per piece (INR) <input className="inp" autoComplete="off" style={{ width: 110 }} type="number" step="0.01" min="0" value={draft.price ?? ""} onChange={(e) => setDraft({ price: e.target.value, cost })} /></label></div>
-        {low && <div style={{ color: "#b45309", fontSize: 12.5 }}>Below BOM cost + {MIN_MARKUP}% ({money(cost * (1 + MIN_MARKUP / 100))}). You can still approve.</div>}
-        {cost && entered > 0 && <div className="small-muted" style={{ fontSize: 12.5 }}>{(((entered - cost) / cost) * 100).toFixed(1)}% above BOM cost · margin on price {(((entered - cost) / entered) * 100).toFixed(1)}%</div>}
+          {qb ? <div className="small-muted" style={{ fontSize: 12.5 }}>Total above is {qb.total > 0 ? `${(((qb.total - sell.price) / sell.price) * 100).toFixed(1)}% ${qb.total >= sell.price ? "above" : "below"}` : "—"} the BOM sell price{entered > 0 ? ` · your final price is ${(((entered - sell.price) / sell.price) * 100).toFixed(1)}% ${entered >= sell.price ? "above" : "below"} it` : ""}</div> : null}</div>}
+        <div style={{ marginTop: 10, border: "2px solid #2563eb", borderRadius: 8, padding: "8px 10px" }}><label><b>4. Final price to quote, per piece (INR)</b><br /><input className="inp" autoComplete="off" style={{ width: 140, fontSize: 16 }} type="number" step="0.01" min="0" placeholder="type the price" value={draft.price ?? ""} onChange={(e) => setDraft({ price: e.target.value, cost })} /></label>
+          {qb && <div className="small-muted" style={{ fontSize: 12.5 }}>Total above: {money(qb.total)} · <a href="#u" onClick={(e) => { e.preventDefault(); setDraft({ price: (Math.round(qb.total * 100) / 100).toFixed(2), cost }); }}>use it as the price</a>{entered > 0 ? ` · your price is ${(entered - qb.total >= 0 ? "+" : "")}${money(entered - qb.total)} vs total` : ""}</div>}</div>
+        {low && <div style={{ color: "#b45309", fontSize: 12.5 }}>Below cost (before margin) + {MIN_MARKUP}% ({money(cost * (1 + MIN_MARKUP / 100))}). You can still approve.</div>}
+        {cost && entered > 0 && <div className="small-muted" style={{ fontSize: 12.5 }}>{(((entered - cost) / cost) * 100).toFixed(1)}% above cost before margin · margin on price {(((entered - cost) / entered) * 100).toFixed(1)}%</div>}
       </div>
     </div>}
   </div>;

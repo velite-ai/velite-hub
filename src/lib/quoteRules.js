@@ -36,6 +36,21 @@ export function lineCost(costRow, packaging, rates, includePrinted, purchase, ma
   return { parts, total: r2(total), totalWithBox: r2(total + parts.box), missing, fromPurchase, items, wastePct: num(c.wastage_pct) };
 }
 
+// The price build-up shown to the approver:
+// A = (material cost + processing + wastage on material) + margin %;  total = A + packing + miscellaneous items.  The final price is typed by the approver.
+export function quoteBuild(lc, marginPct, misc, includePrinted) {
+  if (!lc) return null;
+  const m = num(marginPct);
+  const wasteMat = lc.wastePct / 100 * lc.parts.rm;
+  const making = lc.parts.rm + lc.parts.processing + wasteMat;
+  const margin = making * m / 100;
+  const A = making + margin;
+  const packing = lc.items.filter((x) => includePrinted || !x.printed).reduce((t, x) => t + x.value, 0);
+  const miscTotal = (misc || []).reduce((t, x) => t + num(x.amt), 0);
+  const costBefore = making + packing + miscTotal;
+  return { rm: lc.parts.rm, processing: lc.parts.processing, wasteMat, wastePct: lc.wastePct, making, marginPct: m, margin, A, packing, miscTotal, total: A + packing + miscTotal, costBefore };
+}
+
 // Earlier quotes (Zoho history, 816 of them) for a product: to this customer, and to everyone.
 export function earlierPrices(history, name, zohoIds) {
   const key = String(name || "").trim().toLowerCase(); if (!key) return { mine: [], all: [] };
