@@ -7,7 +7,7 @@ create or replace function public.zq_cost_data() returns jsonb language sql stab
                           from public.bom_pm_link l join public.tpo_packing_rates r on r.purchase_key = l.purchase_key where l.status = 'linked'), '{}'::jsonb),
     'sell', coalesce((select jsonb_object_agg(code, jsonb_build_object('price', sell_price, 'mrp', mrp, 'date', sell_price_date)) from public.bom_formula_prices where sell_price is not null), '{}'::jsonb),
     'purchase_rates', coalesce((select jsonb_object_agg(purchase_key, jsonb_build_object('rate', rate, 'date', rate_date)) from public.tpo_packing_rates), '{}'::jsonb),
-    'purchase_items', coalesce((select jsonb_agg(jsonb_build_object('key', m.purchase_key, 'name', m.material_name, 'type', m.material_type) order by m.material_name)
+    'purchase_items', coalesce((select jsonb_agg(jsonb_build_object('key', m.purchase_key, 'name', m.material_name, 'type', m.material_type, 'printed', m.print_kind = 'Printed') order by m.material_name)
                                 from public.tpo_packing_materials m where m.purchase_key is not null and m.is_active), '[]'::jsonb)) end $$;
 revoke all on function public.zq_cost_data() from public, anon; grant execute on function public.zq_cost_data() to authenticated;
 
