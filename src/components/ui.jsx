@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-export function Modal({ title, onClose, children, actions, wide }) {
+export function Modal({ title, onClose, children, actions, wide, xl }) {
   // Once something has been typed or chosen inside, a click outside the box (or Esc) must not throw it away: the backdrop click is ignored and Esc asks first.
   // The Cancel / Close buttons still close at once, because the person pressed them on purpose.
   const dirty = useRef(false); const latest = useRef(onClose); latest.current = onClose;
@@ -11,7 +11,7 @@ export function Modal({ title, onClose, children, actions, wide }) {
   }, []);
   return (
     <div className="modal-overlay" onMouseDown={() => { if (!dirty.current) latest.current(); }}>
-      <div className={`modal ${wide ? "modal-wide" : ""}`} onMouseDown={(e) => e.stopPropagation()} onChange={() => { dirty.current = true; }}>
+      <div className={`modal ${wide ? "modal-wide" : ""}${xl ? " modal-xl" : ""}`} onMouseDown={(e) => e.stopPropagation()} onChange={() => { dirty.current = true; }}>
         {title && <h3>{title}</h3>}
         {children}
         {actions && <div className="modal-actions">{actions}</div>}

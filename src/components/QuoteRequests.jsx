@@ -63,7 +63,7 @@ function Detail({ d, r, lines, onClose }) {
     catch (e) { console.error("quote pdf", e); toast("Could not make the PDF: " + (e?.message || e) + (/dynamically imported|Importing a module/i.test(String(e?.message)) ? " — the page is out of date, press Ctrl+F5 and try again." : "")); }
     setPdfBusy(false);
   };
-  return <Modal wide title={`${r.quote_no || "Quote request"} · ${r.customer_name}`} onClose={onClose} actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
+  return <Modal wide xl title={`${r.quote_no || "Quote request"} · ${r.customer_name}`} onClose={onClose} actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
     {dialog}
     <div className="small-muted" style={{ marginBottom: 8 }}>{STATUS[r.status]?.[0]} · asked by {r.created_by_name} on {dmy(r.created_at)} · {company?.name || "No company chosen"}{r.approved_by ? ` · approved by ${r.approved_by}` : ""}</div>
     <div style={{ fontSize: 14, marginBottom: 8 }}>{[r.contact_person, r.company_line, r.city, r.state, r.country].filter(Boolean).join(" · ")}{r.email ? ` · ${r.email}` : ""}{r.phone ? ` · ${r.phone}` : ""}</div>
@@ -145,7 +145,7 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
       {price && <b>{inr(price.price)} per piece</b>}
     </div>
     <div className="small-muted" style={{ fontSize: 12.5 }}>Packaging: {(lpack || []).map((p) => `${p.name}${isPrinted(p.category) ? (printed ? " (printed, included)" : " (printed, left out)") : ""}`).join("; ") || "none chosen"}</div>
-    {pricing && <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "minmax(240px,1fr) minmax(240px,1fr)", gap: 14 }}>
+    {pricing && <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,320px),1fr))", gap: 14 }}>
       <div>
         <b style={{ fontSize: 13 }}>How the price is built (per piece)</b>
         {!lc ? <div className="small-muted">No BOM cost for this product yet. {l.formula_code ? "Refresh the BOM sync after the BOM app update." : ""} You can still type a price.</div> : <>
