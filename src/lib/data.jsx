@@ -87,7 +87,7 @@ export function DataProvider({ me, children }) {
   const tpoPackingMaterials = useTable("tpo_packing_materials", { enabled: canTpo || (canTpoView && tpoViews.includes("packing")), order: "material_name", ascending: true });
   const tpoOrders = useTable(canTpo ? "tpo_orders" : "tpo_orders_lite", { enabled: canTpo || canTpoView, order: "actual_order_date", ascending: false });
   const tpoPacking = useTable(canTpo ? "tpo_packing" : "tpo_packing_lite", { enabled: canTpo || canTpoView, order: canTpo ? "created_at" : "id", ascending: true });
-  const canQuotes = isOwner || !!me.quotes_access;           // Quotes: owners and people ticked in Admin
+  const canQuotes = isOwner || !!me.quotes_access || !!me.quotes_admin;           // Quotes: owners and people ticked in Admin
   const canExport = isOwner || !!me.export_access;          // Export: owners and people ticked in Admin
   const expFirms = useTable("exp_firms", { enabled: canExport, order: "id", ascending: true });
   const expParties = useTable("exp_parties", { enabled: canExport, order: "name", ascending: true });
