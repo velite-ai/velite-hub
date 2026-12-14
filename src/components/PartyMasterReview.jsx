@@ -67,6 +67,46 @@ function Dupes({ rows, parties, reload, who }) {
   </div>;
 }
 
+
+// ---------- differences: what the sheet would fill, and where it disagrees with the Hub (Hub value kept) ----------
+const FIELD = { email: "Email", phone: "Phone", gst_no: "GST number", billing_address: "Billing address", delivery_address: "Delivery address", dispatch_through: "Dispatch through", delivery_type: "Delivery type", dl_number: "Drug licence no.", contact_person: "Contact person", location: "City", state: "State", customer_care_email: "Customer-care email", customer_care_no: "Customer-care phone", status: "Active / inactive", export: "Export party", party: "Party" };
+const KIND = { fill: ["Will fill a blank", "ok"], conflict: ["Differs — Hub kept", "warn"], same: ["Already the same", "info"], deactivate: ["Switch off (Inactive)", "warn"], export: ["Mark as export", "info"], bad: ["Looks wrong in the sheet", "warn"], new: ["New party", "info"], unmatched: ["No match yet", "warn"], ambiguous: ["Several matches", "warn"] };
+const csvCell = (v) => { let t = String(v ?? ""); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
+function Differences() {
+  const [rows, setRows] = useState(null); const [err, setErr] = useState(""); const [at, setAt] = useState(null);
+  const [kind, setKind] = useState("fill"); const [field, setField] = useState(""); const [q, setQ] = useState("");
+  useEffect(() => { supabase.rpc("tpo_sheet_diff").then(({ data, error }) => { if (error) setErr(error.message); else setRows(data); }); supabase.rpc("tpo_sheet_loaded_at").then(({ data }) => setAt(data)); }, []);
+  const counts = useMemo(() => { const c = {}; (rows || []).forEach((r) => { c[r.kind] = (c[r.kind] || 0) + 1; }); return c; }, [rows]);
+  const parties = useMemo(() => { const m = {}; (rows || []).filter((r) => r.kind === "fill" || r.kind === "deactivate").forEach((r) => { m[r.party_id] = 1; }); return Object.keys(m).length; }, [rows]);
+  const fields = useMemo(() => [...new Set((rows || []).filter((r) => !kind || r.kind === kind).map((r) => r.field))], [rows, kind]);
+  const shown = useMemo(() => (rows || []).filter((r) => (!kind || r.kind === kind) && (!field || r.field === field) && (!q || `${r.party_name} ${r.sheet_name} ${r.sheet_value} ${r.hub_value}`.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => (a.party_name || a.sheet_value || "").localeCompare(b.party_name || b.sheet_value || "") || a.field.localeCompare(b.field)), [rows, kind, field, q]);
+  const csv = () => { const head = ["Party", "Item", "What would happen", "Hub value now", "Sheet value", "Other values in sheet", "Name in sheet"]; const lines = [head, ...shown.map((r) => [r.party_name || "", FIELD[r.field] || r.field, (KIND[r.kind] || [r.kind])[0], r.hub_value, r.sheet_value, r.others, r.sheet_name])]; const blob = new Blob(["\ufeff" + lines.map((l) => l.map(csvCell).join(",")).join("\r\n")], { type: "text/csv" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `party-sheet-differences-${kind || "all"}.csv`; a.click(); };
+  if (err) return <p className="small-muted">Could not load the differences: {err}</p>;
+  if (!rows) return <p className="small-muted">Comparing the sheet with the Hub…</p>;
+  const order = ["fill", "conflict", "deactivate", "export", "bad", "new", "unmatched", "same"];
+  return <div>
+    <p className="small-muted" style={{ marginTop: 0 }}>The sheet was copied on {at ? new Date(at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—"}. This is a preview only: <b>nothing has been written to any party</b>. Blanks would be filled from the sheet; where the sheet and the Hub disagree, the Hub value stays and the difference is listed here. Names you have not confirmed yet in the Match list are used as my proposal.</p>
+    <div className="nx-chips" style={{ marginBottom: 8 }}>
+      {order.filter((k) => counts[k]).map((k) => <button key={k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setField(""); }}>{KIND[k][0]} ({counts[k]})</button>)}
+      <select className="inp" style={{ maxWidth: 180 }} value={field} onChange={(e) => setField(e.target.value)}><option value="">All items</option>{fields.map((f) => <option key={f} value={f}>{FIELD[f] || f}</option>)}</select>
+      <input className="inp" style={{ maxWidth: 200 }} placeholder="Search a party" value={q} onChange={(e) => setQ(e.target.value)} />
+      <button onClick={csv}>⬇ Download for Excel</button>
+    </div>
+    <p className="small-muted" style={{ margin: "0 0 6px" }}>{shown.length} lines{kind === "fill" ? ` · ${parties} parties would get something filled in` : ""}.</p>
+    <div style={{ overflowX: "auto" }}><table className="tbl"><thead><tr><th>Party</th><th>Item</th><th>Hub now</th><th>Sheet</th><th>Note</th></tr></thead><tbody>
+      {shown.slice(0, 600).map((r, i) => <tr key={i}>
+        <td style={{ maxWidth: 240 }}><b>{(r.party_name || r.sheet_value || "").replace(/\s*\n\s*/g, " / ")}</b>{r.sheet_name && r.party_name && r.sheet_name !== r.party_name ? <div className="small-muted" style={{ fontSize: 12 }}>sheet: {r.sheet_name.replace(/\s*\n\s*/g, " / ")}</div> : null}</td>
+        <td>{FIELD[r.field] || r.field}</td>
+        <td style={{ maxWidth: 220, fontSize: 13, whiteSpace: "pre-wrap" }}>{r.hub_value || <span className="small-muted">blank</span>}</td>
+        <td style={{ maxWidth: 260, fontSize: 13, whiteSpace: "pre-wrap" }}>{r.field === "party" ? "" : r.sheet_value}{r.others ? <div className="small-muted" style={{ fontSize: 12 }}>also: {r.others}</div> : null}</td>
+        <td><Chip c={(KIND[r.kind] || [0, "info"])[1]}>{(KIND[r.kind] || [r.kind])[0]}</Chip>{r.field === "party" && r.others ? <div className="small-muted" style={{ fontSize: 12 }}>{r.others}</div> : null}</td>
+      </tr>)}
+      {!shown.length && <tr><td colSpan={5} className="small-muted" style={{ padding: 16 }}>Nothing here.</td></tr>}
+    </tbody></table></div>
+    {shown.length > 600 && <p className="small-muted">Showing the first 600 lines; narrow the filter or download for Excel to see all.</p>}
+  </div>;
+}
+
 export default function PartyMasterReview({ who = "approver" }) {
   const [tab, setTab] = useState("match"); const [match, setMatch] = useState([]); const [dupes, setDupes] = useState([]); const [parties, setParties] = useState([]); const [err, setErr] = useState("");
   const load = async () => {
@@ -79,8 +119,8 @@ export default function PartyMasterReview({ who = "approver" }) {
   return <div>
     <p className="small-muted" style={{ marginTop: 0 }}>One master list of Third-Party parties: the Hub’s Third-Party Orders list stays the master, and the Google sheet “THIRD_PARTY_MASTER” fills it. Before anything is filled, confirm which sheet names are the same firm as a Hub party. <b>This screen only records answers — no party is changed.</b></p>
     <div className="nx-chips" style={{ marginBottom: 10 }}>
-      {[["match", `Match list (${done}/${match.length} confirmed)`], ["dupes", `Duplicates (${new Set(dupes.map((d) => d.group_name)).size} groups)`]].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+      {[["match", `Match list (${done}/${match.length} confirmed)`], ["dupes", `Duplicates (${new Set(dupes.map((d) => d.group_name)).size} groups)`], ["diff", "Differences from the sheet"]].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
     </div>
-    {tab === "match" ? <MatchList rows={match} parties={parties} reload={load} who={who} /> : <Dupes rows={dupes} parties={parties} reload={load} who={who} />}
+    {tab === "match" ? <MatchList rows={match} parties={parties} reload={load} who={who} /> : tab === "dupes" ? <Dupes rows={dupes} parties={parties} reload={load} who={who} /> : <Differences />}
   </div>;
 }
