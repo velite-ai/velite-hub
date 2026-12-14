@@ -1,4 +1,7 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { supabase } from "../supabase";
+import { toast } from "../lib/data";
+import { Modal } from "./ui";
 import { inr, money, dmy } from "../lib/quoteRules";
 
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -191,6 +194,19 @@ function CustomerView({ d, quotes }) {
   </div>;
 }
 
+// ---------- monthly summary email: preview a month and send it to yourself ----------
+function SummaryEmail({ onClose }) {
+  const months = useMemo(() => { const out = []; const t = new Date(); for (let i = 1; i <= 6; i++) { const x = new Date(t.getFullYear(), t.getMonth() - i, 1); out.push([`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-01`, x.toLocaleString("en-IN", { month: "long", year: "numeric" })]); } return out; }, []);
+  const [m, setM] = useState(months[0][0]); const [html, setHtml] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { let live = true; setHtml(""); supabase.rpc("zq_summary_html", { p_month: m }).then(({ data, error }) => { if (live) setHtml(error ? `<p style="color:#b91c1c;font-family:Arial">Could not make the summary: ${error.message}</p>` : data); }); return () => { live = false; }; }, [m]);
+  const send = async () => { setBusy(true); const { error } = await supabase.rpc("zq_send_summary_to_me", { p_month: m }); setBusy(false); if (error) toast("Not sent: " + error.message, "err"); else toast("Sent to your own email address"); };
+  return <Modal wide xl title="Monthly summary email" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" disabled={busy || !html} onClick={send}>{busy ? "Sending…" : "Send this one to my email"}</button></>}>
+    <p className="small-muted">This is the email that goes out on the 1st of each month for the month just ended. Pick a month to see how it looks. “Send this one to my email” sends only to your own login’s address.</p>
+    <select className="inp" style={{ maxWidth: 220, marginBottom: 8 }} value={m} onChange={(e) => setM(e.target.value)}>{months.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+    <iframe title="Summary preview" sandbox="" srcDoc={html} style={{ width: "100%", height: 560, border: "1px solid #e2e8f0", borderRadius: 8, background: "#fff" }} />
+  </Modal>;
+}
+
 // ---------- pricing health: from the build-up saved with each approved price ----------
 function Pricing({ d }) {
   const data = useMemo(() => {
@@ -288,10 +304,11 @@ function ProductPrices({ d }) {
 
 // ---------- the page ----------
 export default function QuoteInsights({ d, quotes }) {
-  const [tab, setTab] = useState("follow");
+  const [tab, setTab] = useState("follow"); const [mail, setMail] = useState(false);
   const TABS = [["follow", "📞 Follow-up board"], ["customers", "👥 Customers"], ["pricing", "💰 Pricing health"], ["product", "📈 Product prices"], ["overview", "📊 Overview"]];
   return <div>
-    <div className="nx-chips" style={{ marginBottom: 12 }}>{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
+    <div className="nx-chips" style={{ marginBottom: 12 }}>{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}<button onClick={() => setMail(true)}>✉ Monthly summary email</button></div>
+    {mail && <SummaryEmail onClose={() => setMail(false)} />}
     {tab === "follow" ? <FollowUp d={d} /> : tab === "customers" ? <CustomerView d={d} quotes={quotes} /> : tab === "pricing" ? <Pricing d={d} /> : tab === "product" ? <ProductPrices d={d} /> : <Overview d={d} quotes={quotes} />}
   </div>;
 }
