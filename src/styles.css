@@ -1329,3 +1329,17 @@ img.av-photo{border-radius:50%;object-fit:cover;display:inline-block;flex:none}
   .modal.modal-xl .tbl{display:block;overflow-x:auto}
   .modal.modal-xl .modal-actions{bottom:-16px}
 }
+
+/* Sign-in page is on a light background: solid white card with dark, readable text */
+.login-bg .pin-card{background:#fff;backdrop-filter:none;border:1px solid #e2e8f0;box-shadow:0 12px 40px rgba(30,41,59,.12)}
+.login-bg .pin-sub{color:#475569;font-weight:600}
+.login-bg .login-tabs{background:#eef2f7}
+.login-bg .login-tabs button{color:#475569}
+.login-bg .login-tabs button.on{background:#fff;color:#1e293b;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.login-bg .login-inp{background:#fff;border:1px solid #94a3b8;color:#0f172a}
+.login-bg .login-inp::placeholder{color:#64748b}
+.login-bg .login-inp:focus{border-color:#0f766e;box-shadow:0 0 0 3px rgba(15,118,110,.18)}
+.login-bg .login-btn{background:#0f766e;color:#fff}
+.login-bg .login-help{color:#475569;font-size:13px}
+.login-bg .login-ok{color:#166534}
+.login-bg .pin-error{color:#b91c1c}
