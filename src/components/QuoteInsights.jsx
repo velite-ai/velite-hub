@@ -3,6 +3,7 @@ import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal } from "./ui";
 import { inr, money, dmy } from "../lib/quoteRules";
+import PartyMasterReview from "./PartyMasterReview";
 
 const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const hrs = (h) => h == null ? "—" : h < 1 ? "under 1 hour" : h < 48 ? `${Math.round(h)} hours` : `${(h / 24).toFixed(1)} days`;
@@ -305,10 +306,10 @@ function ProductPrices({ d }) {
 // ---------- the page ----------
 export default function QuoteInsights({ d, quotes }) {
   const [tab, setTab] = useState("follow"); const [mail, setMail] = useState(false);
-  const TABS = [["follow", "📞 Follow-up board"], ["customers", "👥 Customers"], ["pricing", "💰 Pricing health"], ["product", "📈 Product prices"], ["overview", "📊 Overview"]];
+  const TABS = [["follow", "📞 Follow-up board"], ["customers", "👥 Customers"], ["pricing", "💰 Pricing health"], ["product", "📈 Product prices"], ["parties", "🗂 Party master"], ["overview", "📊 Overview"]];
   return <div>
     <div className="nx-chips" style={{ marginBottom: 12 }}>{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}<button onClick={() => setMail(true)}>✉ Monthly summary email</button></div>
     {mail && <SummaryEmail onClose={() => setMail(false)} />}
-    {tab === "follow" ? <FollowUp d={d} /> : tab === "customers" ? <CustomerView d={d} quotes={quotes} /> : tab === "pricing" ? <Pricing d={d} /> : tab === "product" ? <ProductPrices d={d} /> : <Overview d={d} quotes={quotes} />}
+    {tab === "follow" ? <FollowUp d={d} /> : tab === "customers" ? <CustomerView d={d} quotes={quotes} /> : tab === "pricing" ? <Pricing d={d} /> : tab === "product" ? <ProductPrices d={d} /> : tab === "parties" ? <PartyMasterReview who={d.me?.full_name || "approver"} /> : <Overview d={d} quotes={quotes} />}
   </div>;
 }
