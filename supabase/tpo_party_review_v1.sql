@@ -1,0 +1,166 @@
+-- Party master review (Quotes > Insights > Party master). Additive.
+-- Holds: the match list between the Third-Party master Google Sheet and tpo_parties, and groups of probable duplicate parties.
+-- Nothing here changes tpo_parties; decisions are only recorded for the later import.
+create table if not exists public.tpo_party_review_match (
+  id uuid primary key default gen_random_uuid(),
+  sheet_name text not null unique,
+  in_customer boolean not null default false,
+  in_product boolean not null default false,
+  proposed text not null check (proposed in ('same','new','ignore')),
+  proposed_party_id uuid references public.tpo_parties(id),
+  confidence text not null default 'check',
+  reason text,
+  decision text check (decision in ('same','new','ignore')),
+  decision_party_id uuid references public.tpo_parties(id),
+  decided_by text, decided_at timestamptz
+);
+create table if not exists public.tpo_party_review_dupes (
+  id uuid primary key default gen_random_uuid(),
+  group_name text not null,
+  party_id uuid not null unique references public.tpo_parties(id),
+  proposed_keep boolean not null default false,
+  reason text,
+  decision text check (decision in ('keep','merge','separate','remove')),
+  decided_by text, decided_at timestamptz
+);
+alter table public.tpo_party_review_match enable row level security;
+alter table public.tpo_party_review_dupes enable row level security;
+drop policy if exists tpr_match_all on public.tpo_party_review_match;
+create policy tpr_match_all on public.tpo_party_review_match for all using (public.hub_can_quotes_admin()) with check (public.hub_can_quotes_admin());
+drop policy if exists tpr_dupes_all on public.tpo_party_review_dupes;
+create policy tpr_dupes_all on public.tpo_party_review_dupes for all using (public.hub_can_quotes_admin()) with check (public.hub_can_quotes_admin());
+grant select, update on public.tpo_party_review_match, public.tpo_party_review_dupes to authenticated;
+
+-- Seed: my proposed answers (a person confirms each in the screen)
+insert into public.tpo_party_review_match (sheet_name,in_customer,in_product,proposed,proposed_party_id,confidence,reason)
+select v.n, v.c, v.p, v.a, (select id from public.tpo_parties t where case when v.h like '%\%%' escape '\' then t.name like v.h else t.name = v.h end limit 1), v.cf, v.w
+from (values
+('AARSHAAN PHARMA',true,false,'same','AARSHAN HEALTHCARE','check','Name close; "Pharma" vs "Healthcare" - confirm'),
+('ALTIUS PHARMA',true,false,'same','ALTIUS PHARMACETICALS','high','Spelling or company-suffix difference'),
+('ARLAK BIOTECH',true,false,'same','ARLAK BOITECH','high','Spelling or company-suffix difference'),
+('ARVIK MEDICAL SYSTEMS LLP',true,false,'same','ARVIK MEDICAL SYSTEM','high','Spelling or company-suffix difference'),
+('AVRIVA SKINOTECH PVT. LTD.',true,false,'same','AVRIVA SKINTECH PVT. LTD.','high','Spelling or company-suffix difference'),
+('BASIC ENTERPRISES',true,false,'same','BASICS ENTERPRISES','high','Spelling or company-suffix difference'),
+('BIOTOUCH SCIENCE',true,false,'same','BIOTOUCH LIFE SCIENCES','check','Shorter name; confirm'),
+('CLINIKALLY DIGITAL HEALTH P. LTD.',true,false,'same','CLINIKALLY DIGITAL HEALTH','high','Spelling or company-suffix difference'),
+('DERMA REMEDIES PHARMACEUTICALS LLP',true,false,'same','DERMA REMEDIES','high','Spelling or company-suffix difference'),
+('DERMAKARE PHARMACEUTICALS',true,false,'same','DERMAKARE','high','Spelling or company-suffix difference'),
+('DERMAZONE PHARMACEUTICALS PVT. LTD',true,false,'same','DERMAZONE PHARMA','high','Spelling or company-suffix difference'),
+('DR JAYA''S EXULT COSMETICA PVT LTD',true,false,'same','DR.JAYA EXULT COSMETICA','high','Spelling or company-suffix difference'),
+('ELZA LABORATORIES (I) PVT LTD',true,false,'same','ELZA LABORATORIES','high','Spelling or company-suffix difference'),
+('FIDENS PHARMACEUTICALS / AZLON PHARMA',true,false,'same','FIDENES PHARMACEUTICALS (AZLON PHARMA)','high','Spelling or company-suffix difference'),
+('FRANKLIN LABORATORIES (INDIA) PVT. LTD.',true,false,'same','FRANKLIN LABORATORIES','high','Spelling or company-suffix difference'),
+('HACKS & SLACK',true,false,'same','HACK AND SLACKS','high','Spelling or company-suffix difference'),
+('HEALTHBRIDGE LIFESCIENCES',true,false,'same','HEALTHBRIDGE LIFESCIENCE PRIVATE LIMITED','high','Spelling or company-suffix difference'),
+('I SERV PHARMACEUTICALS',true,false,'new',null,'check','No similar name in the Hub'),
+('ISTA PHARMACEUTICALS',true,false,'new',null,'check','No similar name in the Hub'),
+('JES PHARMACIA PVT. LTD.',true,false,'same','JESPHARMA PVT.LTD.','check','Spelling differs more than usual; confirm'),
+('KAASHA PHARMA LABS',true,false,'same','KAASHA PHARMA','high','Spelling or company-suffix difference'),
+('MEDOCT LABS LTD',true,false,'same','MEDORT LABS PVT. LTD.','check','One letter different (MEDOCT / MEDORT); confirm'),
+('MEGMA HEALTHCARE',true,false,'same','MEGMA HELATHCARE','high','Spelling or company-suffix difference'),
+('NC PHARMACEUTICALS',true,false,'new',null,'check','No similar name in the Hub'),
+('NIRMITI PHARMACEUTICALS PVT LTD',true,false,'same','NIRMITI PHARMA','high','Spelling or company-suffix difference'),
+('NOVA ELIXER BIOSCIECES PVT. LTD',true,false,'same','NOVA ELIXER BIOSCIENCES PVT LTD','high','Spelling or company-suffix difference'),
+('ORANGE HEALTHCARE',true,false,'new',null,'check','No similar name in the Hub'),
+('PAL MEDICAL HALL',true,false,'same','PAL MEDICAL','high','Spelling or company-suffix difference'),
+('PAPILLON PHARMACEUTICALS P.LTD',true,false,'same','PAPILLON','high','Spelling or company-suffix difference'),
+('PEEDEE PHARMACEUTICALS',true,false,'new',null,'check','No similar name in the Hub'),
+('SAVIOR LIFESCIENCES',true,false,'same','SAVIOUR LIFESCIENCES','high','Spelling or company-suffix difference'),
+('SCHAVAN PHARMACEUTICALS PVT LTD',true,false,'same','SCHAVAN PHARMA','high','Spelling or company-suffix difference'),
+('SHON SCIENCE',true,false,'same','SHON SCIENCES','high','Spelling or company-suffix difference'),
+('SKINSKA PHARMACEUTICA P LTD',true,false,'same','SKINSKA PHARMACEUTICA PVT. LTD','high','Spelling or company-suffix difference'),
+('SRN PAHREMA PVT. LTD',true,false,'same','SRN PHARMA PRIVATE LIMITED','high','Spelling or company-suffix difference'),
+('VERDUTT PHARMA',true,false,'same','VIRDUTT PHARMA','high','Spelling or company-suffix difference'),
+('VIKAS JAIN, JAIN DEPARTMENTAL STORE',true,false,'same','VIKAS JAIN, DEPARTMENT STORE','high','Spelling or company-suffix difference'),
+('ZYDICA HEALTHCARE',true,false,'new',null,'check','Looks like DECA HEALTHCARE but is a different name; treated as new'),
+('7BEES HEALTHCARE / MGH',true,false,'same','MGH HEALTHCARE','check','Sheet lists 7BEES with MGH; confirm'),
+('A.K FORMULATION PHARMACEUTICAL',true,false,'same','AK FORMULATION','high','Spelling or company-suffix difference'),
+('ACS PHARMA',true,false,'same','ACS PHARMACEUTICALS','high','Spelling or company-suffix difference'),
+('AEGIS PRESCRIPTION PVT. LTD.',true,false,'new',null,'check','No similar name in the Hub'),
+('AESTHETIX COSMECEUTICALS',true,false,'same','AESTHETIX/CYTOZ','check','Same first name; confirm'),
+('AGGROWIN PHARMA',true,false,'same','AGGROWIN HEATHCARE','check','Hub name has a typo (HEATHCARE); confirm same firm'),
+('AKTIS PHARMA INDIA PRIVATE LTD',true,false,'same','AKTIS PHARMA','high','Spelling or company-suffix difference'),
+('ALLEVIATE THERAPEUTICS',true,false,'new',null,'check','No similar name in the Hub'),
+('BALAJI SKIN & HAIR CARE/VEDAMED',true,false,'same','VEDAMED PHARMACEUTICALS','check','Sheet pairs Balaji with Vedamed; confirm'),
+('BIOSCIENCE PHARMACON',true,false,'same','BIOSCIENCES','check','Hub name is very short; confirm'),
+('CARYOTA LABS INDIA PVT. LTD., 
+ CARYOTA LIFESCIENCES INDIA PVT LTD',true,false,'same','CARYOTA LIFESCIENCES/LABS INDIA PVT. LTD','high','Spelling or company-suffix difference'),
+('CHAWLA DISTRIBUTORS',true,false,'new',null,'check','No similar name in the Hub'),
+('CONNOTE HEALTHCARE',true,false,'new',null,'check','Looks like CONSANESCO HEALTHCARE but is a different name; treated as new'),
+('CUTEDERMA PHARMACEUTICAL PVT. LTD.',true,false,'new',null,'check','No similar name in the Hub'),
+('DAWFIN LABS INDIA PVT. LTD.',true,false,'same','DAWFIN LABS','high','Spelling or company-suffix difference'),
+('DEEPAR PHARMA',true,false,'same','DEEPAR PHARMACEUTICALS','high','Spelling or company-suffix difference'),
+('DUVAC CSMECEUTICALS',true,false,'same','DUVAC COSMEDICS','check','Sheet spelling differs; confirm'),
+('EOA VEDIC PRODUCTS/ MAHTA & CO.',true,false,'same','MAHTTA AND CO.','check','Sheet pairs EOA Vedic with Mahta & Co.; confirm'),
+('GALICE LABORATORIES-GREFITH',true,false,'same','GALICE LABORATORIES/ GREFITH LIFE SCIENCES PVT. LTD.','high','Spelling or company-suffix difference'),
+('GENESIS BIOTEC INC.',true,false,'same','GENESIS','check','Hub has GENESIS and GENOWARE BIOTECH; confirm which'),
+('GMS BIOMAX',true,false,'same','GMS BIOMAX MEDICARE','high','Spelling or company-suffix difference'),
+('HALLMARK',true,false,'new',null,'check','No similar name in the Hub'),
+('HAUTEUR COSMECEUTICALS OPC P.LTD',true,false,'same','DERMEDA (DR UDAY SHANKAR)/ HAUTER COSMOCEUTICALS','check','Hub has HAUTER inside a combined name; confirm'),
+('ICI PHARMA',true,false,'same','ICI PHARMACEUTICALS','high','Spelling or company-suffix difference'),
+('MAA AMBE DISTRIBUTER',true,false,'new',null,'check','No similar name in the Hub'),
+('MEDICOM PHARMA',true,false,'same','MEDICOM PHARMACEUTICALS','high','Spelling or company-suffix difference'),
+('MEDIMIND DRUG & CHEMICALS',true,false,'new',null,'check','No similar name in the Hub'),
+('NIMAI REMEDIES',true,false,'new',null,'check','No similar name in the Hub'),
+('NOVARIO LABORATORIES PRIVATE LIMITED',true,false,'same','NOVARIO LABS PVT. LTD.','high','Spelling or company-suffix difference'),
+('PERICON PHARMA',true,false,'new',null,'check','No similar name in the Hub'),
+('PROVENTIS BIOMED PVT. LTD.',true,false,'same','PROVENTIS HEALTHCARE/BIOMED PVT. LTD','high','Spelling or company-suffix difference'),
+('PRUVONE PHARMACEUTICALS P.LTD/ FORTON PHARMA',true,false,'same','FORTON PHARMACEUTICALS/ PRUVONE PHARMACEUTICALS','high','Spelling or company-suffix difference'),
+('PURE DERMA HEALTHCARE',true,false,'same','PURE DERMA','check','Hub has PURE DERMA and PUREDERMA (see Duplicates); confirm'),
+('REIN HEALTHCARE/ INTERNATIONAL',true,false,'same','REIN HEALTHCARE (NUDERMA ENTERPRISES)','check','Confirm same firm'),
+('RINKU MEDICAL AGENCIES',true,false,'same','RINKU MEDICAL','high','Spelling or company-suffix difference'),
+('ROYAL DERMA / CONTIDERMA',true,false,'same','CONTIDERMA NEPAL','check','Sheet pairs Royal Derma with Contiderma; confirm'),
+('SANJEEVANI HEALTHCARE',true,false,'new',null,'check','No similar name in the Hub'),
+('SEREIN INDIA AR PVT. LTD.',true,true,'same','RAHMANN & SONS%SEREIN INDIA AR PVT. LTD.','high','Hub holds it combined with RAHMANN & SONS'),
+('SHREE ANJANI AGENCIES',true,false,'new',null,'check','No similar name in the Hub'),
+('SHREE VINAYAK BLESSINGS',true,false,'same','SHREE VINAYAK BLESSINGS (DR. SMITA JAIN)','high','Spelling or company-suffix difference'),
+('SKIN FIRST COSMECEUTICAL',true,false,'same','SKIN FIRST','high','Spelling or company-suffix difference'),
+('SKINDIVINE PHARMACUTICALS',true,false,'new',null,'check','No similar name in the Hub'),
+('SKINOTECH INDIA PVT LTD.',true,false,'same','SKIN-O-TECH','check','Hub has SKIN-O-TECH twice (see Duplicates); confirm'),
+('SYNTHESIS RESEARCH MEDIWAYS',true,false,'same','SYNTHESIS RESEARCH','high','Spelling or company-suffix difference'),
+('THE ALLIED PHARMACEUTICALS/ AYSUN PHARMACETICALS PVT. LTD.',true,false,'same','AYSUN PHARMA','check','Sheet pairs Allied with Aysun; confirm'),
+('UNISCIENCE HEALTHCARE',true,true,'same','UNISCIENCES','check','Hub name is shorter; confirm'),
+('VIBCARE PHARMA',true,false,'new',null,'check','No similar name in the Hub'),
+('WAGNER HUBER PHARMA',true,false,'new',null,'check','No similar name in the Hub'),
+('ZENDER ZYNERGY INC.',true,false,'new',null,'check','No similar name in the Hub'),
+('FRANKLIN LABORATORIES INDIA PVT LTD',false,true,'same','FRANKLIN LABORATORIES','high','Spelling or company-suffix difference'),
+('SHIVAM PHARMACY',false,true,'same','Shivam pharmacy store','high','Spelling or company-suffix difference')
+) as v(n,c,p,a,h,cf,w)
+on conflict (sheet_name) do nothing;
+
+insert into public.tpo_party_review_dupes (group_name,party_id,proposed_keep,reason)
+select v.g, t.id, v.k, v.w || ' (' || (select count(*) from public.tpo_orders o where o.party_id=t.id) || ' orders, ' || (select count(*) from public.tpo_commercials c where c.party_id=t.id) || ' product rates)'
+from (values
+('SKINWAVE','SKINWAVE INDIA',true,'Same name spelled three ways'),
+('SKINWAVE','SKINNWAVE',false,'Same name spelled three ways'),
+('DERMAPRIME','DERMAPRIME PVT. LTD.',true,'DREMAPRIME is a misspelling'),
+('DERMAPRIME','DREMAPRIME PVT. LTD.',false,'DREMAPRIME is a misspelling'),
+('SKIN-O-TECH','SKIN-O-TECH',true,'Same name, stray space'),
+('SKIN-O-TECH','SKIN-O- TECH',false,'Same name, stray space'),
+('COSMOTREND','COSMOTREND INC. / CODERITE TECHNOLOGIES PVT LTD',true,'COSMOTECH may be a different firm; check'),
+('COSMOTREND','COSMOTREND INC.',false,'COSMOTECH may be a different firm; check'),
+('COSMOTREND','COSMOTECH',false,'COSMOTECH may be a different firm; check'),
+('UNIQ MEDICARE','UNIQ MEDICARE',true,'Same firm, brand in brackets'),
+('UNIQ MEDICARE','UNIQ MEDICARE ( UNIQ DERMACARE )',false,'Same firm, brand in brackets'),
+('PURE DERMA','PURE DERMA',true,'Same name without a space'),
+('PURE DERMA','PUREDERMA',false,'Same name without a space'),
+('NUDERMA','NUDERMA ENTERPRISES',true,'Same name with a hyphen'),
+('NUDERMA','NU-DERMA ENTERPRISES PVT. LTD,',false,'Same name with a hyphen'),
+('GRACE PHARMA','GRACE PHARMA',true,'One may be a separate brand; check'),
+('GRACE PHARMA','GRACE PHARMA/NILA PHARMACEUTICALS',false,'One may be a separate brand; check'),
+('GARY PHARMA','GARY PHARMA',true,'One may be a separate brand; check'),
+('GARY PHARMA','GARY PHARMA (DERMACURE PHARMA)',false,'One may be a separate brand; check'),
+('MEDIEARTH / NDS','MEDIEARTH/NDS PHARMA',true,'Second adds the Amritsar agent; check'),
+('MEDIEARTH / NDS','MEDIEARTH/NDS PHARMA/ MEHTA AMRITSAR',false,'Second adds the Amritsar agent; check'),
+('SYNTHESIS RESEARCH','SYNTHESIS RESEARCH',true,'Second adds a bill-to agent; check'),
+('SYNTHESIS RESEARCH','SYNTHESIS RESEARCH%SAUBHAGYA%',false,'Second adds a bill-to agent; check'),
+('FORTON','FORTON HEALTHCARE',false,'May be two separate firms; check'),
+('FORTON','FORTON PHARMACEUTICALS/ PRUVONE PHARMACEUTICALS',true,'May be two separate firms; check'),
+('HELIX','NEW HELIX BIOLOGICALS',false,'May be two separate firms; check'),
+('HELIX','HELIX BIOLOGICS/ B&B PHARMACEUTICALS',true,'May be two separate firms; check'),
+('SKINMED','SKINMED INNOVATIONS',true,'May be two separate firms; check'),
+('SKINMED','SKINMED PHARMA',false,'May be two separate firms; check'),
+('TEST ROW','TEST_MASTER_PARTY_1772214287479',false,'Test record, no orders or products; remove')
+) as v(g,n,k,w)
+join public.tpo_parties t on case when v.n like '%\%%' escape '\' then t.name like v.n else t.name = v.n end
+on conflict (party_id) do nothing;
