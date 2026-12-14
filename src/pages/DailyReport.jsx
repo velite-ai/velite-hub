@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
@@ -51,9 +51,20 @@ function MyReport({ fields }) {
   const load = async () => { const { data } = await supabase.from("hub_daily_reports").select("*").eq("user_id", me.id).order("report_date", { ascending: false }).limit(30); setMine(data || []); };
   useEffect(() => { load(); }, []); // eslint-disable-line
   const current = mine.find((r) => r.report_date === date);
-  useEffect(() => { // fill the boxes from what was saved
-    const v = {}; (current?.answers || []).forEach((a) => { v[a.id] = a.value ?? ""; }); setVals(v);
+  // Auto-save: what is typed is kept on this computer as a draft (survives a power cut, a closed tab or a refresh) until the report is submitted.
+  const draftKey = `hub-daily-draft:${me.id}:${date}`;
+  const [restored, setRestored] = useState(false); const [draftAt, setDraftAt] = useState(null); const baseline = useRef("{}");
+  const clean = (o) => JSON.stringify(Object.fromEntries(Object.entries(o || {}).filter(([, x]) => String(x ?? "").trim() !== "").sort(([a], [b]) => a.localeCompare(b))));
+  useEffect(() => { // fill the boxes from what was saved, then put back an unsaved draft if there is one
+    const v = {}; (current?.answers || []).forEach((a) => { v[a.id] = a.value ?? ""; }); baseline.current = clean(v);
+    let d = null; try { d = JSON.parse(localStorage.getItem(draftKey) || "null"); } catch { /* storage blocked */ }
+    if (d?.vals && clean(d.vals) !== "{}" && clean(d.vals) !== baseline.current) { setVals({ ...v, ...d.vals }); setRestored(true); } else { setVals(v); setRestored(false); }
+    setDraftAt(null);
   }, [date, current?.id, current?.updated_at]); // eslint-disable-line
+  useEffect(() => { // save a draft a moment after typing stops
+    const t = setTimeout(() => { try { if (clean(vals) === baseline.current || clean(vals) === "{}") localStorage.removeItem(draftKey); else { localStorage.setItem(draftKey, JSON.stringify({ vals, at: Date.now() })); setDraftAt(Date.now()); } } catch { /* storage blocked */ } }, 600);
+    return () => clearTimeout(t);
+  }, [vals, draftKey]); // eslint-disable-line
   const set = (id, v) => setVals((x) => ({ ...x, [id]: v }));
 
   const save = async () => {
@@ -63,7 +74,7 @@ function MyReport({ fields }) {
     const answers = fields.map((f) => ({ id: f.id, label: f.label, kind: f.kind, value: String(vals[f.id] ?? "").trim() })).filter((a) => a.value !== "");
     const r = await run(supabase.from("hub_daily_reports").upsert({ user_id: me.id, report_date: date, answers }, { onConflict: "user_id,report_date" }), current ? "Report updated" : "Report submitted. Thank you!");
     setBusy(false);
-    if (r.ok) load();
+    if (r.ok) { try { localStorage.removeItem(draftKey); } catch { /* ignore */ } setRestored(false); setDraftAt(null); load(); }
   };
 
   return (
@@ -75,6 +86,7 @@ function MyReport({ fields }) {
       <div className="ipanel">
         <div className="ipanel-head"><div><h3>{dayName(date)}, {fmtD(date)}</h3>
           <p>{current ? `Submitted. You can still change it until ${fmtD(addDays(date, 3))}.` : "Not submitted yet. It takes about a minute."}</p></div></div>
+        {restored && <div className="rg-note" style={{ marginBottom: 8 }}>✏️ Your earlier unsaved text has been put back. It was kept on this computer. Press {current ? "Update report" : "Submit report"} to save it.</div>}
         {fields.length === 0 && <Empty>No questions are set yet. Ask an owner to add them.</Empty>}
         {fields.map((f) => (
           <Field key={f.id} label={`${f.label}${f.required ? " *" : ""}`} hint={f.hint || undefined}>
@@ -85,6 +97,7 @@ function MyReport({ fields }) {
               : <input className="form-inp" value={vals[f.id] || ""} onChange={(e) => set(f.id, e.target.value)} />}
           </Field>))}
         {fields.length > 0 && <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : current ? "Update report" : "Submit report"}</button>}
+        {draftAt && <span className="small-muted" style={{ marginLeft: 10 }}>Draft kept on this computer · not submitted yet</span>}
       </div>
       {mine.length > 0 && (
         <div className="ipanel"><div className="ipanel-head"><div><h3>My earlier reports</h3></div></div>
