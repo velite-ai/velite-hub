@@ -103,7 +103,27 @@ Deno.serve(async (req) => {
       ratesChanged = rc.length;
     } catch (e) { console.log("purchase rates not saved:", String((e as Error)?.message || e)); }
 
-    if (stockOnly) return reply(200, { ok: true, stock_only: true, items: rows.length, changed: changed.length, rates_changed: ratesChanged, switched_off: off.data?.length || 0, at: now });
+    // Velite Sciences items that Healthcare / Pharmaceuticals do not have: name, type and latest rate only, kept apart for Quotes (never touches the stock list); a failure here never stops the stock sync
+    let sciencesItems = 0;
+    try {
+      if (Array.isArray(d.sciences_items)) {
+        const sci = new Map<string, any>();
+        for (const it of d.sciences_items) {
+          const c = classify(it.name, it.item_type); if (!c) continue;
+          const k = cleanName(it.name).toUpperCase(); if (seen.has(k) || sci.has(k)) continue;
+          sci.set(k, { purchase_key: k, material_name: cleanName(it.name), material_type: c.type, print_kind: c.kind, unit: it.unit || "Pcs",
+            rate: it.last_rate != null && Number(it.last_rate) > 0 ? Number(it.last_rate) : null, rate_date: it.last_rate != null && it.last_rate_date ? String(it.last_rate_date).slice(0, 10) : null, synced_at: now });
+        }
+        const list = [...sci.values()];
+        if (list.length) {
+          for (let i = 0; i < list.length; i += 200) { const w = await db.from("zq_sciences_packing").upsert(list.slice(i, i + 200), { onConflict: "purchase_key" }); if (w.error) throw new Error(w.error.message); }
+          await db.from("zq_sciences_packing").delete().lt("synced_at", now);
+        }
+        sciencesItems = list.length;
+      }
+    } catch (e) { console.log("sciences items not saved:", String((e as Error)?.message || e)); }
+
+    if (stockOnly) return reply(200, { ok: true, stock_only: true, items: rows.length, changed: changed.length, rates_changed: ratesChanged, sciences_items: sciencesItems, switched_off: off.data?.length || 0, at: now });
 
     // photos: copy new or changed ones into Hub's private bucket (a few minutes of work at most per refresh)
     const have = new Map<string, string>();
@@ -134,7 +154,7 @@ Deno.serve(async (req) => {
     };
     await Promise.all(Array.from({ length: 6 }, worker));
     const remaining = Math.max(0, todo.length - Math.min(idx, todo.length));
-    return reply(200, { ok: true, photos_copied: copied, photos_failed: failed, photos_remaining: remaining, items: rows.length, added: rows.filter((r) => !ex.has(r.purchase_key)).length, switched_off: off.data?.length || 0, left_out: skipped, in_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Printed").length, unprinted: rows.filter((x) => x.print_kind === "Unprinted").length });
+    return reply(200, { ok: true, photos_copied: copied, photos_failed: failed, photos_remaining: remaining, items: rows.length, sciences_items: sciencesItems, added: rows.filter((r) => !ex.has(r.purchase_key)).length, switched_off: off.data?.length || 0, left_out: skipped, in_stock: rows.filter((x) => x.stock_qty > 0).length, printed: rows.filter((x) => x.print_kind === "Printed").length, unprinted: rows.filter((x) => x.print_kind === "Unprinted").length });
   } catch (e) {
     return reply(500, { error: String((e as Error)?.message || e) });
   }
