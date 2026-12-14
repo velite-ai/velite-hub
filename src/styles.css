@@ -1135,9 +1135,9 @@ input[type=number]{-moz-appearance:textfield;appearance:textfield;}
 .nx-attn-grid button{display:flex;align-items:center;gap:10px;border:1px solid #fde68a;background:#fffbeb;border-radius:10px;padding:9px 12px;cursor:pointer;font-size:14px;text-align:left;color:#78350f}.nx-attn-grid button:hover{background:#fef3c7}.nx-attn-grid i{margin-left:auto;font-style:normal;font-weight:700}
 .nx-bar-btn{border:0;background:transparent;width:100%;cursor:pointer;font:inherit;text-align:left;padding:2px 4px;border-radius:6px}.nx-bar-btn:hover{background:#f5f7ff}.nx-bar-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nx-chips{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 12px}
-.nx-chips button{display:flex;align-items:center;gap:7px;border:1.5px solid var(--c);background:#fff;color:#334155;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;cursor:pointer}
+.nx-chips button{display:flex;align-items:center;gap:7px;border:1.5px solid var(--c,#4338ca);background:#fff;color:#334155;border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;cursor:pointer}
 .nx-chips button i{width:9px;height:9px;border-radius:50%;background:var(--c)}.nx-chips button b{background:#eef2f7;border-radius:999px;padding:0 8px;font-size:12px}
-.nx-chips button.on{background:var(--c);color:#fff}.nx-chips button.on i{background:#fff}.nx-chips button.on b{background:rgba(255,255,255,.3)}
+.nx-chips button.on{background:var(--c,#4338ca);border-color:var(--c,#4338ca);color:#fff}.nx-chips button.on i{background:#fff}.nx-chips button.on b{background:rgba(255,255,255,.3)}
 .nx-orow td:first-child{box-shadow:inset 4px 0 0 var(--c)}
 .nx-orow td{background:var(--bg,#fff);color:var(--fg,inherit)}.nx-orow td small,.nx-orow td .small-muted{color:inherit;opacity:.75}.nx-orow:hover td{filter:brightness(.96)}.nx-orow td a{color:inherit;text-decoration:underline}
 .nx-age{display:inline-block;font-size:12px;font-weight:700;padding:1px 9px;border-radius:999px}.nx-age.g{background:#dcfce7;color:#15803d}.nx-age.y{background:#fef9c3;color:#a16207}.nx-age.o{background:#ffedd5;color:#c2410c}.nx-age.r{background:#fee2e2;color:#b91c1c}
