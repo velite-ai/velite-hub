@@ -128,6 +128,69 @@ function FollowUp({ d }) {
   </div>;
 }
 
+// ---------- customers: everything quoted to each customer, from the Zoho history and the Hub quotes ----------
+const normName = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function CustomerView({ d, quotes }) {
+  const [q, setQ] = useState(""); const [f, setF] = useState("all"); const [sort, setSort] = useState("value"); const [open, setOpen] = useState(null);
+  const data = useMemo(() => {
+    const today = todayStr(); const C = {};
+    const contactBy = Object.fromEntries((d.contacts || []).map((c) => [c.zoho_id, c]));
+    const partyName = Object.fromEntries((d.tpoParties?.rows || []).map((p) => [p.id, p.name]));
+    const get = (zid, name, party) => { const key = zid || "n:" + normName(name); const c = C[key] ||= { key, zid, name: name || "(no name)", party: null, quotes: [] }; if (party && !c.party) c.party = party; if (name && c.name === "(no name)") c.name = name; return c; };
+    for (const x of quotes || []) { if (x.status !== "sent") continue; get(x.zoho_customer_id, contactBy[x.zoho_customer_id]?.display_name || x.customer_name, x.party_id).quotes.push({ src: "Zoho", no: x.quote_number, date: x.quote_date, value: n0(x.subtotal ?? x.total), state: "sent" }); }
+    const lineBy = {}; for (const l of d.lines.rows) (lineBy[l.request_id] ||= []).push(l);
+    const priceOf = Object.fromEntries(d.prices.rows.map((p) => [p.line_id, n0(p.price)]));
+    for (const r of d.requests.rows) { if (!["approved", "sent", "accepted", "lost", "expired"].includes(r.status)) continue;
+      const value = (lineBy[r.id] || []).reduce((t, l) => t + n0(priceOf[l.id]) * n0(l.qty), 0);
+      get(r.contact_id, r.customer_name, r.party_id).quotes.push({ src: "Hub", no: r.quote_no, date: r.quote_date || String(r.created_at).slice(0, 10), value, state: r.status, id: r.id }); }
+    const sentNos = new Set((quotes || []).filter((x) => x.status === "sent").map((x) => x.quote_number));
+    const prods = {}; for (const h of d.history || []) { const c = C[h.zoho_customer_id || "n:" + normName(h.customer_name)]; if (!c || !h.item_name || !sentNos.has(h.quote_number)) continue; ((prods[c.key] ||= {})[normName(h.item_name)] ||= { name: h.item_name, n: 0, last: null, lastDate: "" }); const e = prods[c.key][normName(h.item_name)]; e.n++; if ((h.quote_date || "") >= e.lastDate) { e.lastDate = h.quote_date || ""; e.last = n0(h.price); } }
+    const rows = Object.values(C).map((c) => {
+      const ct = contactBy[c.zid]; c.quotes.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      const last = c.quotes[0]?.date || null; const since = last ? dayDiff(last, today) : null;
+      const total = c.quotes.reduce((t, x) => t + x.value, 0); const hubOpen = c.quotes.filter((x) => x.src === "Hub" && ["approved", "sent"].includes(x.state)).length;
+      const won = c.quotes.filter((x) => x.state === "accepted").length;
+      return { ...c, city: ct?.city || "", phone: ct?.phone || "", email: ct?.email || "", partyName: partyName[c.party || ct?.party_id] || null, isParty: !!(c.party || ct?.party_id), n: c.quotes.length, total, last, since, hubOpen, won, prods: Object.values(prods[c.key] || {}).sort((a, b) => b.n - a.n) };
+    });
+    return rows;
+  }, [d.contacts, d.tpoParties?.rows, d.lines.rows, d.prices.rows, d.requests.rows, d.history, quotes]);
+  const chips = [["all", "All customers", () => true], ["active", "Quoted in last 90 days", (c) => c.since != null && c.since <= 90], ["quiet", "Gone quiet (90 days to 1 year)", (c) => c.since != null && c.since > 90 && c.since <= 365], ["old", "Over a year", (c) => c.since != null && c.since > 365], ["open", "Open Hub quote", (c) => c.hubOpen > 0], ["party", "Third-Party party", (c) => c.isParty], ["noparty", "Not a party", (c) => !c.isParty]];
+  const pred = chips.find((x) => x[0] === f)[2];
+  const rows = data.filter((c) => pred(c) && (!q || `${c.name} ${c.city}`.toLowerCase().includes(q.toLowerCase()))).sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) : sort === "recent" ? String(b.last).localeCompare(String(a.last)) : sort === "count" ? b.n - a.n : b.total - a.total);
+  const cur = open ? data.find((c) => c.key === open) : null;
+  const all = data.length, active = data.filter(chips[1][2]).length, quiet = data.filter(chips[2][2]).length, tot = data.reduce((t, c) => t + c.total, 0), repeat = data.filter((c) => c.n >= 2).length;
+  return <div>
+    <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+      <Card label="Customers quoted" value={all} sub={`${repeat} quoted more than once`} />
+      <Card label="Quoted in last 90 days" value={active} />
+      <Card label="Gone quiet" value={quiet} sub="last quote 90 days to a year ago" />
+      <Card label="Value quoted, all time" value={Rs0(tot)} sub="before GST; sent quotes only" />
+    </div>
+    <div className="nx-chips" style={{ marginTop: 10 }}>{chips.map(([k, l, fn]) => <button key={k} className={f === k ? "on" : ""} onClick={() => setF(k)}>{l} <b>{data.filter(fn).length}</b></button>)}</div>
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+      <input className="inp" style={{ maxWidth: 260 }} placeholder="Customer or city…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <select className="inp" style={{ maxWidth: 200 }} value={sort} onChange={(e) => setSort(e.target.value)}><option value="value">Biggest value first</option><option value="recent">Most recent first</option><option value="count">Most quotes first</option><option value="name">Name A to Z</option></select>
+      <button className="btn-ghost sm" onClick={() => downloadCsv("customers-quoted.csv", ["Customer", "City", "Quotes", "Value quoted", "Last quote", "Days since", "Open Hub quotes", "Accepted (Hub)", "Third-Party party", "Phone", "Email"], rows.map((c) => [c.name, c.city, c.n, Math.round(c.total), c.last ? dmy(c.last) : "", c.since ?? "", c.hubOpen, c.won, c.partyName || (c.isParty ? "Yes" : ""), c.phone, c.email]))}>Download for Excel</button>
+    </div>
+    <div className="table-wrap"><table className="tbl" style={{ fontSize: 13 }}><thead><tr><th>Customer</th><th>City</th><Th r>Quotes</Th><Th r>Value quoted</Th><th>Last quote</th><th>Notes</th></tr></thead><tbody>
+      {rows.slice(0, 300).map((c) => <tr key={c.key} style={{ cursor: "pointer" }} onClick={() => setOpen(c.key)}>
+        <td><b>{c.name}</b></td><td>{c.city}</td><td style={{ textAlign: "right" }}>{c.n}</td><td style={{ textAlign: "right" }}>{Rs0(c.total)}</td>
+        <td>{c.last ? `${dmy(c.last)} (${c.since}d ago)` : "—"}</td>
+        <td style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{c.hubOpen > 0 && <Chip c="#2563eb">{c.hubOpen} open</Chip>}{c.since != null && c.since > 90 && c.since <= 365 && <Chip c="#ea580c">quiet</Chip>}{c.isParty && <Chip c="#7c3aed">Third-Party party</Chip>}</td></tr>)}
+    </tbody></table>{rows.length > 300 && <div className="small-muted">Showing the first 300 of {rows.length}. Use the search or a filter to narrow down.</div>}{!rows.length && <div className="small-muted" style={{ padding: 8 }}>No customers match.</div>}</div>
+    <div className="small-muted" style={{ fontSize: 12.5, marginTop: 8 }}>Built from the Zoho quote history (quotes that were sent) and the Hub quotes. Customers are the Zoho customers; a Third-Party party tag shows where the customer is also a party in Third-Party Orders. Accepted and lost results exist only for Hub quotes: the Zoho history never recorded them.</div>
+    {cur && <div style={{ position: "fixed", inset: 0, background: "rgba(15,23,42,.45)", zIndex: 50, display: "flex", justifyContent: "flex-end" }} onClick={() => setOpen(null)}>
+      <div style={{ background: "#fff", width: "min(560px, 100%)", height: "100%", overflow: "auto", padding: 16 }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}><h3 style={{ margin: 0 }}>{cur.name}</h3><button className="btn-ghost sm" onClick={() => setOpen(null)}>Close</button></div>
+        <div className="small-muted" style={{ margin: "4px 0 10px" }}>{[cur.city, cur.phone, cur.email, cur.partyName && `Third-Party party: ${cur.partyName}`].filter(Boolean).join(" · ")}</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><Card label="Quotes" value={cur.n} /><Card label="Value quoted" value={Rs0(cur.total)} /><Card label="Last quote" value={cur.last ? dmy(cur.last) : "—"} sub={cur.since != null ? `${cur.since} days ago` : ""} /></div>
+        {cur.prods.length > 0 && <><h4 style={{ margin: "14px 0 4px" }}>Products quoted (Zoho history)</h4><table className="tbl" style={{ fontSize: 13 }}><thead><tr><th>Product</th><Th r>Times</Th><Th r>Last price</Th><th>On</th></tr></thead><tbody>{cur.prods.slice(0, 30).map((p) => <tr key={p.name}><td>{p.name}</td><td style={{ textAlign: "right" }}>{p.n}</td><td style={{ textAlign: "right" }}>{p.last ? money(p.last) : "—"}</td><td>{p.lastDate ? dmy(p.lastDate) : ""}</td></tr>)}</tbody></table></>}
+        <h4 style={{ margin: "14px 0 4px" }}>All quotes</h4>
+        <table className="tbl" style={{ fontSize: 13 }}><thead><tr><th>Date</th><th>Quote</th><Th r>Value</Th><th>Where</th></tr></thead><tbody>{cur.quotes.map((x, i) => <tr key={i} style={x.id ? { cursor: "pointer" } : undefined} onClick={x.id ? () => { setOpen(null); d.openRequest(x.id); } : undefined}><td>{x.date ? dmy(x.date) : "—"}</td><td>{x.no || "—"}</td><td style={{ textAlign: "right" }}>{Rs0(x.value)}</td><td>{x.src === "Hub" ? `Hub · ${x.state}` : "Zoho history"}</td></tr>)}</tbody></table>
+      </div></div>}
+  </div>;
+}
+
 // ---------- pricing health: from the build-up saved with each approved price ----------
 function Pricing({ d }) {
   const data = useMemo(() => {
@@ -226,9 +289,9 @@ function ProductPrices({ d }) {
 // ---------- the page ----------
 export default function QuoteInsights({ d, quotes }) {
   const [tab, setTab] = useState("follow");
-  const TABS = [["follow", "📞 Follow-up board"], ["pricing", "💰 Pricing health"], ["product", "📈 Product prices"], ["overview", "📊 Overview"]];
+  const TABS = [["follow", "📞 Follow-up board"], ["customers", "👥 Customers"], ["pricing", "💰 Pricing health"], ["product", "📈 Product prices"], ["overview", "📊 Overview"]];
   return <div>
     <div className="nx-chips" style={{ marginBottom: 12 }}>{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
-    {tab === "follow" ? <FollowUp d={d} /> : tab === "pricing" ? <Pricing d={d} /> : tab === "product" ? <ProductPrices d={d} /> : <Overview d={d} quotes={quotes} />}
+    {tab === "follow" ? <FollowUp d={d} /> : tab === "customers" ? <CustomerView d={d} quotes={quotes} /> : tab === "pricing" ? <Pricing d={d} /> : tab === "product" ? <ProductPrices d={d} /> : <Overview d={d} quotes={quotes} />}
   </div>;
 }
