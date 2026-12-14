@@ -608,8 +608,8 @@ function OrderForm({ row, onClose }) {
       </div>
       {!isNew && isOpen(row) && <><h4 className="tp-h">Material readiness</h4><TpMaterialBlock orderId={row.id} /></>}
       {copied && <div className="rg-note grey" style={{ marginBottom: 8 }}>Packing material, approval number and Eq. product were copied from the last order of this product ({copied.party}{copied.date ? `, ${fmtDate(copied.date)}` : ""}). Quantities follow this order's quantity. Change anything that is different.</div>}
-      <PackPart kind="unprinted" title="Unprinted packing material" hint="Bottle, jar, cap, pump, dropper… A product can need more than one." />
-      <PackPart kind="printed" title="Printed packing material" hint="Carton, label, tube, insert, hologram… A product can need more than one." />
+      {PackPart({ kind: "unprinted", title: "Unprinted packing material", hint: "Bottle, jar, cap, pump, dropper… A product can need more than one." })}
+      {PackPart({ kind: "printed", title: "Printed packing material", hint: "Carton, label, tube, insert, hologram… A product can need more than one." })}
       <h4 className="tp-h">Packing notes</h4>
       <Field label="Notes on the packing material for this order" hint="For example: use old-old and new-new, new packing material only, tube dispatch 13.12, label to dispatch Tuesday."><textarea className="form-inp" rows={2} value={f.packing_notes} onChange={set("packing_notes")} /></Field>
       <h4 className="tp-h">Approval and product</h4>
