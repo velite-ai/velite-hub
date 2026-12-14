@@ -57,7 +57,7 @@ function Detail({ d, r, lines, onClose }) {
   const lost = async () => { const why = window.prompt("Why was this quote lost? (price, competitor, no reply, product not needed, other)"); if (why && why.trim()) status("lost", why.trim()); };
   const pdfLines = lines.map((l) => ({ ...l, price: prices[l.id]?.price }));
   const printed = r.include_printed;
-  const [pdfBusy, setPdfBusy] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false); const [editing, setEditing] = useState(false);
   const pdf = async () => {
     setPdfBusy(true);
     try { await downloadQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) }); toast(`PDF ${r.quote_no || "quote"} downloaded (check your Downloads)`); }
@@ -88,6 +88,8 @@ function Detail({ d, r, lines, onClose }) {
     {mailOpen && <MailQuote followup={follow} r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent")} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
     {r.status === "accepted" && <ClientPanel d={d} r={r} lines={lines} done={done} busy={busy} />}
     {r.outcome_reason && <div className="small-muted">Reason: {r.outcome_reason}</div>}
+    {r.status === "requested" && (r.created_by === d.me.id || d.isApprover) && <button className="btn-ghost sm" disabled={busy} style={{ marginRight: 8 }} onClick={() => setEditing(true)}>✏️ Edit this request</button>}
+    {editing && <Modal wide xl title={`Edit request · ${r.customer_name}`} onClose={() => setEditing(false)} actions={<button className="btn-ghost" onClick={() => setEditing(false)}>Close without saving</button>}><NewQuote d={d} edit={{ r, lines }} onDone={() => setEditing(false)} /></Modal>}
     {r.status === "requested" && r.created_by === d.me.id && <button className="btn-ghost sm" disabled={busy} onClick={() => status("cancelled", "Cancelled by the person who asked")}>Cancel my request</button>}
     {events.length > 0 && <div className="small-muted" style={{ marginTop: 8 }}>{events.map((e) => `${dmy(e.at)} ${e.kind} (${e.by_name || ""})`).join(" · ")}</div>}
   </Modal>;
@@ -220,12 +222,13 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
 }
 
 // ---------- new quote request (preparers and approvers) ----------
-export function NewQuote({ d, onDone }) {
+export function NewQuote({ d, onDone, edit }) {
   const empty = () => ({ product_name: "", approval_no: "", formula_code: "", description: "", pack_size: "", qty: "", packaging: [] });
-  const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", customer_name: "", contact_person: "", company_line: "", city: "", state: "", country: "India", email: "", phone: "", party_id: "", contact_id: "", include_printed: false, remarks: "", note_id: d.terms.rows.find((t) => t.kind === "note" && t.default_on)?.id || "" });
-  const [lines, setLines] = useState([empty()]); const [picked, setPicked] = useState(null); const [busy, setBusy] = useState(false);
+  const er = edit?.r;
+  const [f, setF] = useState(er ? { company_id: er.company_id || "", customer_name: er.customer_name || "", contact_person: er.contact_person || "", company_line: er.company_line || "", city: er.city || "", state: er.state || "", country: er.country || "", email: er.email || "", phone: er.phone || "", party_id: er.party_id || "", contact_id: er.contact_id || "", include_printed: !!er.include_printed, remarks: er.remarks || "", note_id: er.note_id || "" } : { company_id: d.companies.rows.find((c) => c.is_active)?.id || "", customer_name: "", contact_person: "", company_line: "", city: "", state: "", country: "India", email: "", phone: "", party_id: "", contact_id: "", include_printed: false, remarks: "", note_id: d.terms.rows.find((t) => t.kind === "note" && t.default_on)?.id || "" });
+  const [lines, setLines] = useState(edit ? edit.lines.map((l) => ({ product_name: l.product_name || "", approval_no: l.approval_no || "", formula_code: l.formula_code || "", description: l.description || "", pack_size: l.pack_size || "", qty: l.qty ?? "", packaging: l.packaging || [] })) : [empty()]); const [picked, setPicked] = useState(null); const [busy, setBusy] = useState(false);
   const terms = d.terms.rows.filter((t) => t.kind === "term" && t.is_active).sort((a, b) => a.sort - b.sort);
-  const [sel, setSel] = useState(() => terms.filter((t) => t.default_on).map((t) => t.id));
+  const [sel, setSel] = useState(() => edit ? terms.filter((t) => (er.terms || []).includes(t.body)).map((t) => t.id) : terms.filter((t) => t.default_on).map((t) => t.id));
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const setLine = (i, v) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, ...v } : l));
   const pickContact = (c) => setF((x) => ({ ...x, contact_id: c.zoho_id, party_id: c.party_id || "", customer_name: c.company_name || c.display_name, contact_person: c.display_name, company_line: c.company_name || "", city: c.city || "", state: c.state || "", country: c.country || "India", email: c.email || "", phone: c.phone || "" }));
@@ -243,6 +246,11 @@ export function NewQuote({ d, onDone }) {
     const note = d.terms.rows.find((t) => t.id === f.note_id);
     const body = { company_id: f.company_id || null, party_id: f.party_id || null, contact_id: f.contact_id || null, customer_name: f.customer_name.trim(), contact_person: f.contact_person || null, company_line: f.company_line || null, city: f.city || null, state: f.state || null, country: f.country || null, email: f.email || null, phone: f.phone || null,
       include_printed: f.include_printed, note_id: f.note_id || null, note_text: note?.body || null, terms: termsFor(terms, f.include_printed, sel), remarks: f.remarks || null };
+    if (edit) {
+      const res = await supabase.rpc("zq_edit_request", { p_request: er.id, p_head: body, p_lines: lines.map((l) => ({ approval_no: l.approval_no, formula_code: l.formula_code, product_name: l.product_name.trim(), description: l.description, pack_size: l.pack_size, qty: Number(l.qty), packaging: l.packaging })) });
+      setBusy(false); if (res.error) return toast(res.error.message, "err");
+      toast("Request updated. The approver has been told."); d.reloadAll(); return onDone();
+    }
     const { data, error } = await supabase.from("zq_requests").insert(body).select("id").single();
     if (error) { setBusy(false); return toast(error.message, "err"); }
     const ins = await supabase.from("zq_request_lines").insert(lines.map((l, i) => ({ request_id: data.id, line_no: i + 1, approval_no: l.approval_no || null, formula_code: l.formula_code || null, product_name: l.product_name.trim(), description: l.description || null, pack_size: l.pack_size || null, qty: Number(l.qty), packaging: l.packaging })));
@@ -271,7 +279,7 @@ export function NewQuote({ d, onDone }) {
     <Field label="Note under the table"><select className="inp" value={f.note_id} onChange={(e) => set("note_id", e.target.value)}><option value="">No note</option>{d.terms.rows.filter((t) => t.kind === "note").sort((a, b) => a.sort - b.sort).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select></Field>
     <details><summary>Terms &amp; Conditions printed ({sel.length} chosen)</summary>{terms.map((t) => <label key={t.id} style={{ display: "block", fontSize: 13, margin: "3px 0" }}><input type="checkbox" checked={sel.includes(t.id)} onChange={() => toggleTerm(t)} /> {t.label}<small className="small-muted"> — {t.body.slice(0, 90)}…</small></label>)}</details>
     <Field label="Remarks for the approver (not on the quote)"><textarea className="inp" rows="2" value={f.remarks} onChange={(e) => set("remarks", e.target.value)} /></Field>
-    <button className="btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : "Send to approver for price"}</button>
+    <button className="btn-primary" disabled={busy} onClick={save}>{busy ? "Saving…" : edit ? "Save changes" : "Send to approver for price"}</button>
   </div>;
 }
 
