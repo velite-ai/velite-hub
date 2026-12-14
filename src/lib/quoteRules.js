@@ -21,13 +21,13 @@ export function lineCost(costRow, packaging, rates, includePrinted, purchase, ma
     let rate = 0, src = "none", base = 0, date = null;
     if (purchase?.[p.id] && num(purchase[p.id].rate) > 0) {
       base = num(purchase[p.id].rate); date = purchase[p.id].date; rate = base * (1 + num(markupPct) / 100); src = "purchase";
-      fromPurchase.push({ name: p.name, base, date, rate: r2(rate) });
+      fromPurchase.push({ name: p.name, base, date, rate: r2(rate), manual: !!purchase[p.id].manual });
     } else if (num(rates?.[p.id]) > 0) { rate = num(rates[p.id]); src = "bom"; }
     else missing.push(p.name);
     const v = num(p.qty_pc ?? 1) * rate;
     const printed = p.printed ?? isPrinted(p.category);
     if (printed) pr += v; else un += v;
-    items.push({ id: p.id, name: p.name, category: p.category, qty: num(p.qty_pc ?? 1), rate: r2(rate), base, date, src, value: v, printed });
+    items.push({ id: p.id, name: p.name, category: p.category, qty: num(p.qty_pc ?? 1), rate: r2(rate), base, date, src, value: v, printed, manual: src === "purchase" && !!purchase[p.id].manual });
   }
   const pm = un + (includePrinted ? pr : 0);
   const waste = num(c.wastage_pct) / 100 * (num(c.rm_pc) + pm);
