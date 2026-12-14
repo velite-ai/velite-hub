@@ -17,6 +17,7 @@ begin
     terms = coalesce(p_head->'terms', '[]'::jsonb), remarks = p_head->>'remarks'
   where id = p_request;
   delete from public.zq_request_lines where request_id = p_request;
+  delete from public.zq_drafts where request_id = p_request;
   insert into public.zq_request_lines(request_id, line_no, approval_no, formula_code, product_name, description, pack_size, qty, packaging)
   select p_request, (x.ord)::int, nullif(x.v->>'approval_no',''), nullif(x.v->>'formula_code',''), x.v->>'product_name', nullif(x.v->>'description',''), nullif(x.v->>'pack_size',''),
          (x.v->>'qty')::numeric, coalesce(x.v->'packaging', '[]'::jsonb)
