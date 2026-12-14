@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
@@ -45,13 +45,35 @@ function Detail({ d, r, lines, onClose }) {
   const loadMails = useCallback(async () => { const { data } = await supabase.from("zq_mails").select("id, to_addrs, status, error, attachments, sent_by_name, sent_at").eq("request_id", r.id).order("sent_at", { ascending: false }); setMails(data || []); }, [r.id]);
   useEffect(() => { if (r.status !== "requested") loadMails(); }, [loadMails, r.status]);
   const pricing = d.isApprover && r.status === "requested";
+  // The approver's work in progress (formula, packing, margin, misc, typed price) is kept in the database so a reload does not lose it.
+  const [draftState, setDraftState] = useState(""); const loaded = useRef(false); const lastSaved = useRef({}); const lineNo = useRef({}); lineNo.current = Object.fromEntries(lines.map((l) => [l.id, l.line_no]));
+  useEffect(() => {
+    if (!pricing) return; let live = true;
+    supabase.from("zq_drafts").select("line_no, data, by_name, updated_at").eq("request_id", r.id).then(({ data }) => {
+      if (!live) return; const byNo = Object.fromEntries((data || []).map((x) => [x.line_no, x])); const init = {};
+      for (const l of lines) { const x = byNo[l.line_no]; if (x) { init[l.id] = x.data; lastSaved.current[l.id] = JSON.stringify(x.data); } }
+      if (Object.keys(init).length) { setDraft(init); const x = data[0]; setDraftState(`Saved draft restored (${x.by_name || "approver"}, ${new Date(x.updated_at).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })})`); }
+      loaded.current = true;
+    });
+    return () => { live = false; };
+  }, [pricing, r.id]); // eslint-disable-line
+  useEffect(() => {
+    if (!pricing || !loaded.current) return;
+    const t = setTimeout(async () => {
+      const rows = []; for (const [id, v] of Object.entries(draft)) { const js = JSON.stringify(v); if (js !== lastSaved.current[id] && lineNo.current[id]) rows.push({ id, js, row: { request_id: r.id, line_no: lineNo.current[id], data: v, by_name: d.me.full_name || null, updated_at: new Date().toISOString() } }); }
+      if (!rows.length) return; setDraftState("Saving draft…");
+      const { error } = await supabase.from("zq_drafts").upsert(rows.map((x) => x.row), { onConflict: "request_id,line_no" });
+      if (error) setDraftState("Draft not saved: " + error.message); else { for (const x of rows) lastSaved.current[x.id] = x.js; setDraftState("Draft saved"); }
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [draft]); // eslint-disable-line
   const done = async (p) => { setBusy(true); await p; setBusy(false); d.reloadAll(); };
   const approve = async () => {
     const map = {}; for (const l of lines) map[l.id] = { price: draft[l.id]?.price, cost_pc: draft[l.id]?.cost, note: draft[l.id]?.note, build: draft[l.id]?.build || null };
     const low = lines.filter((l) => { const c = draft[l.id]?.cost, p = Number(draft[l.id]?.price); return c && p && p < c * (1 + MIN_MARKUP / 100); });
     if (low.length && !(await ask({ title: "Price below BOM cost + 40%", body: low.map((l) => l.product_name).join(", ") + " — priced below BOM cost plus 40%. Approve anyway?", okText: "Approve anyway" }))) return;
     const res = await rpc("zq_approve", { p_request: r.id, p_prices: map, p_valid_days: Number(valid) || 15 });
-    if (res.data) { toast(`Approved as ${res.data}`); d.reloadAll(); }
+    if (res.data) { toast(`Approved as ${res.data}`); await supabase.from("zq_drafts").delete().eq("request_id", r.id); d.reloadAll(); }
   };
   const status = async (s, reason) => done(rpc("zq_set_status", { p_request: r.id, p_status: s, p_reason: reason || null }).then((x) => { if (!x.error) toast("Saved"); }));
   const lost = async () => { const why = window.prompt("Why was this quote lost? (price, competitor, no reply, product not needed, other)"); if (why && why.trim()) status("lost", why.trim()); };
@@ -72,6 +94,7 @@ function Detail({ d, r, lines, onClose }) {
     {r.note_text && <p style={{ whiteSpace: "pre-wrap", fontSize: 13 }}><b>Note on the quote:</b> {r.note_text}</p>}
     {r.remarks && <p style={{ fontSize: 13 }}><b>Internal remarks:</b> {r.remarks}</p>}
     <details style={{ marginBottom: 8 }}><summary>Terms on this quote ({(r.terms || []).length})</summary><ol style={{ fontSize: 12.5 }}>{(r.terms || []).map((t, i) => <li key={i}>{t}</li>)}</ol></details>
+    {pricing && draftState && <div className="small-muted" style={{ marginTop: 6 }}>💾 {draftState}</div>}
     {pricing && <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", margin: "10px 0" }}>
       <label>Valid for <input className="inp" autoComplete="off" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label>
       <button className="btn-primary" disabled={busy} onClick={approve}>Approve prices and give the quote its number</button>
