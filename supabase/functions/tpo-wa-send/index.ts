@@ -1,10 +1,12 @@
 // Velite Hub, Third-Party Orders: sends the dispatch details of an order to the party on WhatsApp.
 // The Hub does not hold the Meta token: it asks the CRM (crm.velite.in), which owns the shared blue-tick number, with the shared key
-// VELITE_ROUTER_KEY. Only the approved template third_party_order_dispatched is sent. Only a signed-in person with Third-Party Orders access may call this.
+// VELITE_ROUTER_KEY. Only the approved templates third_party_order_dispatched (text) and third_party_dispatch_document (invoice / bilty as the header document) are sent. Only a signed-in person with Third-Party Orders access may call this.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const ALLOWED_ORIGINS = ["https://hub.velite.in"];
 const TEMPLATE = "third_party_order_dispatched";
+const TEMPLATE_DOC = "third_party_dispatch_document";
+const TEXT_DOC = "Hello {{1}}, your order has been dispatched.\n\nProduct: {{2}}\nInvoice no.: {{3}}\nDocument attached: {{4}}\nQuantity: {{5}} pcs\nDispatch date: {{6}}\nTransporter: {{7}}\nLR / tracking no.: {{8}}\n\nPlease reply to this message if you need any help. Thank you, Velite.";
 const TEXT = "Hello {{1}}, your order has been dispatched.\n\nProduct: {{2}}\nInvoice no.: {{3}}\nQuantity: {{4}} pcs\nDispatch date: {{5}}\nTransporter: {{6}}\nLR / tracking no.: {{7}}\n\nPlease reply to this message if you need any help. Thank you, Velite.";
 
 function cors(req: Request) {
@@ -37,7 +39,7 @@ Deno.serve(async (req: Request) => {
   let b: Record<string, unknown>;
   try { b = await req.json(); } catch { return reply(req, 400, { error: "Bad request" }); }
   const orderId = String(b.order_id ?? "");
-  const { data: o } = await admin.from("tpo_orders").select("id, deleted_at, party_id, company_name, brand_name, pack_size, invoice_no, dispatched_qty, dispatch_date, transporter, lr_no").eq("id", orderId).maybeSingle();
+  const { data: o } = await admin.from("tpo_orders").select("id, deleted_at, party_id, company_name, brand_name, pack_size, invoice_no, dispatched_qty, dispatch_date, transporter, lr_no, invoice_path, bilty_path").eq("id", orderId).maybeSingle();
   if (!o || o.deleted_at) return reply(req, 404, { error: "That order was not found." });
   if (!o.dispatch_date || !clean(o.invoice_no) || !(Number(o.dispatched_qty) > 0)) return reply(req, 400, { error: "Save the dispatch date, invoice number and dispatched quantity on the order first." });
   const to = String(b.to ?? "").replace(/\D/g, "").slice(-10);
@@ -49,23 +51,41 @@ Deno.serve(async (req: Request) => {
 
   const params = [clean(o.company_name) || "Sir / Madam", [clean(o.brand_name), clean(o.pack_size)].filter(Boolean).join(" ") || "-", clean(o.invoice_no),
     String(Number(o.dispatched_qty)), niceDate(String(o.dispatch_date)), clean(o.transporter) || "-", clean(o.lr_no) || "-"];
-  const shown = TEXT.replace(/\{\{(\d+)\}\}/g, (_, n) => params[Number(n) - 1] ?? "");
+  const send = async (template: string, p: string[], document?: { link: string; filename: string }) => {
+    try {
+      const r = await fetch(`${crm}/api/hub/send-template`, {
+        method: "POST", headers: { "x-velite-key": key, "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({ to, template, params: p, sentBy: me?.full_name ?? "Hub", ...(document ? { document } : {}) }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j?.ok) return { ok: true, id: j.messageId ? String(j.messageId) : null, error: null as string | null };
+      return { ok: false, id: null, error: String(j?.error ?? (r.status === 404 ? "The CRM has not been updated for this yet." : `The CRM answered ${r.status}`)).slice(0, 400) };
+    } catch (e) { return { ok: false, id: null, error: `Could not reach the CRM: ${String((e as Error)?.message ?? e)}`.slice(0, 400) }; }
+  };
+  const log = (text: string, id: string | null) => admin.from("tpo_wa_messages").insert({ party_id: o.party_id, order_id: orderId, phone: to, direction: "out", msg_type: "template", body: text, wa_message_id: id, status: "sent", sent_by_name: me?.full_name ?? null });
 
-  let status = "sent", error: string | null = null, waId: string | null = null;
-  try {
-    const r = await fetch(`${crm}/api/hub/send-template`, {
-      method: "POST", headers: { "x-velite-key": key, "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000),
-      body: JSON.stringify({ to, template: TEMPLATE, params, sentBy: me?.full_name ?? "Hub" }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (r.ok && j?.ok) waId = j.messageId ? String(j.messageId) : null;
-    else { status = "failed"; error = String(j?.error ?? (r.status === 404 ? "The CRM has not been updated for this yet." : `The CRM answered ${r.status}`)).slice(0, 400); }
-  } catch (e) { status = "failed"; error = `Could not reach the CRM: ${String((e as Error)?.message ?? e)}`.slice(0, 400); }
-
-  if (status === "sent") {
-    await admin.from("tpo_wa_messages").insert({ party_id: o.party_id, order_id: orderId, phone: to, direction: "out", msg_type: "template", body: shown, wa_message_id: waId, status: "sent", sent_by_name: me?.full_name ?? null });
+  // With an invoice file on the order: the invoice goes first, then the bilty (if there is one and it is not switched off), each as the header document of the approved template.
+  if (o.invoice_path) {
+    const docs: { label: string; path: string; filename: string }[] = [{ label: "Invoice", path: o.invoice_path, filename: `Invoice-${clean(o.invoice_no).replace(/[^A-Za-z0-9._-]+/g, "_")}.pdf` }];
+    if (o.bilty_path && b.bilty !== false) docs.push({ label: "Bilty / LR copy", path: o.bilty_path, filename: `Bilty-${clean(o.lr_no || o.invoice_no).replace(/[^A-Za-z0-9._-]+/g, "_")}.${(String(o.bilty_path).split(".").pop() || "pdf").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "pdf"}` });
+    const done: string[] = [];
+    for (const d of docs) {
+      const { data: signed } = await admin.storage.from("tpo-proofs").createSignedUrl(d.path, 900);
+      if (!signed?.signedUrl) return reply(req, 500, { error: `Could not read the ${d.label} file. Upload it again.${done.length ? ` (${done.join(", ")} was already sent.)` : ""}` });
+      const p8 = [params[0], params[1], params[2], d.label, params[3], params[4], params[5], params[6]];
+      const r = await send(TEMPLATE_DOC, p8, { link: signed.signedUrl, filename: d.filename });
+      if (!r.ok) { console.log("tpo-wa-send: failed", d.label, "order", orderId, r.error); return reply(req, 502, { error: `The WhatsApp message with the ${d.label} was not sent: ${r.error}${done.length ? ` (${done.join(", ")} was already sent.)` : ""}` }); }
+      await log(`📎 ${d.filename}\n\n` + TEXT_DOC.replace(/\{\{(\d+)\}\}/g, (_, n) => p8[Number(n) - 1] ?? ""), r.id);
+      done.push(d.label);
+    }
+    console.log("tpo-wa-send: sent", done.join("+"), "order", orderId);
+    return reply(req, 200, { ok: true, sent: done });
   }
-  console.log("tpo-wa-send:", status, "order", orderId, error ?? "");
-  if (status !== "sent") return reply(req, 502, { error: `The WhatsApp message was not sent: ${error}` });
-  return reply(req, 200, { ok: true });
+
+  // No invoice file: the plain text template, as before.
+  const r = await send(TEMPLATE, params);
+  if (r.ok) await log(TEXT.replace(/\{\{(\d+)\}\}/g, (_, n) => params[Number(n) - 1] ?? ""), r.id);
+  console.log("tpo-wa-send:", r.ok ? "sent" : "failed", "order", orderId, r.error ?? "");
+  if (!r.ok) return reply(req, 502, { error: `The WhatsApp message was not sent: ${r.error}` });
+  return reply(req, 200, { ok: true, sent: [] });
 });

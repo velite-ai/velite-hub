@@ -24,4 +24,12 @@ export function whatsappPreview(o) {
     o.dispatch_date ? fmtDate(o.dispatch_date) : "", clean(o.transporter) || "-", clean(o.lr_no) || "-"];
   return WA_TEXT.replace(/\{\{(\d+)\}\}/g, (_, n) => p[Number(n) - 1] ?? "");
 }
+// With an invoice file on the order, WhatsApp sends the invoice (and the bilty) as the header document of this approved template (third_party_dispatch_document)
+const WA_DOC_TEXT = "Hello {{1}}, your order has been dispatched.\n\nProduct: {{2}}\nInvoice no.: {{3}}\nDocument attached: {{4}}\nQuantity: {{5}} pcs\nDispatch date: {{6}}\nTransporter: {{7}}\nLR / tracking no.: {{8}}\n\nPlease reply to this message if you need any help. Thank you, Velite.";
+export function whatsappDocPreview(o, label) {
+  const clean = (s) => String(s ?? "").replace(/[\r\n\t]+/g, " ").trim();
+  const p = [clean(o.company_name) || "Sir / Madam", [clean(o.brand_name), clean(o.pack_size)].filter(Boolean).join(" ") || "-", clean(o.invoice_no), label,
+    String(Number(o.dispatched_qty) || ""), o.dispatch_date ? fmtDate(o.dispatch_date) : "", clean(o.transporter) || "-", clean(o.lr_no) || "-"];
+  return WA_DOC_TEXT.replace(/\{\{(\d+)\}\}/g, (_, n) => p[Number(n) - 1] ?? "");
+}
 export const mobile10 = (s) => String(s || "").split(/[,/;]/)[0].replace(/\D/g, "").slice(-10);
