@@ -4,7 +4,7 @@ import { supabase } from "../supabase";
 import { useData, useTable } from "../lib/data";
 import { QuoteList, Customers, ItemList, Load } from "../components/QuoteParts";
 import { Requests, NewQuote, QuoteSettings } from "../components/QuoteRequests";
-import { RepeatQuote, RepeatHistory, BomGaps } from "../components/QuoteRepeat";
+import { RepeatQuote, RepeatHistory, BomGaps, BrandLinks } from "../components/QuoteRepeat";
 
 // Quotes: its own tab. Staff start a quote request; approvers see the BOM cost and earlier prices, set the price and approve; then the quote is shared as a PDF.
 // The older quotes made in Zoho Invoice stay here as history.
@@ -39,8 +39,8 @@ export default function Quotes() {
   // earlier quotes joined to their customer, for the "earlier prices" box (approvers only)
   const history = useMemo(() => { if (!isApprover) return []; const qm = Object.fromEntries(quotes.rows.map((q) => [q.quote_number, q])); return hist.rows.map((l) => ({ ...l, quote_date: qm[l.quote_number]?.quote_date, customer_name: qm[l.quote_number]?.customer_name, zoho_customer_id: qm[l.quote_number]?.zoho_customer_id })); }, [isApprover, hist.rows, quotes.rows]);
   const d = { isOwner, isApprover, me, canTpo, tpoParties, tpoOrders, openRequest: (id) => { setFocusId(id); setView("requests"); }, requests, lines, prices, lineCosts, events, companies, terms, contacts: contacts.rows, catalog, costs: cd.costs, rates: cd.rates, purchase: cd.purchase, sell: cd.sell, purchaseRates: cd.purchaseRates, purchaseItems: cd.purchaseItems, history, reloadAll };
-  const NAV = [["requests", "📋", "Quote requests", waiting || null], ["new", "➕", "New quote"], ["repeat", "🔁", "Repeat quote"], ["repeathist", "🗂", "Repeat quotes record"], ["bomgaps", "🧪", "Products missing in BOM"], ["_h", "History from Zoho"], ["quotes", "📑", "Old quotes", quotes.rows.length || cnt.q], ["customers", "🤝", "Customers", contacts.rows.length], ["items", "🧴", "Items", items.rows.length || cnt.i], ...(isApprover ? [["_i", "Insights"], ["insights", "📊", "How quotes are going"]] : []), ["_s", "Setup"], ["settings", "⚙️", "Companies and terms"], ...(isOwner ? [["load", "⬆️", "Load from Zoho files"]] : [])];
-  const SUB = { requests: isApprover ? "Open a request to see the BOM cost and earlier prices, then set the price and approve" : "Your quote requests and their prices once approved", repeat: "Existing party, existing rate: apply for the owners' approval", bomgaps: "Party products that cannot be priced from the BOM yet, and why", repeathist: "Every repeat quote with who applied and who approved", new: "Ask for a quote. The approver sets the price", quotes: "Quotes made in Zoho Invoice, with their products, GST and terms", customers: "Zoho customers, linked to your Third-Party parties", items: "Products with HSN, pack size and packing-cost notes", insights: "Speed, results and prices, from the Hub and from the Zoho history", settings: "Who issues the quote and the terms printed on it", load: "Load or refresh the history from the Zoho export files" };
+  const NAV = [["requests", "📋", "Quote requests", waiting || null], ["new", "➕", "New quote"], ["repeat", "🔁", "Repeat quote"], ["repeathist", "🗂", "Repeat quotes record"], ["bomgaps", "🧪", "BOM items to fix"], ["brandlinks", "🔗", "Link BOM brands to parties"], ["_h", "History from Zoho"], ["quotes", "📑", "Old quotes", quotes.rows.length || cnt.q], ["customers", "🤝", "Customers", contacts.rows.length], ["items", "🧴", "Items", items.rows.length || cnt.i], ...(isApprover ? [["_i", "Insights"], ["insights", "📊", "How quotes are going"]] : []), ["_s", "Setup"], ["settings", "⚙️", "Companies and terms"], ...(isOwner ? [["load", "⬆️", "Load from Zoho files"]] : [])];
+  const SUB = { requests: isApprover ? "Open a request to see the BOM cost and earlier prices, then set the price and approve" : "Your quote requests and their prices once approved", repeat: "Existing party, existing rate: apply for the owners' approval", bomgaps: "BOM formulas that cannot be quoted yet, and brands with no party", brandlinks: "Which party each BOM brand owner belongs to (confirm once)", repeathist: "Every repeat quote with who applied and who approved", new: "Ask for a quote. The approver sets the price", quotes: "Quotes made in Zoho Invoice, with their products, GST and terms", customers: "Zoho customers, linked to your Third-Party parties", items: "Products with HSN, pack size and packing-cost notes", insights: "Speed, results and prices, from the Hub and from the Zoho history", settings: "Who issues the quote and the terms printed on it", load: "Load or refresh the history from the Zoho export files" };
   return (
     <div className="nx nx-ind" data-area="quotes">
       <aside className="nx-side">
@@ -54,6 +54,7 @@ export default function Quotes() {
           : view === "new" ? <NewQuote d={d} onDone={() => setView("requests")} />
           : view === "repeat" ? <RepeatQuote d={d} onDone={() => setView("requests")} />
           : view === "bomgaps" ? <BomGaps />
+          : view === "brandlinks" ? <BrandLinks d={d} />
           : view === "repeathist" ? <RepeatHistory d={d} />
           : view === "settings" ? <QuoteSettings d={d} />
           : view === "insights" && isApprover ? <QuoteInsights d={d} quotes={quotes.rows} />
