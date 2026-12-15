@@ -328,7 +328,8 @@ function OrderForm({ row, onClose }) {
     company_name: row?.company_name || "", dealing_hand: row?.dealing_hand || "", brand_name: row?.brand_name || "", pack_size: row?.pack_size || "", order_qty: row?.order_qty || "",
     advance_state: row?.advance_state || (row?.advance_received_date ? "received" : ""), packing_notes: row?.packing_notes || "",
     advance_amount: row?.advance_amount ?? "", advance_remarks: row?.advance_remarks || "", dispatch_remarks: row?.dispatch_remarks || "",
-    email_address: row?.email_address || "", contact_no: row?.contact_no || "", billing_address: row?.billing_address || "", delivery_address: row?.delivery_address || "",
+    // an existing order with no email / number yet shows the party master's (saved with the order, and used by the send buttons)
+    email_address: row?.email_address || (row ? tpoParties.rows.find((p) => p.id === row.party_id)?.email : "") || "", contact_no: row?.contact_no || (row ? tpoParties.rows.find((p) => p.id === row.party_id)?.phone : "") || "", billing_address: row?.billing_address || "", delivery_address: row?.delivery_address || "",
     delivery_type: row?.delivery_type || "", dispatch_through: row?.dispatch_through || "", composition: row?.composition || "", instruction: row?.instruction || "",
     customer_care_info: row?.customer_care_info || "", rate_checked: row?.rate_checked || "No", retention_approval_number: row?.retention_approval_number || "", gst_no: row?.gst_no || "",
     mrp: row?.mrp || "", order_price: row?.order_price || "", order_value: row?.order_value ?? "", upload_url: row?.upload_url || "", order_status: row?.order_status || "New", equivalent_product_id: row?.equivalent_product_id || "",
@@ -512,6 +513,11 @@ function OrderForm({ row, onClose }) {
     const r = isNew ? await supabase.from("tpo_orders").insert(body).select("id").single() : await supabase.from("tpo_orders").update(body).eq("id", row.id).select("id").single();
     if (r.error) { setBusy(false); toast(r.error.message, "err"); return; }
     const id = r.data.id;
+    // email and contact number typed here are kept in the party master too (addresses only when the master has none), so the next order of this party fills in by itself
+    if (body.party_id) {
+      const w = await supabase.rpc("tpo_party_update", { p_party: body.party_id, p_changes: { email: f.email_address, phone: f.contact_no, billing_address: f.billing_address, delivery_address: f.delivery_address }, p_order: id });
+      if (!w.error && Array.isArray(w.data) && w.data.length) { const nm_ = { email: "email", phone: "contact no.", billing_address: "billing address", delivery_address: "delivery address" }; tpoParties.reload(); toast(`Party master updated: ${w.data.map((k) => nm_[k]).join(", ")}`); }
+    }
     if (isNew) {
       const extra = more.filter((m) => String(m.brand_name || "").trim());
       let made = 0;

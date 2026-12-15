@@ -1,0 +1,3 @@
+-- Third-Party orders: email / contact number typed on an order are written to the party master (addresses only when the master has none) and logged
+-- in zq_party_changes (undo: zq_party_change_undo, now also for billing_address / delivery_address). Applied live as tpo_party_writeback_v1;
+-- see the migration for tpo_party_update(p_party, p_changes, p_order).
