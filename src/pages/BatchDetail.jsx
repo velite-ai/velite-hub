@@ -13,6 +13,11 @@ import { KINDS, MARKETS, normBatch, groupOf, letterOf, readBatchSheet, expiryFor
 const PAGE = 50;
 // newest manufacturing month first; inside a month by firm and type, then by the running number (highest first), mother before children
 const serialOf = (r) => { const m = String(r.group_no || r.batch_no || "").match(/(\d+)\D*$/); return m ? +m[1] : 0; };
+// Entry and last-change stamps, in Indian time. Batches brought in from the old sheet have no real entry time, so they show nothing.
+const IST = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
+const istText = (iso) => (iso ? IST.format(new Date(iso)).replace(/\b(am|pm)\b/i, (m) => m.toUpperCase()) : "");
+const enteredAt = (r) => (r.legacy_ref ? null : r.created_at || null);
+const changedAt = (r) => (!r.legacy_ref && r.updated_at && r.updated_by_name && new Date(r.updated_at) - new Date(r.created_at) > 60000 ? r.updated_at : null);
 const byOrder = (a, b) => ((a.mfg || "") !== (b.mfg || "") ? ((b.mfg || "") > (a.mfg || "") ? 1 : -1)
   : a.firm_id !== b.firm_id ? (a.firm_id < b.firm_id ? 1 : -1)
   : a.kind !== b.kind ? (a.kind < b.kind ? -1 : 1)
@@ -78,12 +83,12 @@ function List({ rows, stateFor, onOpen }) {
   const list = useMemo(() => {
     const s = q.trim().toLowerCase();
     return rows.filter((r) => r.status === "made" && (!firm || r.firm_id === firm) && (!kind || r.kind === kind) && (!month || monthKey(r.mfg) === month) && (!split || groupSize[gk(r)] > 1)
-      && (!s || [r.product_name, r.batch_no, r.market, r.note, r.remarks_original].join(" ").toLowerCase().includes(s)))
+      && (!s || [r.product_name, r.batch_no, r.market, r.note, r.remarks_original, r.legacy_ref ? "" : r.created_by_name, r.legacy_ref ? "" : r.updated_by_name].join(" ").toLowerCase().includes(s)))
       .sort(byOrder);
   }, [rows, firm, kind, month, split, q, groupSize]); // eslint-disable-line
   return (
     <>
-      <div className="pg-search chk-noprint"><SearchBox value={q} onChange={(v) => { setQ(v); setShown(PAGE); }} placeholder="🔎 Search product, batch number, market, remarks…" />{q && <button className="btn-ghost" onClick={() => setQ("")}>Clear</button>}</div>
+      <div className="pg-search chk-noprint"><SearchBox value={q} onChange={(v) => { setQ(v); setShown(PAGE); }} placeholder="🔎 Search product, batch number, market, remarks, person…" />{q && <button className="btn-ghost" onClick={() => setQ("")}>Clear</button>}</div>
       <div className="qc-filters" style={{ marginBottom: 8 }}>
         <select className="inp inp-filter" value={firm} onChange={(e) => { setFirm(e.target.value); setShown(PAGE); }}><option value="">VP and VH</option><option>VP</option><option>VH</option></select>
         <select className="inp inp-filter" value={kind} onChange={(e) => { setKind(e.target.value); setShown(PAGE); }}><option value="">All types (tubes and other than tubes)</option>{Object.entries(KINDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
@@ -94,13 +99,15 @@ function List({ rows, stateFor, onOpen }) {
       {list.length === 0 ? <Empty>No batches match.</Empty> : (
         <div className="table-wrap">
           <table className="tbl qc-tbl bd-tbl">
-            <thead><tr><th>Batch</th><th className="bd-c-type">Type</th><th>Product</th><th>Mfg</th><th>Exp</th><th>MRP</th><th>Quantity</th><th className="bd-c-note">Market / note</th><th>QC</th></tr></thead>
+            <thead><tr><th>Batch</th><th className="bd-c-ent">Entered</th><th className="bd-c-chg">Last changed</th><th className="bd-c-type">Type</th><th>Product</th><th>Mfg</th><th>Exp</th><th>MRP</th><th>Quantity</th><th className="bd-c-note">Market / note</th><th>QC</th></tr></thead>
             <tbody>
               {list.slice(0, shown).map((r) => {
                 const st = stateFor(r); const n = groupSize[gk(r)];
                 return (
                   <tr key={r.id} className="qc-tr" onClick={() => onOpen(r)}>
                     <td className="nowrap bd-c-batch" data-label="Batch"><span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span><b>{r.batch_no}</b>{n > 1 && <small className="qc-sub"> {r.child_letter === "A" || !r.child_letter ? "mother" : "child"} of {n}</small>}</td>
+                    <td className="bd-c-ent" data-label="Entered">{enteredAt(r) && <><span>{istText(enteredAt(r))}</span><small className="qc-sub bd-by">by {r.created_by_name}</small></>}</td>
+                    <td className="bd-c-chg" data-label="Last changed">{changedAt(r) && <><span>{istText(changedAt(r))}</span><small className="qc-sub bd-by">by {r.updated_by_name}</small></>}</td>
                     <td className="nowrap bd-c-type" data-label="Type"><small className="qc-sub">{r.kind === "tube" ? "Tubes only" : "Other than tubes"}</small></td>
                     <td className="bd-c-prod" data-label="Product">{r.product_name}{(r.import_flags || []).length > 0 && !r.review_done && <span className="qc-flag" title={r.import_flags.join("\n")}>⚠</span>}</td>
                     <td className="nowrap" data-label="Mfg">{fmtM(r.mfg)}</td><td className="nowrap" data-label="Exp">{fmtM(r.exp)}</td>
@@ -241,6 +248,7 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
     <Modal title={isNew ? "New batch" : `${row.product_name} · ${row.batch_no}`} onClose={onClose} wide cls="bd-modal"
       actions={<>{!isNew && !dis && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Delete</button>}<button className="btn-ghost" onClick={onClose}>{dis ? "Close" : "Cancel"}</button>{!dis && <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>}</>}>
       {dis && <div className="small-muted" style={{ marginBottom: 8 }}>You can look at batches but not change them.</div>}
+      {row && enteredAt(row) && <div className="small-muted" style={{ marginBottom: 8 }}>Entered {istText(enteredAt(row))} by {row.created_by_name}{changedAt(row) ? ` · Last changed ${istText(changedAt(row))} by ${row.updated_by_name}` : ""}</div>}
       <div className="form-grid">
         <Field label="Firm"><select className="form-inp" value={f.firm_id} onChange={set("firm_id")} disabled={dis}><option value="">Choose…</option><option>VP</option><option>VH</option></select></Field>
         <Field label="Type"><select className="form-inp" value={f.kind} onChange={set("kind")} disabled={dis}>{Object.entries(KINDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
