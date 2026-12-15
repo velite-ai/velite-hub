@@ -16,8 +16,9 @@ export function RepeatQuote({ d, onDone }) {
   const empty = () => ({ product_name: "", approval_no: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null });
   const [parties, setParties] = useState([]); const [pq, setPq] = useState(""); const [party, setParty] = useState(null);
   const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", contact_person: "", city: "", state: "", email: "", phone: "", remarks: "" });
-  const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false);
+  const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false); const [prods, setProds] = useState([]);
   useEffect(() => { supabase.rpc("zq_parties").then(({ data }) => setParties((data || []).filter((p) => p.is_active))); }, []);
+  useEffect(() => { setProds([]); if (party) supabase.rpc("zq_party_products", { p_party: party.id }).then(({ data }) => setProds(data || [])); }, [party]);
   const terms = d.terms.rows.filter((t) => t.kind === "term" && t.is_active).sort((a, b) => a.sort - b.sort);
   const setLine = (i, v) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, ...v } : l));
   const found = pq.trim().length >= 2 ? parties.filter((p) => p.name.toLowerCase().includes(pq.trim().toLowerCase())).slice(0, 8) : [];
@@ -25,6 +26,13 @@ export function RepeatQuote({ d, onDone }) {
     const l = lines[i]; if (!party) return toast("Choose the party first.", "err"); if (!l.product_name.trim()) return toast("Type the product name first.", "err");
     const r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: l.product_name.trim(), p_approval: l.approval_no || null, p_label: l.label || null });
     if (r.data) setLine(i, { look: r.data });
+  };
+  const pick = async (i, idx) => {
+    const x = prods[idx]; if (!x) return;
+    const v = { product_name: x.name, approval_no: x.approval_no || "", pack_size: x.pack_size || "", composition: x.composition || "", bottle: x.bottle || "", instruction: x.instruction || x.shipper || "", look: null };
+    setLine(i, v);
+    const r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: v.product_name, p_approval: v.approval_no || null, p_label: null });
+    if (r.data) setLine(i, { ...v, look: r.data });
   };
   const save = async () => {
     if (!party) return toast("Choose the party.", "err");
@@ -38,7 +46,7 @@ export function RepeatQuote({ d, onDone }) {
     toast("Sent to the owners for approval"); d.reloadAll(); onDone();
   };
   return <div style={{ maxWidth: 940 }}>
-    <p className="small-muted">For a party that already exists, at the rate already approved for it. The rate is taken from the last approved quote and cannot be typed here. If there is no earlier rate, or the rate must change, use “New quote”.</p>
+    <p className="small-muted">For a party that already exists, at the rate already on file for it. Choose the party, then pick the product: its approval, pack, bottle and rate fill in from the party master. The rate comes from the last approved quote (else the party master) and cannot be typed here. If there is no earlier rate, or the rate must change, use “New quote”.</p>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
       <Field label="Quote from"><select className="inp" value={f.company_id} onChange={(e) => setF({ ...f, company_id: e.target.value })}>{d.companies.rows.filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       <Field label="Party (must already exist) *">
@@ -54,6 +62,7 @@ export function RepeatQuote({ d, onDone }) {
     <h4 style={{ margin: "16px 0 6px" }}>Order slip details</h4>
     {lines.map((l, i) => <div key={i} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 10, marginBottom: 10 }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 8 }}>
+        {party && <Field label={`Pick from ${party.name}'s products (party master)`} wide><select className="inp" value="" onChange={(e) => pick(i, e.target.value)}><option value="">{prods.length ? "Choose a product to fill everything…" : "No products on file for this party"}</option>{prods.map((x, k) => <option key={k} value={k}>{x.name}{x.pack_size ? ` · ${x.pack_size}` : ""}{x.approval_no ? ` · ${x.approval_no}` : ""}{x.rate ? ` · ₹${money(x.rate)}` : ""}</option>)}</select></Field>}
         <Field label="Product name *"><input className="inp" autoComplete="off" value={l.product_name} onChange={(e) => setLine(i, { product_name: e.target.value, look: null })} /></Field>
         <Field label="Composition / comparative product"><input className="inp" autoComplete="off" value={l.composition} onChange={(e) => setLine(i, { composition: e.target.value })} /></Field>
         <Field label="Approval number"><input className="inp" autoComplete="off" value={l.approval_no} onChange={(e) => setLine(i, { approval_no: e.target.value, look: null })} /></Field>
@@ -68,7 +77,7 @@ export function RepeatQuote({ d, onDone }) {
         <button className="btn-ghost" onClick={() => look(i)}>Find the last rate</button>
         {lines.length > 1 && <button className="btn-ghost sm" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove line</button>}
         {l.look && (l.look.source
-          ? <span style={{ fontSize: 13 }}>Last approved rate <b>₹{money(l.look.source.price)}</b> · {l.look.source.quote_no} · {dmy(l.look.source.date)} ({days(l.look.source.date)} days ago){days(l.look.source.date) > 90 && <b style={{ color: "#d97706" }}> · older than 90 days, the owner will see a warning</b>}
+          ? <span style={{ fontSize: 13 }}>{l.look.source.origin === "master" ? "Rate in the party master" : "Last approved rate"} <b>₹{money(l.look.source.price)}</b> · {l.look.source.origin === "master" ? "updated" : l.look.source.quote_no} {dmy(l.look.source.date)} ({days(l.look.source.date)} days ago){days(l.look.source.date) > 90 && <b style={{ color: "#d97706" }}> · older than 90 days, the owner will see a warning</b>}
             {num(l.slip_rate) > 0 && Math.abs(num(l.slip_rate) - num(l.look.source.price)) > 0.005 && <b style={{ color: "#dc2626" }}> · the slip says ₹{money(l.slip_rate)}: check</b>}
             {l.approval_no && !l.look.approval?.found && <b style={{ color: "#dc2626" }}> · approval number not in the list</b>}</span>
           : <span style={{ color: "#dc2626", fontSize: 13 }}>No earlier approved rate for this party and product. Use “New quote” so an owner sets the price.</span>)}

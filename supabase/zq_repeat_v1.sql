@@ -116,3 +116,6 @@ begin
   if r.created_by is not null then insert into public.hub_notifications(user_id, kind, title, body, entity_type, entity_id, actor_name) values (r.created_by, 'quote', 'Repeat quote returned', r.customer_name || ': ' || p_reason, 'quote', p_request, me); end if;
 end $$;
 revoke all on function public.zq_return_repeat(uuid, text) from public, anon; grant execute on function public.zq_return_repeat(uuid, text) to authenticated;
+
+-- (zq_repeat_master_v1, applied live) zq_party_products(p_party): the party's products from the Third-Party master (name, approval, pack size, bottle, shipper, rate, composition, instruction),
+-- and zq_repeat_lookup now falls back to the party master rate (tpo_commercials) when no earlier quote exists, and matches the usual bottle by product name as well as approval.
