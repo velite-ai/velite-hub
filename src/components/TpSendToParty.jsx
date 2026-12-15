@@ -32,13 +32,13 @@ export default function TpSendToParty({ row, partyEmail, partyPhone }) {
         {m.status === "sent" ? "✔" : "✖"} {fmtDateTime(m.sent_at)} · {m.sent_by_name || "—"} · to {m.to_addrs.join(", ")}{(m.attachments || []).length > 0 && <> · 📎 {m.attachments.map((a) => a.kind).join(" + ")}</>}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
       {wlog.length > 0 && <div style={{ marginTop: 6 }}>{wlog.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }}>💬 ✔ {fmtDateTime(m.created_at)} · {m.sent_by_name || "—"} · WhatsApp to {m.phone}</div>)}</div>}
       {wopen && <WaPreview row={row} phone0={mobile10(row.contact_no) || mobile10(partyPhone)} alreadySent={wlog.length > 0} ask={ask} onClose={() => setWopen(false)} onDone={() => { setWopen(false); load(); }} />}
-      {open && <Preview row={row} to0={to0} alreadySent={sent.length > 0} ask={ask} onClose={() => setOpen(false)} onDone={() => { setOpen(false); load(); }} onFail={load} />}
+      {open && <Preview row={row} to0={to0} partyHasEmail={!!partyEmail} alreadySent={sent.length > 0} ask={ask} onClose={() => setOpen(false)} onDone={() => { setOpen(false); load(); }} onFail={load} />}
       {dialog}
     </>
   );
 }
 
-function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail }) {
+function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail, partyHasEmail }) {
   const base = useMemo(() => dispatchMail(row), [row]);
   const [to, setTo] = useState(to0); const [cc, setCc] = useState(""); const [subject, setSubject] = useState(base.subject); const [body, setBody] = useState(base.body); const [busy, setBusy] = useState(false); const [withBilty, setWithBilty] = useState(!!row.bilty_path);
   const send = async () => {
@@ -50,6 +50,8 @@ function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail }) {
     const { error } = await supabase.functions.invoke("tpo-dispatch-mail", { body: { order_id: row.id, to: t.list, cc: c.list, subject, body, force: alreadySent, attach: { invoice: true, bilty: withBilty && !!row.bilty_path } } });
     setBusy(false);
     if (error) { let msg = error.message; try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch { /* keep generic */ } toast(msg, "err"); onFail(); return; }
+    // the party has no email in the master yet: keep the one just used
+    if (row.party_id && t.list[0]) supabase.rpc("tpo_party_update", { p_party: row.party_id, p_changes: { email: partyHasEmail ? "" : t.list[0] }, p_order: row.id });
     toast("Email sent"); onDone();
   };
   return (
