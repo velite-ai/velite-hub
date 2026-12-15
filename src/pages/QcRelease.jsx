@@ -200,11 +200,11 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
     for (const r of list) {
       if (r.stage === "raw") { if (!raw.length) out.push({ t: "raw", rows: raw }); raw.push(r); continue; }
       if (r.stage === "packing") { if (!pack.length) out.push({ t: "pack", rows: pack }); pack.push(r); continue; }
-      const isBulk = r.stage === "bulk", isVpFp = r.stage === "fp" && r.firm_id === "VP";
-      if (!isBulk && !isVpFp) { out.push({ t: "row", r }); continue; }
-      const key = isBulk ? gk(r.batch_no, r.mfg) : gk(groupOf(r.batch_no), r.mfg);
+      const isBulk = r.stage === "bulk", isVpFp = r.stage === "fp" && r.firm_id === "VP", isVhFp = r.stage === "fp" && r.firm_id === "VH" && !!r.batch_no;
+      if (!isBulk && !isVpFp && !isVhFp) { out.push({ t: "row", r }); continue; }
+      const key = (isVhFp ? "vh|" : "") + (isBulk ? gk(r.batch_no, r.mfg) : gk(groupOf(r.batch_no), r.mfg));
       let g = groups.get(key);
-      if (!g) { g = { t: "batch", key, bulk: [], fps: [] }; groups.set(key, g); out.push(g); }
+      if (!g) { g = { t: "batch", key, vh: isVhFp, bulk: [], fps: [] }; groups.set(key, g); out.push(g); }
       (isBulk ? g.bulk : g.fps).push(r);
     }
     for (const g of groups.values()) g.fps.sort((a, b) => String(a.batch_no || "").localeCompare(String(b.batch_no || "")));
@@ -219,7 +219,7 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
       <tr className={"qc-tr " + cls} onClick={() => onOpen(r)}>
                     <td className="nowrap">{steps && <button className="qc-chev" title="Show who did each step" onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [r.id]: !o[r.id] })); }}>{open[r.id] ? "▾" : "▸"}</button>}{fmtD(r.entry_date)}</td>
                     <td><span className="qc-dot" style={{ background: STAGES[r.stage].color }} />{r.firm_id && <span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span>}<b>{r.item_name}</b>{r.batch_id && <span className="qc-tent" title="Comes from Batch Detail" style={{ marginLeft: 6 }}>🏭</span>}{r.qty && <small className="qc-sub"> {r.qty}</small>}
-                      {(r.import_flags || []).length > 0 && !r.review_done && <span title={r.import_flags.join("\n")} className="qc-flag">⚠</span>}{stamp && <small className="qc-stamp">{stamp}</small>}</td>
+                      {(r.import_flags || []).length > 0 && !r.review_done && <span title={r.import_flags.join("\n")} className="qc-flag">⚠</span>}{(cls.includes("qc-grp-") ) && <span className={"qc-kind " + (r.stage === "bulk" ? "bulk" : "fin")}>{r.stage === "bulk" ? "BULK" : "FINISHED"}</span>}{stamp && <small className="qc-stamp">{stamp}</small>}</td>
                     <td>{r.batch_no || r.supplier || "—"}{r.batch_no && r.supplier ? <small className="qc-sub"> {r.supplier}</small> : null}</td>
                     <td className="nowrap">{fmtD(r.sampling_date) || "—"}{r.sample_received_time && <small className="qc-sub"> {fmtT(r.sample_received_time)}</small>}{r.sampled_by && <small className="qc-sub"> {r.sampled_by}</small>}</td>
                     <td className="nowrap">{r.qc_release_date ? fmtD(r.qc_release_date) : tentativeFor(r) ? <span className={overdueDays(r, today) > 0 && isWaiting(r._state) ? "due-over" : "qc-sub"}>due {fmtD(tentativeFor(r)).slice(0, 5)}</span> : "—"}{r.qc_report_no && <small className="qc-sub"> {r.qc_report_no}</small>}</td>
@@ -273,8 +273,8 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
               ) : it.t === "batch" ? (
                 <Fragment key={it.key}>
                   {it.bulk.map((r) => renderRow(r, "qc-grp-head"))}
-                  {it.bulk.length === 0 && <tr className="qc-nobulk"><td colSpan={8} data-nolabel="1">Batch {it.fps[0].batch_no}: bulk entry not in this list</td></tr>}
-                  {it.fps.map((r) => renderRow(r, "qc-grp-child"))}
+                  {it.bulk.length === 0 && !it.vh && <tr className="qc-nobulk"><td colSpan={8} data-nolabel="1">Batch {it.fps[0].batch_no}: bulk entry not in this list</td></tr>}
+                  {it.fps.map((r, i) => renderRow(r, it.vh ? "qc-vh-child" + (i === 0 ? " qc-vh-first" : "") : "qc-grp-child"))}
                 </Fragment>
               ) : renderRow(it.r, ""))}
             </tbody>
