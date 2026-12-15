@@ -93,21 +93,21 @@ function List({ rows, stateFor, onOpen }) {
       </div>
       {list.length === 0 ? <Empty>No batches match.</Empty> : (
         <div className="table-wrap">
-          <table className="tbl qc-tbl">
-            <thead><tr><th>Batch</th><th>Type</th><th>Product</th><th>Mfg</th><th>Exp</th><th>MRP</th><th>Quantity</th><th>Market / note</th><th>QC</th></tr></thead>
+          <table className="tbl qc-tbl bd-tbl">
+            <thead><tr><th>Batch</th><th className="bd-c-type">Type</th><th>Product</th><th>Mfg</th><th>Exp</th><th>MRP</th><th>Quantity</th><th className="bd-c-note">Market / note</th><th>QC</th></tr></thead>
             <tbody>
               {list.slice(0, shown).map((r) => {
                 const st = stateFor(r); const n = groupSize[gk(r)];
                 return (
                   <tr key={r.id} className="qc-tr" onClick={() => onOpen(r)}>
-                    <td className="nowrap"><span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span><b>{r.batch_no}</b>{n > 1 && <small className="qc-sub"> {r.child_letter === "A" || !r.child_letter ? "mother" : "child"} of {n}</small>}</td>
-                    <td className="nowrap"><small className="qc-sub">{r.kind === "tube" ? "Tubes only" : "Other than tubes"}</small></td>
-                    <td>{r.product_name}{(r.import_flags || []).length > 0 && !r.review_done && <span className="qc-flag" title={r.import_flags.join("\n")}>⚠</span>}</td>
-                    <td className="nowrap">{fmtM(r.mfg)}</td><td className="nowrap">{fmtM(r.exp)}</td>
-                    <td className="nowrap">{r.mrp != null ? `₹${Number(r.mrp).toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"}</td>
-                    <td className="nowrap">{qtyText(r) || "—"}</td>
-                    <td>{r.market && <span className="qc-tent">{r.market}</span>} {r.note && <small className="qc-sub">{r.note.slice(0, 60)}</small>}</td>
-                    <td className="nowrap">{st ? <span className="qc-pill" style={{ background: STATE_COLOR[st] }}>{STATE_LABEL[st]}</span> : <span className="small-muted">—</span>}</td>
+                    <td className="nowrap bd-c-batch" data-label="Batch"><span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span><b>{r.batch_no}</b>{n > 1 && <small className="qc-sub"> {r.child_letter === "A" || !r.child_letter ? "mother" : "child"} of {n}</small>}</td>
+                    <td className="nowrap bd-c-type" data-label="Type"><small className="qc-sub">{r.kind === "tube" ? "Tubes only" : "Other than tubes"}</small></td>
+                    <td className="bd-c-prod" data-label="Product">{r.product_name}{(r.import_flags || []).length > 0 && !r.review_done && <span className="qc-flag" title={r.import_flags.join("\n")}>⚠</span>}</td>
+                    <td className="nowrap" data-label="Mfg">{fmtM(r.mfg)}</td><td className="nowrap" data-label="Exp">{fmtM(r.exp)}</td>
+                    <td className="nowrap" data-label="MRP">{r.mrp != null ? `₹${Number(r.mrp).toLocaleString("en-IN", { maximumFractionDigits: 2 })}` : "—"}</td>
+                    <td className="nowrap" data-label="Quantity">{qtyText(r) || "—"}</td>
+                    <td className="bd-c-note" data-label="Market / note">{r.market && <span className="qc-tent">{r.market}</span>} {r.note && <small className="qc-sub">{r.note.slice(0, 60)}</small>}</td>
+                    <td className="nowrap bd-c-qc" data-label="QC">{st ? <span className="qc-pill" style={{ background: STATE_COLOR[st] }}>{STATE_LABEL[st]}</span> : <span className="small-muted">—</span>}</td>
                   </tr>);
               })}
             </tbody>
@@ -239,7 +239,7 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
   const dis = readOnly;
 
   return (
-    <Modal title={isNew ? "New batch" : `${row.product_name} · ${row.batch_no}`} onClose={onClose} wide
+    <Modal title={isNew ? "New batch" : `${row.product_name} · ${row.batch_no}`} onClose={onClose} wide cls="bd-modal"
       actions={<>{!isNew && isOwner && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Delete</button>}<button className="btn-ghost" onClick={onClose}>{dis ? "Close" : "Cancel"}</button>{!dis && <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>}</>}>
       {dis && <div className="small-muted" style={{ marginBottom: 8 }}>You can look at batches but not change them.</div>}
       <div className="form-grid">
@@ -318,7 +318,7 @@ function Products({ rows, reload }) {
         <button className="btn-primary" onClick={add}>＋ Add</button>
       </div>
       <SearchBox value={q} onChange={setQ} placeholder="🔎 Search the list…" />
-      <div className="table-wrap" style={{ marginTop: 8, maxHeight: 420, overflowY: "auto" }}><table className="tbl"><thead><tr><th>Product</th><th>Firm</th><th></th></tr></thead><tbody>
+      <div className="table-wrap bd-prodwrap" style={{ marginTop: 8, maxHeight: 420, overflowY: "auto" }}><table className="tbl"><thead><tr><th>Product</th><th>Firm</th><th></th></tr></thead><tbody>
         {list.slice(0, 200).map((p) => <tr key={p.id} className={p.active ? "" : "row-off"}><td>{p.name}</td><td>{p.firm_id || "both"}</td><td><button className="restore-btn" onClick={() => toggle(p)}>{p.active ? "Hide" : "Show"}</button></td></tr>)}
       </tbody></table></div>
       {list.length > 200 && <div className="small-muted">Showing 200 of {list.length}. Type to narrow it down.</div>}
@@ -377,7 +377,7 @@ function Check({ rows, products, onOpen, reload }) {
       <div className="ipanel">
         <div className="ipanel-head"><div><h3>📥 Bring in the old sheet (one time)</h3>
           <p>In Google Sheets: File → Download → Microsoft Excel (.xlsx). Choose that file here. Batches already imported are skipped, so it is safe to repeat. {imported ? `${imported} imported batches are in the Hub.` : "Nothing has been imported yet."}</p></div></div>
-        <input type="file" accept=".xlsx" onChange={onFile} />
+        <input type="file" accept=".xlsx" onChange={onFile} className="bd-file" />
         {err && <div className="mt-dup">{err}</div>}
         {prev && (
           <div style={{ marginTop: 12 }}>
