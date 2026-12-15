@@ -7,7 +7,6 @@ import Materials from "./pages/Materials";
 import QcRelease from "./pages/QcRelease";
 import BatchDetail from "./pages/BatchDetail";
 import DailyReport from "./pages/DailyReport";
-import Holidays from "./pages/Holidays";
 import Regulatory from "./pages/Regulatory";
 import Export from "./pages/Export";
 import ThirdParty, { TpoViewer } from "./pages/ThirdParty";
@@ -83,7 +82,7 @@ function Bell({ alerts, go }) {
     if (n.entity_type === "goal") window.location.hash = "compass";
     if (n.entity_type === "qc") window.location.hash = "qc";
     if (n.entity_type === "report") window.location.hash = "daily";
-    if (n.entity_type === "holiday") window.location.hash = "holidays";
+    if (n.entity_type === "holiday") window.location.hash = "myday";
     if (n.entity_type === "quote") window.location.hash = "quotes";
   };
   const icon = { holiday: "🎉", assigned: "📌", helper: "🤝", moved: "↪️", status: "🔄", done: "✅", comment: "💬", due: "⏰", overdue: "🔴", escalated: "⬆️", material: "📦", goal: "🧭", qc: "🧪", report_due: "📝", quote_followup: "📑", report_missed: "⏰", report_thanks: "🌟", thanks: "👏" };
@@ -119,7 +118,6 @@ const TABS = [
   { k: "qc", label: "🧪 QC Release", qcTab: true },
   { k: "tasks", label: "✅ Tasks" },
   { k: "daily", label: "📝 Daily Report" },
-  { k: "holidays", label: "🎉 Holidays" },
   { k: "regulatory", label: "📋 Regulatory", regTab: true },
   { k: "export", label: "🚢 Export", expTab: true },
   { k: "tpo", label: "🤝 Third-Party Orders", tpoTab: true },
@@ -177,7 +175,6 @@ function Shell({ onSignOut, reloadMe }) {
         {tab === "qc" && canQc && <QcRelease go={go} />}
         {tab === "batches" && canBatch && <BatchDetail go={go} />}
         {tab === "daily" && <DailyReport />}
-        {tab === "holidays" && <Holidays />}
         {tab === "regulatory" && canReg && <Regulatory />}
         {tab === "export" && canExport && <Export />}
         {tab === "tpo" && canTpo && <ThirdParty />}
