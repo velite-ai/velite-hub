@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, SearchBox, useConfirm } from "../components/ui";
 import { FIRM_COLORS } from "./compliance/common";
-import { normBatch } from "../lib/batches";
+import { normBatch, groupOf } from "../lib/batches";
 import {
   STAGES, STAGE_KEYS, FIRMS, REMARKS, STATE_LABEL, STATE_COLOR, stateOf, isWaiting, releaseDate, qcDays, totalDays, median, avg,
   fmtD, fmtM, fmtT, tentativeGap, overdueDays, monthKey, monthLabel, todayISO, daysBetween, addDays, warningsFor, tentativeFor, readOldSheet,
@@ -190,6 +190,44 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
       .sort((a, b) => ((b.entry_date || "") > (a.entry_date || "") ? 1 : (b.entry_date || "") < (a.entry_date || "") ? -1 : (b.created_at > a.created_at ? 1 : -1)));
   }, [rows, logBy, stage, firm, state, month, q, preset]);
   const counts = (k) => rows.filter((r) => r.stage === k).length;
+  const [packOpen, setPackOpen] = useState(false);
+  // Velite Pharmaceuticals: the bulk and its finished goods (same batch number and manufacturing month) sit together in one block;
+  // packing material of every item is one collapsed line. Everything else stays one row per entry.
+  const display = useMemo(() => {
+    const out = []; const groups = new Map(); const pack = [];
+    const gk = (no, mfg) => normBatch(no) + "|" + (mfg || "").slice(0, 7);
+    for (const r of list) {
+      if (r.stage === "packing") { if (!pack.length) out.push({ t: "pack", rows: pack }); pack.push(r); continue; }
+      const isBulk = r.stage === "bulk", isVpFp = r.stage === "fp" && r.firm_id === "VP";
+      if (!isBulk && !isVpFp) { out.push({ t: "row", r }); continue; }
+      const key = isBulk ? gk(r.batch_no, r.mfg) : gk(groupOf(r.batch_no), r.mfg);
+      let g = groups.get(key);
+      if (!g) { g = { t: "batch", key, bulk: [], fps: [] }; groups.set(key, g); out.push(g); }
+      (isBulk ? g.bulk : g.fps).push(r);
+    }
+    for (const g of groups.values()) g.fps.sort((a, b) => String(a.batch_no || "").localeCompare(String(b.batch_no || "")));
+    return out;
+  }, [list]);
+  const renderRow = (r, cls) => {
+    const age = daysBetween(r.sampling_date || r.entry_date, today);
+    const steps = r.stage === "fp" && r.firm_id === "VH";
+    const stamp = !r.legacy_ref && r.created_at && (r.stage === "bulk" || r.stage === "fp") ? `Entered ${istText(r.created_at)}${r.created_by_name ? " · " + r.created_by_name : ""}` : "";
+    return (
+      <Fragment key={r.id}>
+      <tr className={"qc-tr " + cls} onClick={() => onOpen(r)}>
+                    <td className="nowrap">{steps && <button className="qc-chev" title="Show who did each step" onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [r.id]: !o[r.id] })); }}>{open[r.id] ? "▾" : "▸"}</button>}{fmtD(r.entry_date)}</td>
+                    <td><span className="qc-dot" style={{ background: STAGES[r.stage].color }} />{r.firm_id && <span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span>}<b>{r.item_name}</b>{r.batch_id && <span className="qc-tent" title="Comes from Batch Detail" style={{ marginLeft: 6 }}>🏭</span>}{r.qty && <small className="qc-sub"> {r.qty}</small>}
+                      {(r.import_flags || []).length > 0 && !r.review_done && <span title={r.import_flags.join("\n")} className="qc-flag">⚠</span>}{stamp && <small className="qc-stamp">{stamp}</small>}</td>
+                    <td>{r.batch_no || r.supplier || "—"}{r.batch_no && r.supplier ? <small className="qc-sub"> {r.supplier}</small> : null}</td>
+                    <td className="nowrap">{fmtD(r.sampling_date) || "—"}{r.sample_received_time && <small className="qc-sub"> {fmtT(r.sample_received_time)}</small>}{r.sampled_by && <small className="qc-sub"> {r.sampled_by}</small>}</td>
+                    <td className="nowrap">{r.qc_release_date ? fmtD(r.qc_release_date) : tentativeFor(r) ? <span className={overdueDays(r, today) > 0 && isWaiting(r._state) ? "due-over" : "qc-sub"}>due {fmtD(tentativeFor(r)).slice(0, 5)}</span> : "—"}{r.qc_report_no && <small className="qc-sub"> {r.qc_report_no}</small>}</td>
+                    <td className="nowrap">{STAGES[r.stage].hasMicro || r.micro_release_date ? (r.micro_release_date ? fmtD(r.micro_release_date) : r.micro_remarks || "—") : <span className="small-muted">n/a</span>}</td>
+                    <td><span className="qc-pill" style={{ background: STATE_COLOR[r._state] }}>{STATE_LABEL[r._state]}</span></td>
+                    <td className="nowrap">{r._state === "released" ? one(totalDays(r), 0) : isWaiting(r._state) && age != null ? <span className={age >= 7 ? "due-over" : ""}>{age}</span> : ""}</td>
+                  </tr>
+                  {steps && open[r.id] && <tr className="qc-steprow"><td colSpan={8} data-nolabel="1"><StepTimeline r={r} events={logBy[r.id] || []} batch={batchById.get(r.batch_id)} /></td></tr>}
+                  </Fragment>);
+  };
 
   return (
     <>
@@ -220,30 +258,23 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
           <table className="tbl qc-tbl">
             <thead><tr><th>Date</th><th>Item</th><th>Batch / supplier</th><th>Sampled</th><th>QC</th><th>Micro</th><th>Status</th><th>Days</th></tr></thead>
             <tbody>
-              {list.slice(0, shown).map((r) => {
-                const age = daysBetween(r.sampling_date || r.entry_date, today);
-                const steps = r.stage === "fp" && r.firm_id === "VH";
-                return (
-                  <Fragment key={r.id}>
-                  <tr className="qc-tr" onClick={() => onOpen(r)}>
-                    <td className="nowrap">{steps && <button className="qc-chev" title="Show who did each step" onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [r.id]: !o[r.id] })); }}>{open[r.id] ? "▾" : "▸"}</button>}{fmtD(r.entry_date)}</td>
-                    <td><span className="qc-dot" style={{ background: STAGES[r.stage].color }} />{r.firm_id && <span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span>}<b>{r.item_name}</b>{r.batch_id && <span className="qc-tent" title="Comes from Batch Detail" style={{ marginLeft: 6 }}>🏭</span>}{r.qty && <small className="qc-sub"> {r.qty}</small>}
-                      {(r.import_flags || []).length > 0 && !r.review_done && <span title={r.import_flags.join("\n")} className="qc-flag">⚠</span>}</td>
-                    <td>{r.batch_no || r.supplier || "—"}{r.batch_no && r.supplier ? <small className="qc-sub"> {r.supplier}</small> : null}</td>
-                    <td className="nowrap">{fmtD(r.sampling_date) || "—"}{r.sample_received_time && <small className="qc-sub"> {fmtT(r.sample_received_time)}</small>}{r.sampled_by && <small className="qc-sub"> {r.sampled_by}</small>}</td>
-                    <td className="nowrap">{r.qc_release_date ? fmtD(r.qc_release_date) : tentativeFor(r) ? <span className={overdueDays(r, today) > 0 && isWaiting(r._state) ? "due-over" : "qc-sub"}>due {fmtD(tentativeFor(r)).slice(0, 5)}</span> : "—"}{r.qc_report_no && <small className="qc-sub"> {r.qc_report_no}</small>}</td>
-                    <td className="nowrap">{STAGES[r.stage].hasMicro || r.micro_release_date ? (r.micro_release_date ? fmtD(r.micro_release_date) : r.micro_remarks || "—") : <span className="small-muted">n/a</span>}</td>
-                    <td><span className="qc-pill" style={{ background: STATE_COLOR[r._state] }}>{STATE_LABEL[r._state]}</span></td>
-                    <td className="nowrap">{r._state === "released" ? one(totalDays(r), 0) : isWaiting(r._state) && age != null ? <span className={age >= 7 ? "due-over" : ""}>{age}</span> : ""}</td>
-                  </tr>
-                  {steps && open[r.id] && <tr className="qc-steprow"><td colSpan={8} data-nolabel="1"><StepTimeline r={r} events={logBy[r.id] || []} batch={batchById.get(r.batch_id)} /></td></tr>}
-                  </Fragment>);
-              })}
+              {display.slice(0, shown).map((it) => it.t === "pack" ? (
+                <Fragment key="pack">
+                  <tr className="qc-packrow" onClick={() => setPackOpen((v) => !v)}><td colSpan={8} data-nolabel="1"><span className="qc-chev">{packOpen ? "▾" : "▸"}</span><b>📦 Packing material</b> <small className="qc-sub">{it.rows.length} entr{it.rows.length === 1 ? "y" : "ies"} · all items · {packOpen ? "click to hide" : "click to show"}</small></td></tr>
+                  {packOpen && it.rows.map((r) => renderRow(r, "qc-pack-child"))}
+                </Fragment>
+              ) : it.t === "batch" ? (
+                <Fragment key={it.key}>
+                  {it.bulk.map((r) => renderRow(r, "qc-grp-head"))}
+                  {it.bulk.length === 0 && <tr className="qc-nobulk"><td colSpan={8} data-nolabel="1">Batch {it.fps[0].batch_no}: bulk entry not in this list</td></tr>}
+                  {it.fps.map((r) => renderRow(r, "qc-grp-child"))}
+                </Fragment>
+              ) : renderRow(it.r, ""))}
             </tbody>
           </table>
         </div>
       )}
-      {list.length > shown && <div style={{ textAlign: "center", marginTop: 12 }}><button className="btn-ghost" onClick={() => setShown((n) => n + PAGE * 3)}>Show more ({list.length - shown} left)</button></div>}
+      {display.length > shown && <div style={{ textAlign: "center", marginTop: 12 }}><button className="btn-ghost" onClick={() => setShown((n) => n + PAGE * 3)}>Show more ({display.length - shown} left)</button></div>}
     </>
   );
 }

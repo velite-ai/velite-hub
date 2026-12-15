@@ -1555,3 +1555,18 @@ img{max-width:100%;}
   table.qc-tbl[data-rt] .qc-steprow td::before{display:none;}
   .qc-steps{grid-template-columns:minmax(0,1fr);}
 }
+
+/* QC Release: Pharmaceuticals batch blocks and collapsed packing material */
+.qc-stamp{display:block;color:#667085;font-size:12px;margin-top:2px;}
+.qc-tbl tr.qc-grp-head td{background:#f5f8ff;border-top:2px solid #c7d7fe;}
+.qc-tbl tr.qc-grp-child td:first-child{box-shadow:inset 3px 0 0 #98a2b3;padding-left:22px;}
+.qc-tbl tr.qc-grp-child td:nth-child(2){padding-left:22px;}
+.qc-tbl tr.qc-nobulk td,.qc-tbl tr.qc-packrow td{color:#475467;font-size:13px;}
+.qc-tbl tr.qc-packrow{cursor:pointer;} .qc-tbl tr.qc-packrow td{background:#fff7ed;border-top:2px solid #fed7aa;}
+.qc-tbl tr.qc-pack-child td:first-child{box-shadow:inset 3px 0 0 #fdba74;}
+@media (max-width:700px){
+  table.qc-tbl[data-rt] tr.qc-grp-child{margin-left:14px;border-left:3px solid #98a2b3;}
+  table.qc-tbl[data-rt] tr.qc-grp-head{border-top:2px solid #c7d7fe;}
+  table.qc-tbl[data-rt] tr.qc-nobulk td,table.qc-tbl[data-rt] tr.qc-packrow td{display:block;text-align:left;}
+  table.qc-tbl[data-rt] tr.qc-nobulk td::before,table.qc-tbl[data-rt] tr.qc-packrow td::before{display:none;}
+}
