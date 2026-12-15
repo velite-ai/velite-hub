@@ -45,7 +45,7 @@ export default function BatchDetail() {
   const stateFor = (b) => { const q = qcMap[b.id]; return q ? stateOf({ ...q, stage: "fp" }) : null; };
 
   return (
-    <div className="section qcp">
+    <div className="section qcp bd-page">
       <div className="mt-hero bd-hero">
         <div>
           <div className="mt-hero-title">🏭 Batch Detail</div>
