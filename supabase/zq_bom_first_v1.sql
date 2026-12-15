@@ -213,3 +213,6 @@ do $$ declare d text; begin
     execute d;
   end if;
 end $$;
+
+-- (applied live afterwards) zq_brand_review rewritten with materialised CTEs: 11.7 s -> 50 ms (the browser's 8 s limit made the review screen come up empty).
+-- The live definition replaces the one above; it computes each brand's and party's name core once and joins on it.
