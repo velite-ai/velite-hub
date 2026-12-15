@@ -1343,3 +1343,19 @@ img.av-photo{border-radius:50%;object-fit:cover;display:inline-block;flex:none}
 .login-bg .login-help{color:#475569;font-size:13px}
 .login-bg .login-ok{color:#166534}
 .login-bg .pin-error{color:#b91c1c}
+
+/* Holidays page */
+.hol-card{display:flex;gap:14px;align-items:flex-start;padding:12px 4px;border-top:1px solid #eef2f7}
+.hol-card:first-of-type{border-top:0}
+.hol-card.past{opacity:.6}
+.hol-date{flex:0 0 58px;text-align:center;border-radius:12px;background:#eef2ff;color:#3730a3;padding:6px 0}
+.hol-date b{display:block;font-size:22px;line-height:1.1}.hol-date span{font-size:12px;text-transform:uppercase;letter-spacing:.5px}
+.hol-main{flex:1;min-width:0}
+.hol-name{font-size:16px;font-weight:700;color:#0f172a;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hol-sun{font-size:11px;font-weight:600;background:#fef3c7;color:#92400e;border-radius:10px;padding:1px 8px}
+.hol-react{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.hol-emo{display:inline-flex;align-items:center;gap:4px;border:1px solid #d5dde8;background:#fff;border-radius:999px;padding:3px 10px;cursor:pointer;font-size:15px;color:#334155}
+.hol-emo:hover{background:#f1f5f9}.hol-emo.on{background:#e0e7ff;border-color:#6366f1;color:#312e81}
+.hol-emo b{font-size:12px}
+.hol-act{display:flex;flex-direction:column;gap:6px}
+@media (max-width:640px){.hol-card{flex-wrap:wrap}.hol-act{flex-direction:row}}

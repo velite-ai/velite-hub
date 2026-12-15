@@ -29,6 +29,8 @@ export function cmpAlerts(cmpItems, me) {
     (i.owner_id === me.id || i.checker_id === me.id || (me.role === "owner" && !i.owner_id))).length;
 }
 
+import Holidays from "./Holidays";
+
 export default function MyDay({ go }) {
   const { me, isOwner, matLists, tasks, materials, comments, goals, goalItems, trademarks, cmpItems, cmpLib } = useData();
   const [edit, setEdit] = useState(null);
@@ -189,6 +191,7 @@ export default function MyDay({ go }) {
           )}
         </div>
       </div>
+      <Holidays />
       {edit && <TaskModal task={null} onClose={() => setEdit(null)} onSaved={tasks.reload} />}
       {doneDialog}
     </div>
