@@ -1572,3 +1572,24 @@ img{max-width:100%;}
 }
 .qc-tbl tr.qc-rawrow td{background:#f0fdf4;border-top:2px solid #bbf7d0;}
 .qc-tbl tr.qc-raw-child td:first-child{box-shadow:inset 3px 0 0 #86efac;}
+
+/* QC Release colours: Pharmaceuticals bulk = dark blue, its finished goods = light blue; Healthcare finished goods of one batch = light teal */
+.qc-tbl tr.qc-grp-head td{background:#1e3a8a;color:#fff;border-top:3px solid #0f1f4d;}
+.qc-tbl tr.qc-grp-head:hover td{background:#223f94;}
+.qc-tbl tr.qc-grp-head .qc-sub,.qc-tbl tr.qc-grp-head .qc-stamp,.qc-tbl tr.qc-grp-head small{color:#c7d7fe;}
+.qc-tbl tr.qc-grp-head b{color:#fff;} .qc-tbl tr.qc-grp-head .due-over{color:#fecaca;}
+.qc-tbl tr.qc-grp-head .qc-chev{color:#fff;}
+.qc-tbl tr.qc-grp-child td{background:#dbeafe;}
+.qc-tbl tr.qc-grp-child:hover td{background:#cfe0fd;}
+.qc-tbl tr.qc-grp-child td:first-child{box-shadow:inset 6px 0 0 #3b82f6;}
+.qc-tbl tr.qc-vh-child td{background:#ccfbf1;}
+.qc-tbl tr.qc-vh-child:hover td{background:#b8f5e9;}
+.qc-tbl tr.qc-vh-child td:first-child{box-shadow:inset 6px 0 0 #0d9488;}
+.qc-tbl tr.qc-vh-first td{border-top:3px solid #0d9488;}
+.qc-kind{display:inline-block;font-size:10px;font-weight:700;letter-spacing:.5px;border-radius:4px;padding:1px 6px;margin-left:6px;vertical-align:middle;}
+.qc-kind.bulk{background:#fff;color:#1e3a8a;} .qc-kind.fin{background:#3b82f6;color:#fff;}
+@media (max-width:700px){
+  table.qc-tbl[data-rt] tr.qc-grp-head{background:#1e3a8a;color:#fff;} table.qc-tbl[data-rt] tr.qc-grp-head td{background:transparent;border-bottom-color:rgba(255,255,255,.2);}
+  table.qc-tbl[data-rt] tr.qc-grp-child{background:#dbeafe;border-left:6px solid #3b82f6;} table.qc-tbl[data-rt] tr.qc-grp-child td{background:transparent;}
+  table.qc-tbl[data-rt] tr.qc-vh-child{background:#ccfbf1;border-left:6px solid #0d9488;} table.qc-tbl[data-rt] tr.qc-vh-child td{background:transparent;}
+}
