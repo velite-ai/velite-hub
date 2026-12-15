@@ -919,6 +919,39 @@ button.qc-row{cursor:pointer;} button.qc-row:hover{background:#f9fafb;}
 .bd-split{border:1px dashed #cbd5e1;border-radius:10px;padding:10px 12px;margin-top:10px;background:#f8fafc;}
 .bd-kid{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:6px;margin-top:6px;align-items:center;}
 
+
+/* Batch Detail on a PC: wider page, bigger and easier-to-read text */
+@media(min-width:1101px){
+  .page:has(.bd-page){max-width:1680px;}
+  .bd-page .bd-hero{padding:24px 30px;}
+  .bd-page .mt-hero-title{font-size:30px;}
+  .bd-page .mt-hero-sub{font-size:15px;margin-top:5px;}
+  .bd-page .bd-hero .qc-add{font-size:16px;padding:13px 24px;}
+  .bd-page .qc-tabs button{font-size:16px;padding:10px 22px;}
+  .bd-page .pg-search .search-inp{min-height:54px;font-size:17px;}
+  .bd-page .qc-filters{gap:12px;margin-bottom:12px;}
+  .bd-page .qc-filters .inp-filter{font-size:15.5px;min-height:46px;padding:0 14px;}
+  .bd-page .qc-filters .chk{font-size:15px;}
+  .bd-page .qc-filters .small-muted{font-size:15px;}
+  .bd-page .bd-tbl{font-size:16px;}
+  .bd-page .bd-tbl th{font-size:13px;color:#475569;padding:12px 12px;white-space:nowrap;}
+  .bd-page .bd-tbl td{padding:14px 12px;vertical-align:middle;line-height:1.35;}
+  .bd-page .bd-tbl tbody tr:nth-child(even) td{background:#fafbfc;}
+  .bd-page .bd-tbl tbody tr:hover td{background:#eef4ff;}
+  .bd-page .bd-tbl .tk-firm{font-size:12.5px;padding:3px 8px;margin-right:8px;}
+  .bd-page .bd-tbl .qc-sub{font-size:14px;}
+  .bd-page .bd-tbl .qc-pill{font-size:13.5px;padding:5px 13px;}
+  .bd-page .bd-tbl .qc-tent{font-size:14px;}
+  .bd-page .qc-row-main b{font-size:16px;} .bd-page .qc-row-main small{font-size:14px;}
+  .bd-page .qc-row{padding:13px 4px;}
+  .bd-page .ipanel-head h3{font-size:20px;} .bd-page .ipanel-head p{font-size:15px;}
+  .bd-page .btn-ghost.sm,.bd-page .btn-primary.sm{font-size:14.5px;padding:9px 16px;}
+  .bd-page .small-muted{font-size:14px;}
+  .modal.bd-modal{max-width:min(1100px,96vw);font-size:16px;}
+  .bd-modal .form-inp{font-size:16px;min-height:44px;}
+  .bd-modal .form-label,.bd-modal label{font-size:14px;}
+}
+
 /* Batch Detail: PC, tablet and phone */
 .bd-hero .qc-add{white-space:nowrap;}
 .bd-file{max-width:100%;}
