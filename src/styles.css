@@ -1539,3 +1539,19 @@ img{max-width:100%;}
 @media(max-width:420px){
   .mt-kpis,.nx-stats,.cmp-today-cards{grid-template-columns:repeat(2,1fr);}
 }
+
+/* QC Release: who did each step */
+.qc-chev{border:0;background:none;cursor:pointer;color:#667085;font-size:14px;padding:0 6px 0 0;}
+.qc-steprow td{background:#f8fafc;padding:8px 12px;}
+.qc-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;}
+.qc-step{display:flex;flex-direction:column;gap:1px;padding:6px 10px;border-left:3px solid #d0d5dd;background:#fff;border-radius:6px;font-size:13px;}
+.qc-step.done{border-left-color:#16a34a;}
+.qc-step small{color:#667085;font-size:12px;}
+.qc-step .qc-step-ed{color:#b45309;}
+@media (max-width:1100px){.qc-steps{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media (max-width:700px){
+  table.qc-tbl[data-rt] tr.qc-steprow{background:#f8fafc;margin-top:-6px;}
+  table.qc-tbl[data-rt] .qc-steprow td{display:block;text-align:left;}
+  table.qc-tbl[data-rt] .qc-steprow td::before{display:none;}
+  .qc-steps{grid-template-columns:minmax(0,1fr);}
+}

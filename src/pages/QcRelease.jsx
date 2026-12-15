@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, SearchBox, useConfirm } from "../components/ui";
@@ -17,7 +17,7 @@ const one = (n, d = 1) => (n == null ? "–" : (Math.round(n * 10 ** d) / 10 ** 
 const lastMonths = (n) => { const out = []; const d = new Date(); d.setDate(1); for (let i = n - 1; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); out.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`); } return out; };
 
 export default function QcRelease() {
-  const { qc, isOwner } = useData();
+  const { qc, qcLog, isOwner } = useData();
   const [view, setView] = useState("board");
   const [preset, setPreset] = useState(null);   // filter handed from the board to the list
   const [edit, setEdit] = useState(null);       // {row} or {stage}
@@ -44,12 +44,12 @@ export default function QcRelease() {
 
       {qc.loading ? <div className="loading">Loading…</div> : (
         view === "board" ? <Board rows={rows} today={today} goList={goList} onOpen={(r) => setEdit({ row: r })} />
-        : view === "entries" ? <Entries rows={rows} preset={preset} today={today} onOpen={(r) => setEdit({ row: r })} onNew={(stage) => setEdit({ stage })} />
+        : view === "entries" ? <Entries rows={rows} log={qcLog.rows} preset={preset} today={today} onOpen={(r) => setEdit({ row: r })} onNew={(stage) => setEdit({ stage })} />
         : view === "insights" ? <Insights rows={rows} today={today} isOwner={isOwner} />
         : <DataCheck rows={rows} onOpen={(r) => setEdit({ row: r })} reload={qc.reload} />
       )}
 
-      {edit && <EntryForm row={edit.row} stage={edit.stage} rows={rows} onClose={() => setEdit(null)} onSaved={qc.reload} />}
+      {edit && <EntryForm row={edit.row} stage={edit.stage} rows={rows} onClose={() => setEdit(null)} onSaved={() => { qc.reload(); qcLog.reload(); }} />}
     </div>
   );
 }
@@ -137,7 +137,42 @@ function QueueRow({ r, today, onOpen }) {
 }
 
 // ── Entries ──────────────────────────────────────────────────────────────
-function Entries({ rows, preset, today, onOpen, onNew }) {
+const IST_T = new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
+const istText = (v) => (v ? IST_T.format(new Date(v)) : "");
+const STEPS = [["sampling", "Sampling"], ["qc", "QC result"], ["micro", "Microbiology"], ["final", "Final release"]];
+
+// Compact five-step history of one finished-product entry: Production, Sampling, QC result, Microbiology, Final release.
+function StepTimeline({ r, events, batch }) {
+  const rows = [];
+  if (batch && !batch.legacy_ref && batch.created_at) rows.push(["Production", fmtD(r.entry_date) || null, `${istText(batch.created_at)}${batch.created_by_name ? " · " + batch.created_by_name : ""}`, null]);
+  else rows.push(["Production", fmtD(r.entry_date) || null, "", null]);
+  const dateOf = { sampling: r.sampling_date, qc: r.qc_release_date, micro: r.micro_release_date, final: r.final_release_date };
+  const extra = { qc: r.qc_remarks, micro: r.micro_remarks };
+  for (const [k, label] of STEPS) {
+    const ev = events.filter((e) => e.step === k);
+    const first = ev.find((e) => e.kind === "set");
+    const later = ev.filter((e) => e !== first && e.kind !== "set").slice(-1)[0];
+    const d = dateOf[k];
+    rows.push([label, d ? fmtD(d) : null, first ? `${istText(first.at)} · ${first.by_name || ""}` : "", later ? `${later.kind === "cleared" ? "cleared" : "edited"} by ${later.by_name || "?"} on ${istText(later.at)}` : null, extra[k]]);
+  }
+  return (
+    <div className="qc-steps">
+      {rows.map(([label, date, who, edited, note]) => (
+        <div key={label} className={"qc-step" + (date ? " done" : "")}>
+          <b>{label}</b>
+          <span>{date || "—"}</span>
+          {who && <small>{who}</small>}
+          {note && <small>{note}</small>}
+          {edited && <small className="qc-step-ed">{edited}</small>}
+        </div>))}
+    </div>);
+}
+
+function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
+  const { batches } = useData();
+  const [open, setOpen] = useState({});
+  const logBy = useMemo(() => { const m = {}; for (const e of log) (m[e.qc_id] ||= []).push(e); return m; }, [log]);
+  const batchById = useMemo(() => new Map((batches?.rows || []).map((b) => [b.id, b])), [batches?.rows]);
   const [stage, setStage] = useState(preset?.stage || "");
   const [firm, setFirm] = useState("");
   const [state, setState] = useState(preset?.state || "");
@@ -151,9 +186,9 @@ function Entries({ rows, preset, today, onOpen, onNew }) {
     return rows.filter((r) => (!stage || r.stage === stage) && (!firm || r.firm_id === firm)
       && (!state || (state === "waiting" ? isWaiting(r._state) : state === "problem" ? (r._state === "hold" || r._state === "rejected") : r._state === state))
       && (!month || (state === "released" && preset?.month === month ? monthKey(releaseDate(r)) === month : monthKey(r.entry_date) === month))
-      && (!s || [r.item_name, r.batch_no, r.qc_report_no, r.micro_report_no, r.supplier, r.sampled_by, r.bill_no, r.notes].join(" ").toLowerCase().includes(s)))
+      && (!s || [r.item_name, r.batch_no, r.qc_report_no, r.micro_report_no, r.supplier, r.sampled_by, r.bill_no, r.notes, ...(logBy[r.id] || []).map((e) => e.by_name)].join(" ").toLowerCase().includes(s)))
       .sort((a, b) => ((b.entry_date || "") > (a.entry_date || "") ? 1 : (b.entry_date || "") < (a.entry_date || "") ? -1 : (b.created_at > a.created_at ? 1 : -1)));
-  }, [rows, stage, firm, state, month, q, preset]);
+  }, [rows, logBy, stage, firm, state, month, q, preset]);
   const counts = (k) => rows.filter((r) => r.stage === k).length;
 
   return (
@@ -187,9 +222,11 @@ function Entries({ rows, preset, today, onOpen, onNew }) {
             <tbody>
               {list.slice(0, shown).map((r) => {
                 const age = daysBetween(r.sampling_date || r.entry_date, today);
+                const steps = r.stage === "fp" && r.firm_id === "VH";
                 return (
-                  <tr key={r.id} className="qc-tr" onClick={() => onOpen(r)}>
-                    <td className="nowrap">{fmtD(r.entry_date)}</td>
+                  <Fragment key={r.id}>
+                  <tr className="qc-tr" onClick={() => onOpen(r)}>
+                    <td className="nowrap">{steps && <button className="qc-chev" title="Show who did each step" onClick={(e) => { e.stopPropagation(); setOpen((o) => ({ ...o, [r.id]: !o[r.id] })); }}>{open[r.id] ? "▾" : "▸"}</button>}{fmtD(r.entry_date)}</td>
                     <td><span className="qc-dot" style={{ background: STAGES[r.stage].color }} />{r.firm_id && <span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span>}<b>{r.item_name}</b>{r.batch_id && <span className="qc-tent" title="Comes from Batch Detail" style={{ marginLeft: 6 }}>🏭</span>}{r.qty && <small className="qc-sub"> {r.qty}</small>}
                       {(r.import_flags || []).length > 0 && !r.review_done && <span title={r.import_flags.join("\n")} className="qc-flag">⚠</span>}</td>
                     <td>{r.batch_no || r.supplier || "—"}{r.batch_no && r.supplier ? <small className="qc-sub"> {r.supplier}</small> : null}</td>
@@ -198,7 +235,9 @@ function Entries({ rows, preset, today, onOpen, onNew }) {
                     <td className="nowrap">{STAGES[r.stage].hasMicro || r.micro_release_date ? (r.micro_release_date ? fmtD(r.micro_release_date) : r.micro_remarks || "—") : <span className="small-muted">n/a</span>}</td>
                     <td><span className="qc-pill" style={{ background: STATE_COLOR[r._state] }}>{STATE_LABEL[r._state]}</span></td>
                     <td className="nowrap">{r._state === "released" ? one(totalDays(r), 0) : isWaiting(r._state) && age != null ? <span className={age >= 7 ? "due-over" : ""}>{age}</span> : ""}</td>
-                  </tr>);
+                  </tr>
+                  {steps && open[r.id] && <tr className="qc-steprow"><td colSpan={8} data-nolabel="1"><StepTimeline r={r} events={logBy[r.id] || []} batch={batchById.get(r.batch_id)} /></td></tr>}
+                  </Fragment>);
               })}
             </tbody>
           </table>
