@@ -119,3 +119,6 @@ revoke all on function public.zq_return_repeat(uuid, text) from public, anon; gr
 
 -- (zq_repeat_master_v1, applied live) zq_party_products(p_party): the party's products from the Third-Party master (name, approval, pack size, bottle, shipper, rate, composition, instruction),
 -- and zq_repeat_lookup now falls back to the party master rate (tpo_commercials) when no earlier quote exists, and matches the usual bottle by product name as well as approval.
+-- (zq_repeat_bom_rate_v1, applied live) zq_repeat_lookup(p_party, p_product, p_approval, p_label, p_formula): the rate is now, in order: (1) the BOM sell price of the chosen formula (bom_formula_prices),
+-- (2) the last approved quote for the party and product, (3) the rate in the party master. It also returns `formulas`: the formulas tagged with the approval and their sell price (no costs).
+-- zq_apply_repeat passes the line's formula_code to it, so the server fixes the rate itself.
