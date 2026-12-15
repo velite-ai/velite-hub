@@ -24,24 +24,21 @@ export function RepeatQuote({ d, onDone }) {
   const found = pq.trim().length >= 2 ? parties.filter((p) => p.name.toLowerCase().includes(pq.trim().toLowerCase())).slice(0, 8) : [];
   const look = async (i) => {
     const l = lines[i]; if (!party) return toast("Choose the party first.", "err"); if (!l.product_name.trim()) return toast("Type the product name first.", "err");
-    await lookWith(i, l, l.formula);
+    await lookWith(i, l);
   };
-  const lookWith = async (i, l, formula) => {
-    let r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: l.product_name.trim(), p_approval: l.approval_no || null, p_label: l.label || null, p_formula: formula || null });
-    if (!r.data) return;
-    // one formula of the approval has the same fill as the pack size: take it
-    if (!formula) { const want = packKey(l.pack_size); const same = (r.data.formulas || []).filter((x) => want && packKey(`${x.fill_ml}ml`) === want && Number(x.sell_price) > 0); if (same.length === 1) { formula = same[0].code; r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: l.product_name.trim(), p_approval: l.approval_no || null, p_label: l.label || null, p_formula: formula }) || r; if (!r.data) return; } }
-    setLine(i, { look: r.data, formula: formula || "" });
+  const lookWith = async (i, l) => {
+    const r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: l.product_name.trim(), p_approval: l.approval_no || null, p_label: l.label || null, p_pack: l.pack_size || null });
+    if (r.data) setLine(i, { look: r.data, formula: r.data.source?.formula || "" });
   };
   const pick = async (i, idx) => {
     const x = prods[idx]; if (!x) return;
     const v = { product_name: x.name, approval_no: x.approval_no || "", pack_size: x.pack_size || "", composition: x.composition || "", bottle: x.bottle || "", instruction: x.instruction || x.shipper || "", look: null };
     setLine(i, v);
-    await lookWith(i, { ...v, product_name: v.product_name }, "");
+    await lookWith(i, v);
   };
   const save = async () => {
     if (!party) return toast("Choose the party.", "err");
-    for (const [i, l] of lines.entries()) { if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err"); if (!l.look?.source) return toast(`Line ${i + 1}: press “Find the last rate” first.`, "err"); }
+    for (const [i, l] of lines.entries()) { if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err"); if (!l.look) return toast(`Line ${i + 1}: press “Find the BOM rate” first.`, "err"); if (!l.look.source) return toast(`Line ${i + 1}: ${l.look.bom?.message || "no BOM rate"}`, "err"); }
     setBusy(true);
     const head = { company_id: f.company_id || null, party_id: party.id, customer_name: party.name, contact_person: f.contact_person || null, city: f.city || null, state: f.state || null, email: f.email || null, phone: f.phone || null, remarks: f.remarks || null,
       include_printed: false, terms: termsFor(terms, false, terms.filter((t) => t.default_on).map((t) => t.id)) };
@@ -51,7 +48,7 @@ export function RepeatQuote({ d, onDone }) {
     toast("Sent to the owners for approval"); d.reloadAll(); onDone();
   };
   return <div style={{ maxWidth: 940 }}>
-    <p className="small-muted">For a party that already exists, at the rate already on file for it. Choose the party, then pick the product: its approval, pack, bottle and rate fill in from the party master. The rate is the BOM sell price of the formula (else the last approved quote, else the party master) and cannot be typed here. If there is no earlier rate, or the rate must change, use “New quote”.</p>
+    <p className="small-muted">For a party that already exists, at the rate already on file for it. Choose the party, then pick the product: its approval, pack, bottle and rate fill in from the party master. The rate is the BOM sell price of the formula that matches the product, the approval number and the pack size exactly. If the BOM has no such formula it says so: add it to the BOM first. If there is no earlier rate, or the rate must change, use “New quote”.</p>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
       <Field label="Quote from"><select className="inp" value={f.company_id} onChange={(e) => setF({ ...f, company_id: e.target.value })}>{d.companies.rows.filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       <Field label="Party (must already exist) *">
@@ -78,19 +75,14 @@ export function RepeatQuote({ d, onDone }) {
         <Field label="Label (name or code, to check stock)"><input className="inp" autoComplete="off" value={l.label} onChange={(e) => setLine(i, { label: e.target.value, look: null })} /></Field>
         <Field label="Special instructions"><input className="inp" autoComplete="off" value={l.instruction} onChange={(e) => setLine(i, { instruction: e.target.value })} /></Field>
       </div>
-      {l.look && <div style={{ marginTop: 8 }}><Field label="BOM formula (the rate is its BOM sell price)"><select className="inp" value={l.formula} onChange={(e) => lookWith(i, l, e.target.value)}><option value="">{(l.look.formulas || []).length ? "Choose the formula…" : "No formula tagged with this approval: search below"}</option>
-          {(l.look.formulas || []).map((x) => <option key={x.code} value={x.code}>{x.name}{x.sell_price ? ` · ₹${money(x.sell_price)}` : " · no sell price"}</option>)}
-          {l.formula && !(l.look.formulas || []).some((x) => x.code === l.formula) && <option value={l.formula}>{l.formula}</option>}</select></Field>
-        <input className="inp" autoComplete="off" placeholder="Or search any BOM formula by name" value={l.fq || ""} onChange={(e) => setLine(i, { fq: e.target.value })} />
-        {(l.fq || "").trim().length >= 2 && (d.catalog?.formulas || []).filter((x) => x.name.toLowerCase().includes(l.fq.trim().toLowerCase())).slice(0, 8).map((x) => <div key={x.code} className="small-muted" style={{ cursor: "pointer", padding: "3px 0" }} onClick={() => { setLine(i, { fq: "" }); lookWith(i, l, x.code); }}>{x.name}</div>)}</div>}
       <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <button className="btn-ghost" onClick={() => look(i)}>Find the rate</button>
+        <button className="btn-ghost" onClick={() => look(i)}>Find the BOM rate</button>
         {lines.length > 1 && <button className="btn-ghost sm" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove line</button>}
         {l.look && (l.look.source
           ? <span style={{ fontSize: 13 }}>{l.look.source.origin === "bom" ? `BOM sell price (${l.look.source.formula_name})` : l.look.source.origin === "master" ? "Rate in the party master" : "Last approved rate"} <b>₹{money(l.look.source.price)}</b> · {l.look.source.origin === "master" ? "updated " : l.look.source.origin === "bom" ? "" : `${l.look.source.quote_no} `}{l.look.source.origin === "bom" ? "" : `${dmy(l.look.source.date)} (${days(l.look.source.date)} days ago)`}{l.look.source.origin !== "bom" && days(l.look.source.date) > 90 && <b style={{ color: "#d97706" }}> · older than 90 days, the owner will see a warning</b>}
             {num(l.slip_rate) > 0 && Math.abs(num(l.slip_rate) - num(l.look.source.price)) > 0.005 && <b style={{ color: "#dc2626" }}> · the slip says ₹{money(l.slip_rate)}: check</b>}
             {l.approval_no && !l.look.approval?.found && <b style={{ color: "#dc2626" }}> · approval number not in the list</b>}</span>
-          : <span style={{ color: "#dc2626", fontSize: 13 }}>No rate found. Choose the BOM formula above, or use “New quote” so an owner sets the price.</span>)}
+          : <span style={{ color: "#dc2626", fontSize: 13 }}><b>{l.look.bom?.message || "No BOM rate found."}</b>{(l.look.bom?.hints || []).length > 0 && <span className="small-muted"> In BOM under this approval: {l.look.bom.hints.map((h) => typeof h === "object" ? `${h.name}` : h).join(", ")}</span>}</span>)}
       </div>
     </div>)}
     <button className="btn-ghost" onClick={() => setLines((ls) => [...ls, empty()])}>＋ Add another product</button>
@@ -102,7 +94,7 @@ export function RepeatQuote({ d, onDone }) {
 // ---------- approver: the card, laid out like the paper order slip ----------
 export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
   const [ask, dialog] = useConfirm(); const [looks, setLooks] = useState({}); const [note, setNote] = useState("");
-  useEffect(() => { let live = true; (async () => { const m = {}; for (const l of lines) { const x = await supabase.rpc("zq_repeat_lookup", { p_party: r.party_id, p_product: l.product_name, p_approval: l.approval_no, p_label: l.slip?.label || null }); m[l.id] = x.data || null; } if (live) setLooks(m); })(); return () => { live = false; }; }, [r.id]); // eslint-disable-line
+  useEffect(() => { let live = true; (async () => { const m = {}; for (const l of lines) { const x = await supabase.rpc("zq_repeat_lookup", { p_party: r.party_id, p_product: l.product_name, p_approval: l.approval_no, p_label: l.slip?.label || null, p_pack: l.pack_size || null }); m[l.id] = x.data || null; } if (live) setLooks(m); })(); return () => { live = false; }; }, [r.id]); // eslint-disable-line
   const cat = d.catalog || { approvals: [], formulas: [], packing: [] };
   const rows = useMemo(() => lines.map((l) => {
     const s = l.slip || {}, src = l.source || {}, lk = looks[l.id], warn = [], ok = [];
@@ -178,4 +170,27 @@ export function RepeatHistory({ d }) {
     {reqs.map((r) => <tr key={r.id} style={{ cursor: "pointer" }} onClick={() => d.openRequest(r.id)}><td>{dmy(r.created_at)}</td><td>{r.customer_name}</td><td>{r.created_by_name}</td><td>{r.status}</td><td>{r.quote_no || "—"}</td>
       <td style={{ fontSize: 12 }}>{ev.filter((e) => e.request_id === r.id && e.kind.startsWith("repeat_")).map((e) => `${dmy(e.at)} ${e.kind.replace("repeat_", "")} (${e.by_name || ""})${e.kind === "repeat_approved" && e.detail?.checks?.warnings?.length ? ` with ${e.detail.checks.warnings.length} warning(s)` : ""}${e.kind === "repeat_returned" ? `: ${e.detail?.reason || ""}` : ""}`).join(" · ")}</td></tr>)}
   </tbody></table></div>;
+}
+
+// Products in the party master that cannot be priced from the BOM yet, with the reason: the BOM team's to-do list.
+const GAP = { no_product: ["Not in BOM", "#dc2626"], wrong_pack: ["Pack size missing in BOM", "#d97706"], wrong_approval: ["Under another approval in BOM", "#d97706"], no_price: ["No sell price in BOM", "#7c3aed"], no_approval: ["No approval number in master", "#64748b"], no_pack: ["No pack size", "#64748b"], ambiguous: ["Duplicate in BOM", "#7c3aed"] };
+export function BomGaps() {
+  const [rows, setRows] = useState(null); const [f, setF] = useState(""); const [q, setQ] = useState("");
+  useEffect(() => { supabase.rpc("zq_bom_gaps").then(({ data, error }) => { if (error) toast(error.message, "err"); setRows(data || []); }); }, []);
+  if (!rows) return <div className="loading">Checking every party product against the BOM…</div>;
+  const cnt = {}; for (const r of rows) cnt[r.status] = (cnt[r.status] || 0) + 1;
+  const list = rows.filter((r) => (!f || r.status === f) && (!q || `${r.party} ${r.product} ${r.approval_no || ""}`.toLowerCase().includes(q.toLowerCase())));
+  const csv = () => {
+    const esc = (v) => { let t = String(v ?? ""); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
+    const body = [["Party", "Product", "Approval", "Pack size", "Problem", "Detail"], ...list.map((r) => [r.party, r.product, r.approval_no, r.pack_size, GAP[r.status]?.[0] || r.status, r.message])].map((x) => x.map(esc).join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + body], { type: "text/csv" })); a.download = "products-missing-in-bom.csv"; a.click();
+  };
+  return <>
+    <p className="small-muted">Every active product of the party master is matched to the BOM by brand name, approval number and pack size. These cannot be priced from the BOM yet. Fix the BOM (add the formula, the pack size or the sell price) or the master (approval number, pack size), then they drop off this list.</p>
+    <div className="nx-chips">{Object.entries(cnt).map(([k, n]) => <button key={k} className={f === k ? "on" : ""} style={{ "--c": GAP[k]?.[1] || "#64748b" }} onClick={() => setF(f === k ? "" : k)}>{GAP[k]?.[0] || k} <em>{n}</em></button>)}</div>
+    <div style={{ display: "flex", gap: 8, margin: "8px 0", alignItems: "center", flexWrap: "wrap" }}><input className="inp" style={{ maxWidth: 320 }} autoComplete="off" placeholder="Search party, product or approval" value={q} onChange={(e) => setQ(e.target.value)} /><button className="btn-ghost" onClick={csv}>Download for Excel</button><span className="small-muted">{list.length} of {rows.length}</span></div>
+    {!list.length ? <Empty>Nothing to show.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Party</th><th>Product</th><th>Approval</th><th>Pack</th><th>Problem</th></tr></thead><tbody>
+      {list.slice(0, 400).map((r, i) => <tr key={i}><td>{r.party}</td><td>{r.product}</td><td>{r.approval_no || "—"}</td><td>{r.pack_size || "—"}</td><td><b style={{ color: GAP[r.status]?.[1] }}>{GAP[r.status]?.[0] || r.status}</b><div className="small-muted">{r.message}</div></td></tr>)}
+    </tbody></table>{list.length > 400 && <div className="small-muted">Showing the first 400. Use the filters or download for Excel to see all.</div>}</div>}
+  </>;
 }
