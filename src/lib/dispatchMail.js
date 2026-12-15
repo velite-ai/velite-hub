@@ -12,7 +12,7 @@ export function dispatchMail(o) {
     ["Transporter / courier", o.transporter], ["LR / tracking number", o.lr_no], ["Track online", /^https?:\/\//i.test(o.tracking_url || "") ? o.tracking_url : ""],
   ].filter(([, v]) => String(v || "").trim());
   const subject = `Dispatch of your order${o.brand_name ? ` – ${o.brand_name}` : ""}${o.invoice_no ? ` (Invoice ${o.invoice_no})` : ""}`;
-  const body = `Dear ${o.company_name || "Sir / Madam"},\n\nGreetings from Velite.\n\nYour order has been dispatched. The details are:\n\n${L.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\nPlease let us know once the goods are received. For any query, just reply to this email.\n\nThank you for your business.\n\nRegards,\nVelite Third-Party Team`;
+  const body = `Dear ${o.company_name || "Sir / Madam"},\n\nGreetings from Velite.\n\nYour order has been dispatched. The details are:\n\n${L.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\nThe invoice copy is attached to this email, with the bilty / LR copy where available.\n\nPlease let us know once the goods are received. For any query, just reply to this email.\n\nThank you for your business.\n\nRegards,\nVelite Third-Party Team`;
   return { subject, body };
 }
 

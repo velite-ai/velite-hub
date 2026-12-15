@@ -1,6 +1,7 @@
 // Velite Hub, Third-Party Orders: emails the dispatch details of an order to the party and keeps a log.
 // Only a signed-in, approved person with Third-Party Orders access may call it. Mail goes through Resend from the verified domain velite.in
 // (thirdparty@velite.in, replies to the same address). Velite is always copied. Secret needed: RESEND_API_KEY (already set for Export).
+// The invoice PDF (required) and the bilty / LR copy (optional) saved on the order are attached to the email; they are read from the private tpo-proofs bucket here, never sent from the browser.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const ALLOWED_ORIGINS = ["https://hub.velite.in"];
@@ -20,6 +21,8 @@ function cors(req: Request) {
 const reply = (req: Request, status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors(req), "Content-Type": "application/json" } });
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const toB64 = (u: Uint8Array) => { let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
+const clean = (t: string) => String(t || "").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 60);
 const addrs = (v: unknown) => (Array.isArray(v) ? v : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
 
 Deno.serve(async (req: Request) => {
@@ -52,7 +55,7 @@ Deno.serve(async (req: Request) => {
   if (body.length < 5 || body.length > 10000) return reply(req, 400, { error: "Write the message (up to 10,000 letters)." });
 
   const orderId = String(b.order_id ?? "");
-  const { data: ord } = await admin.from("tpo_orders").select("id, deleted_at, dispatch_date, invoice_no, dispatched_qty").eq("id", orderId).maybeSingle();
+  const { data: ord } = await admin.from("tpo_orders").select("id, deleted_at, dispatch_date, invoice_no, dispatched_qty, lr_no, invoice_path, bilty_path").eq("id", orderId).maybeSingle();
   if (!ord || ord.deleted_at) return reply(req, 404, { error: "That order was not found." });
   if (!ord.dispatch_date || !String(ord.invoice_no ?? "").trim() || !(Number(ord.dispatched_qty) > 0)) return reply(req, 400, { error: "Save the dispatch date, invoice number and dispatched quantity on the order first." });
   if (b.force !== true) {
@@ -60,19 +63,37 @@ Deno.serve(async (req: Request) => {
     if (prev?.length) return reply(req, 409, { error: "A dispatch email was already sent for this order. Confirm to send it again.", already: true });
   }
 
+  const want = (b.attach && typeof b.attach === "object") ? b.attach as Record<string, unknown> : {};
+  const withFiles = b.attach !== undefined; // older screens send no `attach`: they still get the plain text email
+  if (withFiles && (want.invoice !== true || !ord.invoice_path)) return reply(req, 400, { error: "Upload the invoice PDF on the order first: it is sent with the email." });
+  const picks: { kind: string; path: string; filename: string }[] = withFiles ? [{ kind: "invoice", path: ord.invoice_path, filename: `Invoice-${clean(ord.invoice_no)}.pdf` }] : [];
+  if (withFiles && want.bilty === true) {
+    if (!ord.bilty_path) return reply(req, 400, { error: "There is no bilty file on the order to attach." });
+    const ext = (String(ord.bilty_path).split(".").pop() || "pdf").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "pdf";
+    picks.push({ kind: "bilty", path: ord.bilty_path, filename: `Bilty-${clean(ord.lr_no || ord.invoice_no)}.${ext}` });
+  }
+  const attachments: { filename: string; content: string }[] = []; const attached: { kind: string; name: string; size: number }[] = []; let total = 0;
+  for (const f of picks) {
+    const { data: blob, error: de } = await admin.storage.from("tpo-proofs").download(f.path);
+    if (de || !blob) return reply(req, 500, { error: `Could not read the ${f.kind} file. Upload it again.` });
+    const bytes = new Uint8Array(await blob.arrayBuffer()); total += bytes.length;
+    if (total > 20 * 1024 * 1024) return reply(req, 400, { error: "The attachments are bigger than 20 MB together." });
+    attachments.push({ filename: f.filename, content: toB64(bytes) }); attached.push({ kind: f.kind, name: f.filename, size: bytes.length });
+  }
+
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#111">${esc(body).replace(/\n/g, "<br>")}</div>`;
   let status = "sent", error: string | null = null, providerId: string | null = null;
   try {
     const r = await fetch("https://api.resend.com/emails", {
       method: "POST", headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: FROM, to, cc, reply_to: REPLY_TO, subject, text: body, html }),
+      body: JSON.stringify({ from: FROM, to, cc, reply_to: REPLY_TO, subject, text: body, html, ...(attachments.length ? { attachments } : {}) }),
     });
     const j = await r.json().catch(() => ({}));
     if (r.ok && j?.id) providerId = String(j.id); else { status = "failed"; error = String(j?.message ?? `Mail service answered ${r.status}`).slice(0, 500); }
   } catch (e) { status = "failed"; error = `Could not reach the mail service: ${String((e as Error)?.message ?? e)}`.slice(0, 500); }
 
   const { data: row } = await admin.from("tpo_dispatch_mails").insert({
-    order_id: orderId, channel: "email", to_addrs: to, cc_addrs: cc, subject, body, status, error, provider_id: providerId, sent_by: me?.id ?? who.user.id, sent_by_name: me?.full_name ?? null,
+    order_id: orderId, channel: "email", to_addrs: to, cc_addrs: cc, subject, body, status, error, provider_id: providerId, sent_by: me?.id ?? who.user.id, sent_by_name: me?.full_name ?? null, attachments: attached,
   }).select("id").single();
   console.log("tpo-dispatch-mail:", status, "order", orderId, error ?? "");
   if (status !== "sent") return reply(req, 502, { error: `The email was not sent: ${error}`, id: row?.id });
