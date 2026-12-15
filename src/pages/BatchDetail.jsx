@@ -35,7 +35,7 @@ function useQcStatus(batchRows) {
 }
 
 export default function BatchDetail() {
-  const { batches, products, canBatchEdit, isOwner } = useData();
+  const { batches, products, canBatchEdit } = useData();
   const [view, setView] = useState("list");
   const [edit, setEdit] = useState(null);
   const rows = useMemo(() => batches.rows.filter((r) => !r.deleted_at), [batches.rows]);
@@ -54,7 +54,7 @@ export default function BatchDetail() {
         {canBatchEdit && <button className="qc-add" onClick={() => setEdit({ draft: true })}>＋ New batch</button>}
       </div>
       <div className="tk-views qc-tabs">
-        {[["list", "📋 Batches"], ["planned", `📅 Planned${planned.length ? ` (${planned.length})` : ""}`], ...(isOwner ? [["products", "🧾 Products"]] : []), ...(canBatchEdit ? [["check", `🔍 Import & check${toCheck ? ` (${toCheck})` : ""}`]] : [])].map(([k, l]) => (
+        {[["list", "📋 Batches"], ["planned", `📅 Planned${planned.length ? ` (${planned.length})` : ""}`], ...(canBatchEdit ? [["products", "🧾 Products"]] : []), ...(canBatchEdit ? [["check", `🔍 Import & check${toCheck ? ` (${toCheck})` : ""}`]] : [])].map(([k, l]) => (
           <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l}</button>))}
       </div>
       {batches.loading ? <div className="loading">Loading…</div> : (
@@ -137,7 +137,6 @@ function Planned({ rows, onOpen, canEdit, reload }) {
 // ── add / edit ───────────────────────────────────────────────────────────
 const blankChild = () => ({ product_name: "", pieces: "", mrp: "", market: "" });
 function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
-  const { isOwner } = useData();
   const isNew = !row;
   const [f, setF] = useState(() => ({
     firm_id: row?.firm_id || "", kind: row?.kind || "other", product_name: row?.product_name || "", pack_size: row?.pack_size || "",
@@ -240,7 +239,7 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
 
   return (
     <Modal title={isNew ? "New batch" : `${row.product_name} · ${row.batch_no}`} onClose={onClose} wide cls="bd-modal"
-      actions={<>{!isNew && isOwner && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Delete</button>}<button className="btn-ghost" onClick={onClose}>{dis ? "Close" : "Cancel"}</button>{!dis && <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>}</>}>
+      actions={<>{!isNew && !dis && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Delete</button>}<button className="btn-ghost" onClick={onClose}>{dis ? "Close" : "Cancel"}</button>{!dis && <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>}</>}>
       {dis && <div className="small-muted" style={{ marginBottom: 8 }}>You can look at batches but not change them.</div>}
       <div className="form-grid">
         <Field label="Firm"><select className="form-inp" value={f.firm_id} onChange={set("firm_id")} disabled={dis}><option value="">Choose…</option><option>VP</option><option>VH</option></select></Field>
