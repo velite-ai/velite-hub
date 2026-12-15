@@ -14,63 +14,87 @@ const num = (n) => Number(n) || 0;
 const slipStock = (t) => { const m = String(t || "").match(/^\s*(?:labels?\s*)?[-:]?\s*(\d[\d,]*)\s*$/i); return m ? Number(m[1].replace(/,/g, "")) : null; };
 
 // ---------- preparer: apply ----------
+// BOM first: the products and rates come live from the BOM formulas of the brands linked to the party. The party master gives only the party's details;
+// anything corrected here is written back to the master (contact fields only) and logged, so the master improves with use.
 export function RepeatQuote({ d, onDone }) {
   const empty = () => ({ product_name: "", approval_no: "", formula: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null });
-  const [parties, setParties] = useState([]); const [pq, setPq] = useState(""); const [party, setParty] = useState(null);
-  const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", contact_person: "", city: "", state: "", email: "", phone: "", remarks: "" });
-  const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false); const [prods, setProds] = useState([]);
+  const [parties, setParties] = useState([]); const [pq, setPq] = useState(""); const [party, setParty] = useState(null); const [card, setCard] = useState(null);
+  const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", contact_person: "", city: "", state: "", email: "", phone: "", address: "", remarks: "" });
+  const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false); const [prods, setProds] = useState(null); const [stateNote, setStateNote] = useState("");
   useEffect(() => { supabase.rpc("zq_parties").then(({ data }) => setParties((data || []).filter((p) => p.is_active))); }, []);
-  useEffect(() => { setProds([]); if (party) supabase.rpc("zq_party_products", { p_party: party.id }).then(({ data }) => setProds(data || [])); }, [party]);
+  useEffect(() => {
+    setProds(null); setCard(null); if (!party) return; let live = true;
+    supabase.rpc("zq_party_bom_products", { p_party: party.id }).then(({ data }) => { if (live) setProds(data || []); });
+    supabase.rpc("zq_party_card", { p_party: party.id }).then(({ data }) => { if (!live || !data) return; setCard(data);
+      setF((x) => ({ ...x, contact_person: data.contact_person || "", city: data.city || "", state: data.state || "", email: data.email || "", phone: String(data.phone || "").replace(/^'/, ""), address: data.address || "" })); });
+    return () => { live = false; };
+  }, [party]);
   const terms = d.terms.rows.filter((t) => t.kind === "term" && t.is_active).sort((a, b) => a.sort - b.sort);
   const setLine = (i, v) => setLines((ls) => ls.map((l, j) => j === i ? { ...l, ...v } : l));
   const found = pq.trim().length >= 2 ? parties.filter((p) => p.name.toLowerCase().includes(pq.trim().toLowerCase())).slice(0, 8) : [];
+  const cityOut = async () => {
+    const c = f.city.trim(); if (!c) return;
+    const { data } = await supabase.rpc("zq_state_for_city", { p_city: c });
+    if (data) { setF((x) => ({ ...x, state: data })); setStateNote(""); } else if (!f.state.trim()) setStateNote("This city is not in the list yet: type the state. It is remembered for next time.");
+  };
   const look = async (i) => {
-    const l = lines[i]; if (!party) return toast("Choose the party first.", "err"); if (!l.product_name.trim()) return toast("Type the product name first.", "err");
+    const l = lines[i]; if (!party) return toast("Choose the party first.", "err"); if (!l.product_name.trim()) return toast("Choose or type the product first.", "err");
     await lookWith(i, l);
   };
   const lookWith = async (i, l) => {
     const r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: l.product_name.trim(), p_approval: l.approval_no || null, p_label: slipStock(l.label) != null ? null : (l.label || null), p_pack: l.pack_size || null });
-    if (r.data) setLine(i, { look: r.data, formula: r.data.source?.formula || "" });
+    if (r.data) setLine(i, { look: r.data, formula: r.data.source?.formula || "", bottle: l.bottle || r.data.commercial?.primary_pack || "" });
   };
   const pick = async (i, idx) => {
-    const x = prods[idx]; if (!x) return;
-    const v = { product_name: x.name, approval_no: x.approval_no || "", pack_size: x.pack_size || "", composition: x.composition || "", bottle: x.bottle || "", instruction: x.instruction || x.shipper || "", look: null };
-    setLine(i, v);
-    await lookWith(i, v);
+    const x = prods?.[idx]; if (!x) return;
+    const v = { product_name: x.name, approval_no: x.approval_no || "", pack_size: x.pack_size || "", formula: x.code, look: null };
+    setLine(i, v); await lookWith(i, { ...lines[i], ...v });
   };
   const save = async () => {
     if (!party) return toast("Choose the party.", "err");
     for (const [i, l] of lines.entries()) { if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err"); if (!l.look) return toast(`Line ${i + 1}: press “Find the BOM rate” first.`, "err"); if (!l.look.source) return toast(`Line ${i + 1}: ${l.look.bom?.message || "no BOM rate"}`, "err"); }
     setBusy(true);
     const head = { company_id: f.company_id || null, party_id: party.id, customer_name: party.name, contact_person: f.contact_person || null, city: f.city || null, state: f.state || null, email: f.email || null, phone: f.phone || null, remarks: f.remarks || null,
+      party_update: { contact_person: f.contact_person, city: f.city, state: f.state, email: f.email, phone: f.phone, address: f.address },
       include_printed: false, terms: termsFor(terms, false, terms.filter((t) => t.default_on).map((t) => t.id)) };
     const res = await rpc("zq_apply_repeat", { p_head: head, p_lines: lines.map((l) => ({ product_name: l.product_name.trim(), approval_no: l.approval_no.trim() || null, pack_size: l.pack_size || null, qty: num(l.qty), description: l.composition || null,
       formula_code: l.formula || null, slip: { slip_rate: l.slip_rate || null, composition: l.composition || null, bottle: l.bottle || null, label: l.label || null, instruction: l.instruction || null } })) });
     setBusy(false); if (res.error) return;
     toast("Sent to the owners for approval"); d.reloadAll(); onDone();
   };
+  const ready = (prods || []).map((x, k) => ({ x, k })).filter((o) => o.x.ready), notReady = (prods || []).filter((x) => !x.ready);
+  const inp = (key, label, extra = {}) => <Field label={label}><input className="inp" autoComplete="off" value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} {...extra} /></Field>;
   return <div style={{ maxWidth: 940 }}>
-    <p className="small-muted">For a party that already exists, at the rate already on file for it. Choose the party, then pick the product: its approval, pack, bottle and rate fill in from the party master. The rate is the BOM sell price of the formula that matches the product, the approval number and the pack size exactly. If the BOM has no such formula it says so: add it to the BOM first. If there is no earlier rate, or the rate must change, use “New quote”.</p>
+    <p className="small-muted">For a party that already exists. The products and the rate come from the BOM: pick the product and its approval number, pack size and BOM sell price fill in. The party’s details come from the party master; correct them here if they are old and the master is updated too. If the BOM has no matching formula it says so: add it to the BOM first. For a new rate or a new party use “New quote”.</p>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
       <Field label="Quote from"><select className="inp" value={f.company_id} onChange={(e) => setF({ ...f, company_id: e.target.value })}>{d.companies.rows.filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       <Field label="Party (must already exist) *">
-        {party ? <div style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{party.name}</b><button className="btn-ghost sm" onClick={() => { setParty(null); setPq(""); setLines((ls) => ls.map((l) => ({ ...l, look: null }))); }}>Change</button></div>
+        {party ? <div style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{party.name}</b><button className="btn-ghost sm" onClick={() => { setParty(null); setPq(""); setLines([empty()]); setF((x) => ({ ...x, contact_person: "", city: "", state: "", email: "", phone: "", address: "" })); }}>Change</button></div>
           : <><input className="inp" autoComplete="off" placeholder="Type part of the party name" value={pq} onChange={(e) => setPq(e.target.value)} />
             {found.map((p) => <div key={p.id} className="small-muted" style={{ cursor: "pointer", padding: "3px 0" }} onClick={() => { setParty(p); setPq(""); }}>{p.name}</div>)}</>}
       </Field>
-      <Field label="Contact person"><input className="inp" autoComplete="off" value={f.contact_person} onChange={(e) => setF({ ...f, contact_person: e.target.value })} /></Field>
-      <Field label="City"><input className="inp" autoComplete="off" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} /></Field>
-      <Field label="State"><input className="inp" autoComplete="off" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })} /></Field>
-      <Field label="Email"><input className="inp" autoComplete="off" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
     </div>
+    {party && <>
+      <h4 style={{ margin: "14px 0 4px" }}>Party details <span className="small-muted" style={{ fontWeight: 400 }}>· from the party master{card?.contacts?.length ? ", contact from Zoho" : ""}. Correct anything that is old: the master is updated.</span></h4>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
+        {inp("contact_person", "Contact person")}
+        <Field label="City"><input className="inp" autoComplete="off" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} onBlur={cityOut} /></Field>
+        <Field label="State (fills from the city)"><input className="inp" autoComplete="off" value={f.state} onChange={(e) => { setF({ ...f, state: e.target.value }); setStateNote(""); }} /></Field>
+        {inp("email", "Email")}{inp("phone", "Phone")}{inp("address", "Address")}
+      </div>
+      {stateNote && <div className="small-muted" style={{ color: "#d97706" }}>{stateNote}</div>}
+    </>}
     <h4 style={{ margin: "16px 0 6px" }}>Order slip details</h4>
+    {party && prods && !prods.length && <div style={{ border: "1px solid #fecaca", background: "#fef2f2", borderRadius: 8, padding: 10, marginBottom: 10, fontSize: 13 }}><b>No BOM brand is linked to {party.name} yet.</b> An owner has to link the brand once (Quotes → Link BOM brands to parties). Until then the product cannot be picked.</div>}
     {lines.map((l, i) => <div key={i} style={{ border: "1px solid #e2e8f0", borderRadius: 10, padding: 10, marginBottom: 10 }}>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(190px,1fr))", gap: 8 }}>
-        {party && <Field label={`Pick from ${party.name}'s products (party master)`} wide><select className="inp" value="" onChange={(e) => pick(i, e.target.value)}><option value="">{prods.length ? "Choose a product to fill everything…" : "No products on file for this party"}</option>{prods.map((x, k) => <option key={k} value={k}>{x.name}{x.pack_size ? ` · ${x.pack_size}` : ""}{x.approval_no ? ` · ${x.approval_no}` : ""}{x.rate ? ` · ₹${money(x.rate)}` : ""}</option>)}</select></Field>}
+        {party && <Field label={`Pick from the BOM products of ${party.name}`} wide><select className="inp" value="" onChange={(e) => pick(i, e.target.value)}><option value="">{prods === null ? "Loading…" : ready.length ? "Choose a product to fill everything…" : "No product ready to quote"}</option>
+          {ready.map((o) => <option key={o.k} value={o.k}>{o.x.name}{o.x.pack_size ? ` · ${o.x.pack_size}` : ""} · {o.x.approval_no} · ₹{money(o.x.rate)}</option>)}
+          {notReady.length > 0 && <optgroup label="Cannot be quoted yet: fix the BOM">{notReady.map((x) => <option key={x.code} value="" disabled>{x.full_name} — {x.why}</option>)}</optgroup>}</select></Field>}
         <Field label="Product name *"><input className="inp" autoComplete="off" value={l.product_name} onChange={(e) => setLine(i, { product_name: e.target.value, look: null })} /></Field>
         <Field label="Composition / comparative product"><input className="inp" autoComplete="off" value={l.composition} onChange={(e) => setLine(i, { composition: e.target.value })} /></Field>
         <Field label="Approval number"><input className="inp" autoComplete="off" value={l.approval_no} onChange={(e) => setLine(i, { approval_no: e.target.value, look: null })} /></Field>
-        <Field label="Pack size (e.g. 150 ml)"><input className="inp" autoComplete="off" value={l.pack_size} onChange={(e) => setLine(i, { pack_size: e.target.value })} /></Field>
+        <Field label="Pack size (e.g. 150 ml)"><input className="inp" autoComplete="off" value={l.pack_size} onChange={(e) => setLine(i, { pack_size: e.target.value, look: null })} /></Field>
         <Field label="Order qty *"><input className="inp" autoComplete="off" inputMode="numeric" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} /></Field>
         <Field label="Rate written on the slip"><input className="inp" autoComplete="off" inputMode="decimal" value={l.slip_rate} onChange={(e) => setLine(i, { slip_rate: e.target.value })} /></Field>
         <Field label="Bottle / tube"><input className="inp" autoComplete="off" value={l.bottle} onChange={(e) => setLine(i, { bottle: e.target.value })} /></Field>
@@ -81,7 +105,7 @@ export function RepeatQuote({ d, onDone }) {
         <button className="btn-ghost" onClick={() => look(i)}>Find the BOM rate</button>
         {lines.length > 1 && <button className="btn-ghost sm" onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove line</button>}
         {l.look && (l.look.source
-          ? <span style={{ fontSize: 13 }}>{l.look.source.origin === "bom" ? `BOM sell price (${l.look.source.formula_name})` : l.look.source.origin === "master" ? "Rate in the party master" : "Last approved rate"} <b>₹{money(l.look.source.price)}</b> · {l.look.source.origin === "master" ? "updated " : l.look.source.origin === "bom" ? "" : `${l.look.source.quote_no} `}{l.look.source.origin === "bom" ? "" : `${dmy(l.look.source.date)} (${days(l.look.source.date)} days ago)`}{l.look.source.origin !== "bom" && days(l.look.source.date) > 90 && <b style={{ color: "#d97706" }}> · older than 90 days, the owner will see a warning</b>}
+          ? <span style={{ fontSize: 13 }}>BOM sell price ({l.look.source.formula_name}) <b>₹{money(l.look.source.price)}</b>
             {num(l.slip_rate) > 0 && Math.abs(num(l.slip_rate) - num(l.look.source.price)) > 0.005 && <b style={{ color: "#dc2626" }}> · the slip says ₹{money(l.slip_rate)}: check</b>}
             {l.approval_no && !l.look.approval?.found && <b style={{ color: "#dc2626" }}> · approval number not in the list</b>}</span>
           : <span style={{ color: "#dc2626", fontSize: 13 }}><b>{l.look.bom?.message || "No BOM rate found."}</b>{(l.look.bom?.hints || []).length > 0 && <span className="small-muted"> In BOM under this approval: {l.look.bom.hints.map((h) => typeof h === "object" ? `${h.name}` : h).join(", ")}</span>}</span>)}
@@ -176,25 +200,61 @@ export function RepeatHistory({ d }) {
   </tbody></table></div>;
 }
 
-// Products in the party master that cannot be priced from the BOM yet, with the reason: the BOM team's to-do list.
-const GAP = { no_product: ["Not in BOM", "#dc2626"], wrong_pack: ["Pack size missing in BOM", "#d97706"], wrong_approval: ["Under another approval in BOM", "#d97706"], no_price: ["No sell price in BOM", "#7c3aed"], no_approval: ["No approval number in master", "#64748b"], no_pack: ["No pack size", "#64748b"], ambiguous: ["Duplicate in BOM", "#7c3aed"] };
+// BOM-side to-do list: formulas that cannot be quoted yet, and brands that have no party.
 export function BomGaps() {
-  const [rows, setRows] = useState(null); const [f, setF] = useState(""); const [q, setQ] = useState("");
-  useEffect(() => { supabase.rpc("zq_bom_gaps").then(({ data, error }) => { if (error) toast(error.message, "err"); setRows(data || []); }); }, []);
-  if (!rows) return <div className="loading">Checking every party product against the BOM…</div>;
-  const cnt = {}; for (const r of rows) cnt[r.status] = (cnt[r.status] || 0) + 1;
-  const list = rows.filter((r) => (!f || r.status === f) && (!q || `${r.party} ${r.product} ${r.approval_no || ""}`.toLowerCase().includes(q.toLowerCase())));
+  const [r, setR] = useState(null); const [q, setQ] = useState(""); const [tab, setTab] = useState("formulas");
+  useEffect(() => { supabase.rpc("zq_bom_gaps2").then(({ data, error }) => { if (error) toast(error.message, "err"); setR(data || { formulas: [], brands: [] }); }); }, []);
+  if (!r) return <div className="loading">Checking the BOM…</div>;
+  const list = r.formulas.filter((x) => !q || `${x.name} ${x.brand || ""} ${x.approval_no || ""} ${x.why}`.toLowerCase().includes(q.toLowerCase()));
   const csv = () => {
     const esc = (v) => { let t = String(v ?? ""); if (/^[=+\-@]/.test(t)) t = "'" + t; return `"${t.replace(/"/g, '""')}"`; };
-    const body = [["Party", "Product", "Approval", "Pack size", "Problem", "Detail"], ...list.map((r) => [r.party, r.product, r.approval_no, r.pack_size, GAP[r.status]?.[0] || r.status, r.message])].map((x) => x.map(esc).join(",")).join("\n");
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + body], { type: "text/csv" })); a.download = "products-missing-in-bom.csv"; a.click();
+    const body = [["Code", "Formula", "Brand owner", "Approval", "To fix in the BOM"], ...list.map((x) => [x.code, x.name, x.brand, x.approval_no, x.why])].map((x) => x.map(esc).join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + body], { type: "text/csv" })); a.download = "bom-to-fix.csv"; a.click();
   };
   return <>
-    <p className="small-muted">Every active product of the party master is matched to the BOM by brand name, approval number and pack size. These cannot be priced from the BOM yet. Fix the BOM (add the formula, the pack size or the sell price) or the master (approval number, pack size), then they drop off this list.</p>
-    <div className="nx-chips">{Object.entries(cnt).map(([k, n]) => <button key={k} className={f === k ? "on" : ""} style={{ "--c": GAP[k]?.[1] || "#64748b" }} onClick={() => setF(f === k ? "" : k)}>{GAP[k]?.[0] || k} <em>{n}</em></button>)}</div>
-    <div style={{ display: "flex", gap: 8, margin: "8px 0", alignItems: "center", flexWrap: "wrap" }}><input className="inp" style={{ maxWidth: 320 }} autoComplete="off" placeholder="Search party, product or approval" value={q} onChange={(e) => setQ(e.target.value)} /><button className="btn-ghost" onClick={csv}>Download for Excel</button><span className="small-muted">{list.length} of {rows.length}</span></div>
-    {!list.length ? <Empty>Nothing to show.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Party</th><th>Product</th><th>Approval</th><th>Pack</th><th>Problem</th></tr></thead><tbody>
-      {list.slice(0, 400).map((r, i) => <tr key={i}><td>{r.party}</td><td>{r.product}</td><td>{r.approval_no || "—"}</td><td>{r.pack_size || "—"}</td><td><b style={{ color: GAP[r.status]?.[1] }}>{GAP[r.status]?.[0] || r.status}</b><div className="small-muted">{r.message}</div></td></tr>)}
-    </tbody></table>{list.length > 400 && <div className="small-muted">Showing the first 400. Use the filters or download for Excel to see all.</div>}</div>}
+    <p className="small-muted">The BOM is the first source for repeat quotes. A formula can be quoted when it has a brand owner linked to a party, is approved, and has an approval number, a pack size and a sell price. This list drops items off as soon as the BOM is fixed.</p>
+    <div className="nx-chips"><button className={tab === "formulas" ? "on" : ""} onClick={() => setTab("formulas")}>Formulas to fix <em>{r.formulas.length}</em></button><button className={tab === "brands" ? "on" : ""} onClick={() => setTab("brands")}>Brands with no party <em>{r.brands.length}</em></button></div>
+    {tab === "formulas" ? <>
+      <div style={{ display: "flex", gap: 8, margin: "8px 0", alignItems: "center", flexWrap: "wrap" }}><input className="inp" style={{ maxWidth: 320 }} autoComplete="off" placeholder="Search formula, brand or approval" value={q} onChange={(e) => setQ(e.target.value)} /><button className="btn-ghost" onClick={csv}>Download for Excel</button><span className="small-muted">{list.length} of {r.formulas.length}</span></div>
+      {!list.length ? <Empty>Nothing to show.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Formula</th><th>Brand owner</th><th>Approval</th><th>To fix in the BOM</th></tr></thead><tbody>
+        {list.slice(0, 400).map((x) => <tr key={x.code}><td>{x.name}<div className="small-muted">{x.code}</div></td><td>{x.brand || "—"}</td><td>{x.approval_no || "—"}</td><td><b style={{ color: "#d97706" }}>{x.why}</b></td></tr>)}
+      </tbody></table>{list.length > 400 && <div className="small-muted">Showing the first 400. Use search or download for Excel.</div>}</div>}
+    </> : (!r.brands.length ? <Empty>Every BOM brand is linked to a party.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Brand owner in the BOM</th><th>Formulas</th></tr></thead><tbody>{r.brands.map((b) => <tr key={b.brand}><td>{b.brand}</td><td>{b.formulas}</td></tr>)}</tbody></table><div className="small-muted">An owner links these under “Link BOM brands to parties”.</div></div>)}
+  </>;
+}
+
+// One-time review: which party each BOM brand owner belongs to. Names are matched automatically; an approver confirms. A brand may serve several parties.
+export function BrandLinks({ d }) {
+  const [rows, setRows] = useState(null); const [pq, setPq] = useState({}); const [parties, setParties] = useState([]); const [f, setF] = useState("todo"); const [q, setQ] = useState(""); const [chg, setChg] = useState([]); const [busy, setBusy] = useState(false);
+  const load = async () => { const { data, error } = await supabase.rpc("zq_brand_review"); if (error) toast(error.message, "err"); setRows(data || []); const c = await supabase.rpc("zq_party_changes_list"); setChg(c.data || []); };
+  useEffect(() => { load(); supabase.rpc("zq_parties").then(({ data }) => setParties((data || []).filter((p) => p.is_active))); }, []);
+  if (!rows) return <div className="loading">Matching BOM brands to parties…</div>;
+  const ok = d.isApprover;
+  const act = async (name, args) => { setBusy(true); const r = await rpc(name, args); setBusy(false); if (!r.error) load(); return r; };
+  const state = (r) => r.linked.length ? "linked" : r.skipped ? "skipped" : "todo";
+  const cnt = { todo: 0, linked: 0, skipped: 0 }; rows.forEach((r) => { cnt[state(r)]++; });
+  const list = rows.filter((r) => (f === "all" || state(r) === f) && (!q || r.brand.toLowerCase().includes(q.toLowerCase()) || r.linked.some((p) => p.name.toLowerCase().includes(q.toLowerCase()))));
+  const nExact = rows.filter((r) => !r.linked.length && !r.skipped && r.suggest.some((s) => s.how === "exact")).length;
+  return <>
+    <p className="small-muted">Each brand owner in the BOM must be linked to the party it supplies, once. Linked brands show their products when the party is chosen on a Repeat quote. A brand can be linked to more than one party. {ok ? "" : "Only an owner can link."}</p>
+    <div className="nx-chips">{[["todo", "To review"], ["linked", "Linked"], ["skipped", "Not a party"], ["all", "All"]].map(([k, t]) => <button key={k} className={f === k ? "on" : ""} onClick={() => setF(k)}>{t} <em>{k === "all" ? rows.length : cnt[k]}</em></button>)}</div>
+    <div style={{ display: "flex", gap: 8, margin: "8px 0", alignItems: "center", flexWrap: "wrap" }}><input className="inp" style={{ maxWidth: 300 }} autoComplete="off" placeholder="Search brand or party" value={q} onChange={(e) => setQ(e.target.value)} />
+      {ok && nExact > 0 && <button className="btn-primary" disabled={busy} onClick={async () => { const r = await act("zq_brand_confirm_exact", {}); if (r.data != null) toast(`${r.data} brand(s) linked`); }}>Confirm the {nExact} exact name matches</button>}</div>
+    <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Brand owner in the BOM</th><th>Linked to</th><th>{ok ? "Suggested / choose" : ""}</th></tr></thead><tbody>
+      {list.map((r) => { const typed = (pq[r.brand] || "").trim().toLowerCase(); const hits = typed.length >= 2 ? parties.filter((p) => p.name.toLowerCase().includes(typed)).slice(0, 6) : [];
+        return <tr key={r.brand}><td>{r.brand}<div className="small-muted">{r.formulas} formula{r.formulas === 1 ? "" : "s"}</div></td>
+          <td>{r.linked.map((p) => <div key={p.id}><b>{p.name}</b> {ok && <button className="btn-ghost sm" disabled={busy} onClick={() => act("zq_brand_link", { p_brand: r.brand, p_party: p.id, p_on: false })}>Remove</button>}</div>)}{r.skipped && <span className="small-muted">Not a party (skipped)</span>}{!r.linked.length && !r.skipped && <span className="small-muted">—</span>}</td>
+          <td>{ok && <>
+            {r.suggest.filter((s) => !r.linked.some((p) => p.id === s.id)).map((s) => <div key={s.id}><button className="btn-ghost sm" disabled={busy} onClick={() => act("zq_brand_link", { p_brand: r.brand, p_party: s.id, p_on: true })}>Link</button> {s.name} <span className="small-muted">({s.how === "exact" ? "same name" : s.how === "close" ? "close name" : "similar, check"})</span></div>)}
+            <input className="inp" style={{ maxWidth: 240, marginTop: 4 }} autoComplete="off" placeholder="Or search another party" value={pq[r.brand] || ""} onChange={(e) => setPq({ ...pq, [r.brand]: e.target.value })} />
+            {hits.map((p) => <div key={p.id} className="small-muted" style={{ cursor: "pointer", padding: "2px 0" }} onClick={() => { act("zq_brand_link", { p_brand: r.brand, p_party: p.id, p_on: true }); setPq({ ...pq, [r.brand]: "" }); }}>＋ {p.name}</div>)}
+            {!r.linked.length && (r.skipped ? <div><button className="btn-ghost sm" onClick={() => act("zq_brand_skip", { p_brand: r.brand, p_on: false })}>Undo skip</button></div> : <div><button className="btn-ghost sm" onClick={() => act("zq_brand_skip", { p_brand: r.brand, p_on: true })}>Not a party: skip</button></div>)}</>}</td></tr>; })}
+    </tbody></table></div>
+    {ok && <>
+      <h4 style={{ margin: "18px 0 4px" }}>Party details changed from quotes</h4>
+      <p className="small-muted">Corrections typed on a Repeat quote are saved to the party master. Each is listed here with the old value, so a wrong one can be undone.</p>
+      {!chg.length ? <Empty>No changes yet.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>When</th><th>Party</th><th>Field</th><th>Was</th><th>Now</th><th>By</th><th></th></tr></thead><tbody>
+        {chg.slice(0, 40).map((c) => <tr key={c.id} style={c.undone ? { opacity: 0.5 } : null}><td>{dmy(c.at)}</td><td>{c.party}</td><td>{c.field.replace("_", " ")}</td><td>{c.old || "—"}</td><td>{c.new}</td><td>{c.by}</td><td>{c.undone ? "Undone" : <button className="btn-ghost sm" onClick={() => act("zq_party_change_undo", { p_change: c.id })}>Undo</button>}</td></tr>)}
+      </tbody></table></div>}</>}
   </>;
 }
