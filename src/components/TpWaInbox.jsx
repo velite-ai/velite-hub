@@ -24,7 +24,7 @@ export default function TpWaInbox({ msgs, openOrder }) {
   if (msgs.loading) return <div className="loading">Loading…</div>;
   if (!threads.length) return <Empty>No WhatsApp messages yet. Replies from parties appear here once their mobile number is saved on the party or an order.</Empty>;
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(240px, 340px) 1fr", gap: 12, alignItems: "start" }}>
+    <div className="wa-split" style={{ display: "grid", gridTemplateColumns: "minmax(240px, 340px) 1fr", gap: 12, alignItems: "start" }}>
       <div className="table-wrap" style={{ maxHeight: "70vh", overflow: "auto" }}>
         {threads.map((t) => <div key={t.phone} className="qc-row" style={{ cursor: "pointer", background: sel === t.phone ? "#eef2ff" : undefined }} onClick={() => open(t)}>
           <span className="qc-row-main"><b>{party[t.party_id] || `+91 ${t.phone}`}</b><small>{(t.last.direction === "out" ? "You: " : "") + (t.last.body || "").replace(/\s+/g, " ").slice(0, 60)}</small></span>

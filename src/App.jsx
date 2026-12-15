@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import { DataProvider, Toasts, useData, toast } from "./lib/data";
 import Login, { PendingScreen } from "./pages/Login";
@@ -144,6 +144,9 @@ function Shell({ onSignOut, reloadMe }) {
   const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport) && (!t.tpoTab || canTpo) && (!t.quotesTab || canQuotes) && (!t.tpoViewTab || canTpoView) && (!t.npdTab || canNpd));
   const [tab, go] = useHashTab(tabs.map((t) => t.k));
   const [acct, setAcct] = useState(false);
+  const tabsRef = useRef(null);
+  // on a phone or tablet the menu is one sideways strip: keep the open tab in view
+  useEffect(() => { const el = tabsRef.current?.querySelector(".tab.active"); if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest", inline: "center" }); }, [tab]);
   const alerts = myAlerts(tasks, me) + cmpAlerts(cmpItems, me);
   const pendingUsers = isOwner ? profiles.rows.filter((p) => p.status === "pending").length : 0;
 
@@ -161,7 +164,7 @@ function Shell({ onSignOut, reloadMe }) {
             <button className="logout-btn" onClick={onSignOut}>Logout</button>
           </div>
         </div>
-        <div className="tabs">
+        <div className="tabs" ref={tabsRef}>
           {tabs.map((t) => (
             <button key={t.k} className={`tab ${tab === t.k ? "active" : ""}`} onClick={() => go(t.k)}>
               {t.label}{t.k === "admin" && pendingUsers > 0 && <span className="tab-n">{pendingUsers}</span>}

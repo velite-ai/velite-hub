@@ -63,7 +63,7 @@ function Overview({ d, quotes }) {
         <Card label="Sent value" value={inr(hist.value).replace(".00", "")} sub="as quoted in Zoho (with GST)" />
       </div>
       <div className="small-muted" style={{ fontSize: 12.5, margin: "6px 0" }}>Old quotes have no recorded result, so conversion is only counted for quotes made in the Hub.</div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(320px,1fr))", gap: 18, marginTop: 8 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,320px),1fr))", gap: 18, marginTop: 8 }}>
         <div><b style={{ fontSize: 13 }}>Quotes per month (last 12)</b>
           <table className="tbl" style={{ fontSize: 13 }}><tbody>{hist.months.map(([k, m]) => <tr key={k}><td>{dmy(k + "-01").slice(3)}</td><td style={{ textAlign: "right" }}>{m.n}</td><td><Bar v={m.n} max={maxM} /></td><td className="small-muted" style={{ textAlign: "right" }}>{m.sent ? inr(m.value).replace(".00", "") : ""}</td></tr>)}</tbody></table></div>
         <div><b style={{ fontSize: 13 }}>Customers quoted most (sent)</b>

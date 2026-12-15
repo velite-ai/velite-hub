@@ -66,7 +66,7 @@ export function RepeatQuote({ d, onDone }) {
   const inp = (key, label, extra = {}) => <Field label={label}><input className="inp" autoComplete="off" value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} {...extra} /></Field>;
   return <div style={{ maxWidth: 940 }}>
     <p className="small-muted">For a party that already exists. The products and the rate come from the BOM: pick the product and its approval number, pack size and BOM sell price fill in. The party’s details come from the party master; correct them here if they are old and the master is updated too. If the BOM has no matching formula it says so: add it to the BOM first. For a new rate or a new party use “New quote”.</p>
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,220px),1fr))", gap: 10 }}>
       <Field label="Quote from"><select className="inp" value={f.company_id} onChange={(e) => setF({ ...f, company_id: e.target.value })}>{d.companies.rows.filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       <Field label="Party (must already exist) *">
         {party ? <div style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{party.name}</b><button className="btn-ghost sm" onClick={() => { setParty(null); setPq(""); setLines([empty()]); setF((x) => ({ ...x, contact_person: "", city: "", state: "", email: "", phone: "", address: "" })); }}>Change</button></div>
@@ -76,7 +76,7 @@ export function RepeatQuote({ d, onDone }) {
     </div>
     {party && <>
       <h4 style={{ margin: "14px 0 4px" }}>Party details <span className="small-muted" style={{ fontWeight: 400 }}>· from the party master{card?.contacts?.length ? ", contact from Zoho" : ""}. Correct anything that is old: the master is updated.</span></h4>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,220px),1fr))", gap: 10 }}>
         {inp("contact_person", "Contact person")}
         <Field label="City"><input className="inp" autoComplete="off" value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} onBlur={cityOut} /></Field>
         <Field label="State (fills from the city)"><input className="inp" autoComplete="off" value={f.state} onChange={(e) => { setF({ ...f, state: e.target.value }); setStateNote(""); }} /></Field>

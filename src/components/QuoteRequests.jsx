@@ -296,7 +296,7 @@ export function NewQuote({ d, onDone, edit }) {
   };
   return <div style={{ maxWidth: 920 }}>
     <p className="small-muted">Fill in who the quote is for and what is needed. The price is set by the approver; you will not see the BOM cost.</p>
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))", gap: 10 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,220px),1fr))", gap: 10 }}>
       <Field label="Quote from"><select className="inp" value={f.company_id} onChange={(e) => set("company_id", e.target.value)}>{d.companies.rows.filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
       <Field label="Find the customer (from Zoho history)"><ContactPicker contacts={d.contacts} onPick={pickContact} /></Field>
       <Field label="Customer / company *"><input className="inp" autoComplete="off" value={f.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
@@ -343,7 +343,7 @@ function LineForm({ d, l, n, set, remove, printed }) {
   const ap = cat.approvals.find((a) => a.no === l.approval_no);
   return <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 10, marginBottom: 10 }}>
     <div style={{ display: "flex", justifyContent: "space-between" }}><b>Product {n}</b>{remove && <button className="btn-ghost sm" onClick={remove}>Remove</button>}</div>
-    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 10 }}>
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,230px),1fr))", gap: 10 }}>
       <Field label="Approval number (search)"><div style={{ position: "relative" }}><input className="inp" autoComplete="off" placeholder={l.approval_no || "Type approval no. or product…"} value={aq} onChange={(e) => setAq(e.target.value)} />
         {apHits.length > 0 && <div style={{ position: "absolute", zIndex: 5, background: "#fff", border: "1px solid #cbd5e1", borderRadius: 6, width: "100%", maxHeight: 220, overflow: "auto" }}>{apHits.map((a) => <div key={a.no} style={{ padding: "5px 8px", cursor: "pointer", fontSize: 13 }} onClick={() => useApproval(a)}><b>{a.no}</b> {a.cosmetic || a.products} {!a.formula && !tagsOf(a).length && <small style={{ color: "#b45309" }}> · no formula in BOM</small>}{!a.formula && tagsOf(a).length > 0 && <small style={{ color: "#047857" }}> · {tagsOf(a).length} formula{tagsOf(a).length > 1 ? "s" : ""} in BOM</small>}</div>)}</div>}</div>
         {l.approval_no && <small className="small-muted">{l.approval_no}{ap && !ap.formula && !tagsOf(ap).length ? " — no formula in the BOM. Create it in the BOM app (Approved), then the price can be worked out." : ""}</small>}
