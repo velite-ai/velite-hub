@@ -1570,3 +1570,5 @@ img{max-width:100%;}
   table.qc-tbl[data-rt] tr.qc-nobulk td,table.qc-tbl[data-rt] tr.qc-packrow td{display:block;text-align:left;}
   table.qc-tbl[data-rt] tr.qc-nobulk td::before,table.qc-tbl[data-rt] tr.qc-packrow td::before{display:none;}
 }
+.qc-tbl tr.qc-rawrow td{background:#f0fdf4;border-top:2px solid #bbf7d0;}
+.qc-tbl tr.qc-raw-child td:first-child{box-shadow:inset 3px 0 0 #86efac;}
