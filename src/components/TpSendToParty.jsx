@@ -15,20 +15,21 @@ export default function TpSendToParty({ row, partyEmail, partyPhone }) {
     setWlog(w.data || []);
   }, [row.id]);
   useEffect(() => { load(); }, [load]);
-  const gaps = dispatchGaps(row); const sent = log.filter((m) => m.status === "sent");
+  const gaps = dispatchGaps(row); const noInvoiceFile = !row.invoice_path; const sent = log.filter((m) => m.status === "sent");
   const to0 = row.email_address || partyEmail || "";
   return (
     <>
       <h4 className="tp-h">Send to party</h4>
       <div className="qc-filters" style={{ flexWrap: "wrap", gap: 8 }}>
-        <button type="button" className="btn-primary sm" onClick={() => setOpen(true)} disabled={gaps.length > 0}>✉ Send dispatch details by email…</button>
+        <button type="button" className="btn-primary sm" onClick={() => setOpen(true)} disabled={gaps.length > 0 || noInvoiceFile}>✉ Send dispatch details by email…</button>
         <button type="button" className="btn-primary sm" style={{ background: "#16a34a", borderColor: "#16a34a" }} onClick={() => setWopen(true)} disabled={gaps.length > 0}>💬 Send on WhatsApp…</button>
         {gaps.length > 0 && <span className="small-muted">Save first: {gaps.join(", ")}.</span>}
+        {gaps.length === 0 && noInvoiceFile && <span className="small-muted" style={{ color: "#b45309" }}>Upload the invoice PDF above to enable the email (it is sent as an attachment).</span>}
         {gaps.length === 0 && !to0.trim() && <span className="small-muted" style={{ color: "#b45309" }}>⚠ No email address on this order or party. You can type one in the preview.</span>}
         {sent.length > 0 && <span className="small-muted" style={{ color: "#15803d", fontWeight: 700 }}>✔ Sent {fmtDateTime(sent[0].sent_at)}</span>}
       </div>
       {log.length > 0 && <div style={{ marginTop: 6 }}>{log.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }} title={m.error || m.subject}>
-        {m.status === "sent" ? "✔" : "✖"} {fmtDateTime(m.sent_at)} · {m.sent_by_name || "—"} · to {m.to_addrs.join(", ")}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
+        {m.status === "sent" ? "✔" : "✖"} {fmtDateTime(m.sent_at)} · {m.sent_by_name || "—"} · to {m.to_addrs.join(", ")}{(m.attachments || []).length > 0 && <> · 📎 {m.attachments.map((a) => a.kind).join(" + ")}</>}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
       {wlog.length > 0 && <div style={{ marginTop: 6 }}>{wlog.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }}>💬 ✔ {fmtDateTime(m.created_at)} · {m.sent_by_name || "—"} · WhatsApp to {m.phone}</div>)}</div>}
       {wopen && <WaPreview row={row} phone0={mobile10(row.contact_no) || mobile10(partyPhone)} alreadySent={wlog.length > 0} ask={ask} onClose={() => setWopen(false)} onDone={() => { setWopen(false); load(); }} />}
       {open && <Preview row={row} to0={to0} alreadySent={sent.length > 0} ask={ask} onClose={() => setOpen(false)} onDone={() => { setOpen(false); load(); }} onFail={load} />}
@@ -39,14 +40,14 @@ export default function TpSendToParty({ row, partyEmail, partyPhone }) {
 
 function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail }) {
   const base = useMemo(() => dispatchMail(row), [row]);
-  const [to, setTo] = useState(to0); const [cc, setCc] = useState(""); const [subject, setSubject] = useState(base.subject); const [body, setBody] = useState(base.body); const [busy, setBusy] = useState(false);
+  const [to, setTo] = useState(to0); const [cc, setCc] = useState(""); const [subject, setSubject] = useState(base.subject); const [body, setBody] = useState(base.body); const [busy, setBusy] = useState(false); const [withBilty, setWithBilty] = useState(!!row.bilty_path);
   const send = async () => {
     const t = parseEmails(to), c = parseEmails(cc);
     if (!t.list.length) { toast("Enter the party's email address", "err"); return; }
     if (t.bad.length || c.bad.length) { toast(`These do not look like email addresses: ${[...t.bad, ...c.bad].join(", ")}`, "err"); return; }
     if (!(await ask({ title: alreadySent ? "Send it AGAIN?" : "Send the email now?", body: `${alreadySent ? "A dispatch email for this order was already sent. " : ""}To: ${t.list.join(", ")}\nVelite is copied automatically.\nAn email cannot be taken back once sent.`, okText: "Send" }))) return;
     setBusy(true);
-    const { error } = await supabase.functions.invoke("tpo-dispatch-mail", { body: { order_id: row.id, to: t.list, cc: c.list, subject, body, force: alreadySent } });
+    const { error } = await supabase.functions.invoke("tpo-dispatch-mail", { body: { order_id: row.id, to: t.list, cc: c.list, subject, body, force: alreadySent, attach: { invoice: true, bilty: withBilty && !!row.bilty_path } } });
     setBusy(false);
     if (error) { let msg = error.message; try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch { /* keep generic */ } toast(msg, "err"); onFail(); return; }
     toast("Email sent"); onDone();
@@ -58,6 +59,12 @@ function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail }) {
       <div className="form-grid">
         <Field label="To" hint="Party's email from the order or Parties; add more with commas."><input className="form-inp" value={to} onChange={(e) => setTo(e.target.value)} placeholder="party@example.com" /></Field>
         <Field label="Copy" hint="velite@velite.in is always copied."><input className="form-inp" value={cc} onChange={(e) => setCc(e.target.value)} /></Field>
+      </div>
+      <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", margin: "8px 0", fontSize: 14 }}>
+        <b>Attachments</b>
+        <div>☑ Invoice PDF (always sent)</div>
+        {row.bilty_path ? <label style={{ display: "block" }}><input type="checkbox" checked={withBilty} onChange={(e) => setWithBilty(e.target.checked)} /> Bilty / LR copy</label>
+          : <div className="small-muted" style={{ color: row.lr_no ? "#b45309" : undefined }}>{row.lr_no ? "⚠ No bilty file uploaded for LR " + row.lr_no + ": it will not be attached." : "No bilty file uploaded."}</div>}
       </div>
       <Field label="Subject"><input className="form-inp" value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>
       <Field label="Message (written automatically, change it if you like)"><textarea className="form-inp" rows={13} value={body} onChange={(e) => setBody(e.target.value)} /></Field>

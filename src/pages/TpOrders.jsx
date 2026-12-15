@@ -12,7 +12,7 @@ import {
 import { Thumb } from "./TpMasters";
 import TpOrderLog from "../components/TpOrderLog";
 import TpValueGaps from "./TpValueGaps";
-import { proofUrl, uploadProof } from "../lib/proofs";
+import { proofUrl, uploadProof, uploadOrderDoc } from "../lib/proofs";
 import { moveBlockers, blockText, bomPriceFor, attentionRows, ISSUES, nextStage, lateStages, lateDays, STAGE_LABEL } from "../lib/tpRules";
 import TpSendToParty from "../components/TpSendToParty";
 import TpStages from "../components/TpStages";
@@ -324,7 +324,7 @@ function OrderForm({ row, onClose }) {
   const isNew = !row; const [closeDlg, setCloseDlg] = useState(false);
   const [f, setF] = useState(() => ({
     order_date: row?.order_date || todayISO(), po_number: row?.po_number || "", mrp_option: row?.mrp_option || "", export_country: row?.export_country || "", advance_received_date: row?.advance_received_date || "", expected_dispatch_date: row?.expected_dispatch_date || "",
-    dispatch_date: row?.dispatch_date || "", invoice_no: row?.invoice_no || "", transporter: row?.transporter || "", lr_no: row?.lr_no || "", tracking_url: row?.tracking_url || "", delivered_date: row?.delivered_date || "", proof_path: row?.proof_path || "", dispatched_qty: row?.dispatched_qty ?? "",
+    dispatch_date: row?.dispatch_date || "", invoice_no: row?.invoice_no || "", transporter: row?.transporter || "", lr_no: row?.lr_no || "", tracking_url: row?.tracking_url || "", delivered_date: row?.delivered_date || "", proof_path: row?.proof_path || "", invoice_path: row?.invoice_path || "", bilty_path: row?.bilty_path || "", dispatched_qty: row?.dispatched_qty ?? "",
     company_name: row?.company_name || "", dealing_hand: row?.dealing_hand || "", brand_name: row?.brand_name || "", pack_size: row?.pack_size || "", order_qty: row?.order_qty || "",
     advance_state: row?.advance_state || (row?.advance_received_date ? "received" : ""), packing_notes: row?.packing_notes || "",
     advance_amount: row?.advance_amount ?? "", advance_remarks: row?.advance_remarks || "", dispatch_remarks: row?.dispatch_remarks || "",
@@ -463,6 +463,16 @@ function OrderForm({ row, onClose }) {
     if (w.error) { toast(w.error.message, "err"); return; }
     setF((x) => ({ ...x, proof_path: r.path })); tpoOrders.reload(); toast("Proof of delivery saved");
   };
+  const pickDoc = async (kind, file) => {
+    if (!file || !row) return; setUpBusy(true);
+    const r = await uploadOrderDoc(row.id, file, kind); setUpBusy(false);
+    if (r.error) { toast(r.error, "err"); return; }
+    const col = kind === "invoice" ? "invoice_path" : "bilty_path";
+    const w = await supabase.from("tpo_orders").update({ [col]: r.path }).eq("id", row.id);
+    if (w.error) { toast(w.error.message, "err"); return; }
+    setF((x) => ({ ...x, [col]: r.path })); tpoOrders.reload(); toast(kind === "invoice" ? "Invoice saved" : "Bilty saved");
+  };
+  const openDoc = async (path) => { const u = await proofUrl(path); if (u) window.open(u, "_blank", "noopener"); else toast("Could not open the file.", "err"); };
   const openProof = async () => { const u = await proofUrl(f.proof_path); if (u) window.open(u, "_blank", "noopener"); else toast("Could not open the file.", "err"); };
   const save = async () => {
     if (busy) return;
@@ -638,6 +648,14 @@ function OrderForm({ row, onClose }) {
           {f.proof_path && <button type="button" className="btn-ghost sm" onClick={openProof}>📎 Open proof</button>}
           <label className="btn-ghost sm" style={{ cursor: "pointer" }}>{upBusy ? "Uploading…" : f.proof_path ? "Replace file" : "⬆ Upload file"}<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture={undefined} style={{ display: "none" }} disabled={upBusy} onChange={(e) => { pickProof(e.target.files[0]); e.target.value = ""; }} /></label>
           {f.tracking_url && /^https?:\/\//i.test(f.tracking_url) && <a className="btn-ghost sm" href={f.tracking_url} target="_blank" rel="noreferrer">🔎 Track shipment</a>}
+        </div>}</Field>
+      <Field label="Invoice and bilty to share with the party" hint="Invoice: PDF. Bilty / LR copy: PDF or photo. Up to 8 MB each. Both go as attachments when you press “Send dispatch details by email”.">
+        {isNew ? <div className="small-muted">Save the order first, then add the files.</div> : <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+          {[["invoice", "Invoice (PDF)", "application/pdf", f.invoice_path], ["bilty", "Bilty / LR copy", "application/pdf,image/jpeg,image/png,image/webp", f.bilty_path]].map(([k, t, acc, path]) => <div key={k} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <b style={{ fontSize: 13 }}>{path ? "✔" : "○"} {t}</b>
+            {path && <button type="button" className="btn-ghost sm" onClick={() => openDoc(path)}>📎 Open</button>}
+            <label className="btn-ghost sm" style={{ cursor: "pointer" }}>{upBusy ? "Uploading…" : path ? "Replace" : "⬆ Upload"}<input type="file" accept={acc} style={{ display: "none" }} disabled={upBusy} onChange={(e) => { pickDoc(k, e.target.files[0]); e.target.value = ""; }} /></label>
+          </div>)}
         </div>}</Field>
       {!isNew && <TpSendToParty row={row} partyEmail={(tpoParties.rows.find((p) => p.id === row.party_id) || {}).email || ""} partyPhone={(tpoParties.rows.find((p) => p.id === row.party_id) || {}).phone || ""} />}
       <h4 className="tp-h">Contact and delivery</h4>
