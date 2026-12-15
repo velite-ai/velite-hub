@@ -3,6 +3,7 @@ import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
 import { STATUS, isPrinted, lineCost, quoteBuild, packKey, rateOutliers, buildSnapshot, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
+import { RepeatCard } from "./QuoteRepeat";
 import { downloadQuotePdf, buildQuotePdf } from "../lib/quotePdf";
 
 const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
@@ -25,7 +26,7 @@ export function Requests({ d, focus, onFocused }) {
     <div style={{ marginBottom: 10, maxWidth: 360 }}><SearchBox value={q} onChange={setQ} placeholder="Quote number, customer or product…" /></div>
     {!d.requests.rows.length ? <Empty>No quote requests yet. Use “New quote” to start one.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Quote</th><th>Asked on</th><th>Customer</th><th>Products</th><th>By</th><th>Status</th></tr></thead><tbody>
       {rows.map((r) => { const ls = by[r.id] || []; return <tr key={r.id} style={{ cursor: "pointer" }} onClick={() => setOpen(r.id)}>
-        <td><b>{r.quote_no || "—"}</b></td><td>{dmy(r.created_at)}</td><td>{r.customer_name}</td>
+        <td><b>{r.quote_no || "—"}</b>{r.kind === "repeat" && <span title="Repeat quote"> 🔁</span>}</td><td>{dmy(r.created_at)}</td><td>{r.customer_name}</td>
         <td>{ls.slice(0, 2).map((l) => l.product_name).join(", ")}{ls.length > 2 ? ` +${ls.length - 2}` : ""}</td><td>{r.created_by_name}</td>
         <td><span style={{ color: STATUS[r.status]?.[1], fontWeight: 600 }}>{STATUS[r.status]?.[0]}</span>{r.status === "sent" && r.sent_at && <small className="small-muted"> · {age(new Date(r.sent_at).getTime())}d ago</small>}{due(r) && <b style={{ color: "#ea580c" }}> · follow up</b>}</td></tr>; })}
     </tbody></table></div>}
@@ -44,7 +45,8 @@ function Detail({ d, r, lines, onClose }) {
   const noteFollowup = async () => { const note = window.prompt("What did you do? (e.g. called, messaged on WhatsApp) and what did the party say?"); if (note && note.trim()) done(rpc("zq_followup_done", { p_request: r.id, p_note: note.trim() }).then((x) => { if (!x.error) toast("Follow-up noted"); })); };
   const loadMails = useCallback(async () => { const { data } = await supabase.from("zq_mails").select("id, to_addrs, status, error, attachments, sent_by_name, sent_at").eq("request_id", r.id).order("sent_at", { ascending: false }); setMails(data || []); }, [r.id]);
   useEffect(() => { if (r.status !== "requested") loadMails(); }, [loadMails, r.status]);
-  const pricing = d.isApprover && r.status === "requested";
+  const pricing = d.isApprover && r.status === "requested" && r.kind !== "repeat";
+  const repeatApprove = d.isApprover && r.status === "requested" && r.kind === "repeat";
   // The approver's work in progress (formula, packing, margin, misc, typed price) is kept in the database so a reload does not lose it.
   const [draftState, setDraftState] = useState(""); const loaded = useRef(false); const lastSaved = useRef({}); const lineNo = useRef({}); lineNo.current = Object.fromEntries(lines.map((l) => [l.id, l.line_no]));
   useEffect(() => {
@@ -90,7 +92,8 @@ function Detail({ d, r, lines, onClose }) {
     {dialog}
     <div className="small-muted" style={{ marginBottom: 8 }}>{STATUS[r.status]?.[0]} · asked by {r.created_by_name} on {dmy(r.created_at)} · {company?.name || "No company chosen"}{r.approved_by ? ` · approved by ${r.approved_by}` : ""}</div>
     <div style={{ fontSize: 14, marginBottom: 8 }}>{[r.contact_person, r.company_line, r.city, r.state, r.country].filter(Boolean).join(" · ")}{r.email ? ` · ${r.email}` : ""}{r.phone ? ` · ${r.phone}` : ""}</div>
-    {lines.map((l) => <LineCard key={l.id} d={d} r={r} l={l} pricing={pricing} price={prices[l.id]} draft={draft[l.id] || {}} setDraft={(v) => setDraft((x) => ({ ...x, [l.id]: { ...x[l.id], ...v } }))} printed={printed} />)}
+    {repeatApprove && <><RepeatCard d={d} r={r} lines={lines} busy={busy} setBusy={setBusy} valid={valid} /><label style={{ fontSize: 13 }}>Valid for <input className="inp" autoComplete="off" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label></>}
+    {!repeatApprove && lines.map((l) => <LineCard key={l.id} d={d} r={r} l={l} pricing={pricing} price={prices[l.id]} draft={draft[l.id] || {}} setDraft={(v) => setDraft((x) => ({ ...x, [l.id]: { ...x[l.id], ...v } }))} printed={printed} />)}
     {r.note_text && <p style={{ whiteSpace: "pre-wrap", fontSize: 13 }}><b>Note on the quote:</b> {r.note_text}</p>}
     {r.remarks && <p style={{ fontSize: 13 }}><b>Internal remarks:</b> {r.remarks}</p>}
     <details style={{ marginBottom: 8 }}><summary>Terms on this quote ({(r.terms || []).length})</summary><ol style={{ fontSize: 12.5 }}>{(r.terms || []).map((t, i) => <li key={i}>{t}</li>)}</ol></details>
@@ -111,7 +114,7 @@ function Detail({ d, r, lines, onClose }) {
     {mailOpen && <MailQuote followup={follow} r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent")} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
     {r.status === "accepted" && <ClientPanel d={d} r={r} lines={lines} done={done} busy={busy} />}
     {r.outcome_reason && <div className="small-muted">Reason: {r.outcome_reason}</div>}
-    {r.status === "requested" && (r.created_by === d.me.id || d.isApprover) && <button className="btn-ghost sm" disabled={busy} style={{ marginRight: 8 }} onClick={() => setEditing(true)}>✏️ Edit this request</button>}
+    {r.status === "requested" && r.kind !== "repeat" && (r.created_by === d.me.id || d.isApprover) && <button className="btn-ghost sm" disabled={busy} style={{ marginRight: 8 }} onClick={() => setEditing(true)}>✏️ Edit this request</button>}
     {editing && <Modal wide xl title={`Edit request · ${r.customer_name}`} onClose={() => setEditing(false)} actions={<button className="btn-ghost" onClick={() => setEditing(false)}>Close without saving</button>}><NewQuote d={d} edit={{ r, lines }} onDone={() => setEditing(false)} /></Modal>}
     {r.status === "requested" && r.created_by === d.me.id && <button className="btn-ghost sm" disabled={busy} onClick={() => status("cancelled", "Cancelled by the person who asked")}>Cancel my request</button>}
     {events.length > 0 && <div className="small-muted" style={{ marginTop: 8 }}>{events.map((e) => `${dmy(e.at)} ${e.kind} (${e.by_name || ""})`).join(" · ")}</div>}
