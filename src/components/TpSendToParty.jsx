@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { fmtDateTime } from "../lib/dates";
 import { Field, Modal, useConfirm } from "./ui";
-import { dispatchMail, dispatchGaps, parseEmails, whatsappPreview, mobile10 } from "../lib/dispatchMail";
+import { dispatchMail, dispatchGaps, parseEmails, whatsappPreview, whatsappDocPreview, mobile10 } from "../lib/dispatchMail";
 
 // "Send to party": preview the dispatch email, send it, and keep a log on the order. Uses the saved order (save first if you just changed the dispatch details).
 export default function TpSendToParty({ row, partyEmail, partyPhone }) {
@@ -73,23 +73,29 @@ function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail }) {
 }
 
 function WaPreview({ row, phone0, alreadySent, ask, onClose, onDone }) {
-  const [phone, setPhone] = useState(phone0); const [busy, setBusy] = useState(false); const text = useMemo(() => whatsappPreview(row), [row]);
+  const [phone, setPhone] = useState(phone0); const [busy, setBusy] = useState(false); const [withBilty, setWithBilty] = useState(!!row.bilty_path);
+  const docs = !!row.invoice_path; const text = useMemo(() => docs ? whatsappDocPreview(row, "Invoice") : whatsappPreview(row), [row, docs]);
   const send = async () => {
     const d = mobile10(phone);
     if (d.length !== 10) { toast("Enter a 10 digit mobile number", "err"); return; }
     if (!(await ask({ title: alreadySent ? "Send it AGAIN on WhatsApp?" : "Send on WhatsApp now?", body: `${alreadySent ? "A WhatsApp message for this order was already sent. " : ""}To: +91 ${d}\nA message cannot be taken back once sent.`, okText: "Send" }))) return;
     setBusy(true);
-    const { error } = await supabase.functions.invoke("tpo-wa-send", { body: { order_id: row.id, to: d, force: alreadySent } });
+    const { error } = await supabase.functions.invoke("tpo-wa-send", { body: { order_id: row.id, to: d, force: alreadySent, bilty: withBilty } });
     setBusy(false);
     if (error) { let msg = error.message; try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch { /* keep generic */ } toast(msg, "err"); return; }
-    toast("WhatsApp message sent"); onDone();
+    toast(docs ? (withBilty && row.bilty_path ? "WhatsApp sent: invoice, then bilty" : "WhatsApp sent with the invoice") : "WhatsApp message sent"); onDone();
   };
   return (
     <Modal title={`WhatsApp to party · ${row.company_name}`} onClose={onClose}
       actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={send} disabled={busy}>{busy ? "Sending…" : "💬 Send"}</button></>}>
       <div className="small-muted" style={{ marginBottom: 8 }}>This is the approved Velite message the party will receive. Nothing is sent until you press Send. It goes from the Velite blue-tick number; the party's reply shows under "Party replies".</div>
       <Field label="Party's mobile number (10 digits)" hint="From the order's contact number, else the party. Change it if needed."><input className="form-inp" inputMode="numeric" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="98765 43210" /></Field>
-      <div className="form-label">Message</div>
+      {docs && <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", margin: "8px 0", fontSize: 14 }}>
+        <b>Documents</b> <span className="small-muted">(two WhatsApp messages: the invoice first, then the bilty)</span>
+        <div>☑ Invoice PDF</div>
+        {row.bilty_path ? <label style={{ display: "block" }}><input type="checkbox" checked={withBilty} onChange={(e) => setWithBilty(e.target.checked)} /> Bilty / LR copy</label> : <div className="small-muted">No bilty file uploaded.</div>}
+      </div>}
+      <div className="form-label">Message{docs ? " (the bilty message says “Bilty / LR copy” instead of “Invoice”)" : ""}</div>
       <div style={{ whiteSpace: "pre-wrap", background: "#dcf8c6", borderRadius: 10, padding: "10px 12px", fontSize: 14, lineHeight: 1.45, color: "#111", border: "1px solid #bfe3a8" }}>{text}</div>
     </Modal>
   );
