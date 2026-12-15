@@ -191,12 +191,14 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
   }, [rows, logBy, stage, firm, state, month, q, preset]);
   const counts = (k) => rows.filter((r) => r.stage === k).length;
   const [packOpen, setPackOpen] = useState(false);
+  const [rawOpen, setRawOpen] = useState(false);
   // Velite Pharmaceuticals: the bulk and its finished goods (same batch number and manufacturing month) sit together in one block;
   // packing material of every item is one collapsed line. Everything else stays one row per entry.
   const display = useMemo(() => {
-    const out = []; const groups = new Map(); const pack = [];
+    const out = []; const groups = new Map(); const pack = []; const raw = [];
     const gk = (no, mfg) => normBatch(no) + "|" + (mfg || "").slice(0, 7);
     for (const r of list) {
+      if (r.stage === "raw") { if (!raw.length) out.push({ t: "raw", rows: raw }); raw.push(r); continue; }
       if (r.stage === "packing") { if (!pack.length) out.push({ t: "pack", rows: pack }); pack.push(r); continue; }
       const isBulk = r.stage === "bulk", isVpFp = r.stage === "fp" && r.firm_id === "VP";
       if (!isBulk && !isVpFp) { out.push({ t: "row", r }); continue; }
@@ -258,7 +260,12 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
           <table className="tbl qc-tbl">
             <thead><tr><th>Date</th><th>Item</th><th>Batch / supplier</th><th>Sampled</th><th>QC</th><th>Micro</th><th>Status</th><th>Days</th></tr></thead>
             <tbody>
-              {display.slice(0, shown).map((it) => it.t === "pack" ? (
+              {display.slice(0, shown).map((it) => it.t === "raw" ? (
+                <Fragment key="raw">
+                  <tr className="qc-packrow qc-rawrow" onClick={() => setRawOpen((v) => !v)}><td colSpan={8} data-nolabel="1"><span className="qc-chev">{rawOpen ? "▾" : "▸"}</span><b>🧂 Raw material</b> <small className="qc-sub">{it.rows.length} entr{it.rows.length === 1 ? "y" : "ies"} · all items · {rawOpen ? "click to hide" : "click to show"}</small></td></tr>
+                  {rawOpen && it.rows.map((r) => renderRow(r, "qc-raw-child"))}
+                </Fragment>
+              ) : it.t === "pack" ? (
                 <Fragment key="pack">
                   <tr className="qc-packrow" onClick={() => setPackOpen((v) => !v)}><td colSpan={8} data-nolabel="1"><span className="qc-chev">{packOpen ? "▾" : "▸"}</span><b>📦 Packing material</b> <small className="qc-sub">{it.rows.length} entr{it.rows.length === 1 ? "y" : "ies"} · all items · {packOpen ? "click to hide" : "click to show"}</small></td></tr>
                   {packOpen && it.rows.map((r) => renderRow(r, "qc-pack-child"))}
