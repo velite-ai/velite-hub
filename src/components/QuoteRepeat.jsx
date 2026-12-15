@@ -10,6 +10,8 @@ const rpc = async (name, args) => { const { data, error } = await supabase.rpc(n
 const days = (d) => d ? Math.floor((Date.now() - new Date(String(d).slice(0, 10)).getTime()) / 86400000) : null;
 const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const num = (n) => Number(n) || 0;
+// "Label-1080" / "1080" on the slip is a stock figure (labels in stock), not a material name
+const slipStock = (t) => { const m = String(t || "").match(/^\s*(?:labels?\s*)?[-:]?\s*(\d[\d,]*)\s*$/i); return m ? Number(m[1].replace(/,/g, "")) : null; };
 
 // ---------- preparer: apply ----------
 export function RepeatQuote({ d, onDone }) {
@@ -27,7 +29,7 @@ export function RepeatQuote({ d, onDone }) {
     await lookWith(i, l);
   };
   const lookWith = async (i, l) => {
-    const r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: l.product_name.trim(), p_approval: l.approval_no || null, p_label: l.label || null, p_pack: l.pack_size || null });
+    const r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: l.product_name.trim(), p_approval: l.approval_no || null, p_label: slipStock(l.label) != null ? null : (l.label || null), p_pack: l.pack_size || null });
     if (r.data) setLine(i, { look: r.data, formula: r.data.source?.formula || "" });
   };
   const pick = async (i, idx) => {
@@ -72,7 +74,7 @@ export function RepeatQuote({ d, onDone }) {
         <Field label="Order qty *"><input className="inp" autoComplete="off" inputMode="numeric" value={l.qty} onChange={(e) => setLine(i, { qty: e.target.value })} /></Field>
         <Field label="Rate written on the slip"><input className="inp" autoComplete="off" inputMode="decimal" value={l.slip_rate} onChange={(e) => setLine(i, { slip_rate: e.target.value })} /></Field>
         <Field label="Bottle / tube"><input className="inp" autoComplete="off" value={l.bottle} onChange={(e) => setLine(i, { bottle: e.target.value })} /></Field>
-        <Field label="Label (name or code, to check stock)"><input className="inp" autoComplete="off" value={l.label} onChange={(e) => setLine(i, { label: e.target.value, look: null })} /></Field>
+        <Field label="Label stock as written on the slip (e.g. 1080) or the label name"><input className="inp" autoComplete="off" value={l.label} onChange={(e) => setLine(i, { label: e.target.value, look: null })} /></Field>
         <Field label="Special instructions"><input className="inp" autoComplete="off" value={l.instruction} onChange={(e) => setLine(i, { instruction: e.target.value })} /></Field>
       </div>
       <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
@@ -94,7 +96,7 @@ export function RepeatQuote({ d, onDone }) {
 // ---------- approver: the card, laid out like the paper order slip ----------
 export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
   const [ask, dialog] = useConfirm(); const [looks, setLooks] = useState({}); const [note, setNote] = useState("");
-  useEffect(() => { let live = true; (async () => { const m = {}; for (const l of lines) { const x = await supabase.rpc("zq_repeat_lookup", { p_party: r.party_id, p_product: l.product_name, p_approval: l.approval_no, p_label: l.slip?.label || null, p_pack: l.pack_size || null }); m[l.id] = x.data || null; } if (live) setLooks(m); })(); return () => { live = false; }; }, [r.id]); // eslint-disable-line
+  useEffect(() => { let live = true; (async () => { const m = {}; for (const l of lines) { const x = await supabase.rpc("zq_repeat_lookup", { p_party: r.party_id, p_product: l.product_name, p_approval: l.approval_no, p_label: slipStock(l.slip?.label) != null ? null : (l.slip?.label || null), p_pack: l.pack_size || null }); m[l.id] = x.data || null; } if (live) setLooks(m); })(); return () => { live = false; }; }, [r.id]); // eslint-disable-line
   const cat = d.catalog || { approvals: [], formulas: [], packing: [] };
   const rows = useMemo(() => lines.map((l) => {
     const s = l.slip || {}, src = l.source || {}, lk = looks[l.id], warn = [], ok = [];
@@ -109,7 +111,9 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
     const srcPack = src.pack_size; const packSizeDiff = srcPack && l.pack_size && packKey(srcPack) !== packKey(l.pack_size);
     if (packSizeDiff) warn.push(`Pack size ${l.pack_size} differs from the last quote (${srcPack}).`);
     const lab = lk?.labels?.[0]; let labelNote = null;
-    if (s.label) { if (!lk?.labels?.length) labelNote = { t: `No label matching “${s.label}” found in stock records.`, bad: true }; else { const have = num(lab.stock); labelNote = have >= num(l.qty) ? { t: `${lab.name}: ${have.toLocaleString("en-IN")} in stock for ${num(l.qty).toLocaleString("en-IN")} needed`, bad: false } : { t: `${lab.name}: only ${have.toLocaleString("en-IN")} in stock, ${num(l.qty).toLocaleString("en-IN")} needed`, bad: true }; if (labelNote.bad) warn.push("Label stock is short for this quantity."); } }
+    const ss = slipStock(s.label);
+    if (ss != null) { labelNote = ss >= num(l.qty) ? { t: `Label stock on the slip: ${ss.toLocaleString("en-IN")} for ${num(l.qty).toLocaleString("en-IN")} needed`, bad: false } : { t: `Label stock on the slip is only ${ss.toLocaleString("en-IN")}, ${num(l.qty).toLocaleString("en-IN")} needed`, bad: true }; if (labelNote.bad) warn.push("Label stock is short for this quantity."); }
+    else if (s.label) { if (!lk?.labels?.length) labelNote = { t: `No label matching “${s.label}” found in stock records.`, bad: true }; else { const have = num(lab.stock); labelNote = have >= num(l.qty) ? { t: `${lab.name}: ${have.toLocaleString("en-IN")} in stock for ${num(l.qty).toLocaleString("en-IN")} needed`, bad: false } : { t: `${lab.name}: only ${have.toLocaleString("en-IN")} in stock, ${num(l.qty).toLocaleString("en-IN")} needed`, bad: true }; if (labelNote.bad) warn.push("Label stock is short for this quantity."); } }
     // cost check: the build-up saved with the last approved quote, against today's BOM raw material and processing (packing and misc as then)
     const bld = d.lineCosts.rows.find((c) => c.line_id === src.line_id)?.build; let cost = null;
     if (bld && formula) {
