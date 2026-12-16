@@ -56,10 +56,21 @@ Deno.serve(async (req: Request) => {
   const requestId = String(b.request_id ?? "");
   const { data: q } = await admin.from("zq_requests").select("id, status, quote_no").eq("id", requestId).maybeSingle();
   if (!q) return reply(req, 404, { error: "That quote was not found." });
-  if (!["approved", "sent"].includes(q.status) || !q.quote_no) return reply(req, 400, { error: "Only an approved quote can be emailed." });
-  if (b.force !== true) {
-    const { data: prev } = await admin.from("zq_mails").select("id").eq("request_id", requestId).eq("status", "sent").limit(1);
-    if (prev?.length) return reply(req, 409, { error: "This quote was already emailed. Confirm to send it again.", already: true });
+  // Proforma invoice mode: the request must have a live proforma invoice (made only when the rules allowed it) and the quote must be approved, sent or accepted.
+  const piId = b.proforma_id ? String(b.proforma_id) : "";
+  let pi: { id: string; pi_no: string; status: string } | null = null;
+  if (piId) {
+    const { data: p } = await admin.from("zq_proformas").select("id, pi_no, status, request_id").eq("id", piId).maybeSingle();
+    if (!p || p.request_id !== requestId || p.status === "cancelled") return reply(req, 404, { error: "That proforma invoice was not found." });
+    pi = p;
+    if (!["approved", "sent", "accepted"].includes(q.status) || !q.quote_no) return reply(req, 400, { error: "The quote must be approved before the proforma invoice is emailed." });
+    if (b.force !== true && pi.status === "sent") return reply(req, 409, { error: "This proforma invoice was already emailed. Confirm to send it again.", already: true });
+  } else {
+    if (!["approved", "sent"].includes(q.status) || !q.quote_no) return reply(req, 400, { error: "Only an approved quote can be emailed." });
+    if (b.force !== true) {
+      const { data: prev } = await admin.from("zq_mails").select("id, attachments").eq("request_id", requestId).eq("status", "sent");
+      if ((prev ?? []).some((m: { attachments: string[] | null }) => !(m.attachments ?? []).some((a) => /-PI-/.test(a)))) return reply(req, 409, { error: "This quote was already emailed. Confirm to send it again.", already: true });
+    }
   }
 
   // attachments: the quote PDF first, then optional pictures / PDFs
@@ -75,7 +86,7 @@ Deno.serve(async (req: Request) => {
     att.push({ filename: name, content });
   }
   if (total > MAX_TOTAL) return reply(req, 400, { error: "The files are too big together (8 MB at most)." });
-  if (!TYPES.pdf.test(att[0].filename)) return reply(req, 400, { error: "The first file must be the quote PDF." });
+  if (!TYPES.pdf.test(att[0].filename)) return reply(req, 400, { error: "The first file must be the PDF." });
 
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#111">${esc(body).replace(/\n/g, "<br>")}</div>`;
   let status = "sent", error: string | null = null, providerId: string | null = null;
@@ -93,8 +104,9 @@ Deno.serve(async (req: Request) => {
     sent_by: me?.id ?? who.user.id, sent_by_name: me?.full_name ?? null,
   }).select("id").single();
   if (status === "sent") {
-    await admin.from("zq_events").insert({ request_id: requestId, kind: "emailed", detail: { to }, by_name: me?.full_name ?? null });
-    if (q.status === "approved") await asCaller.rpc("zq_set_status", { p_request: requestId, p_status: "sent", p_reason: null });
+    await admin.from("zq_events").insert({ request_id: requestId, kind: pi ? "proforma_emailed" : "emailed", detail: pi ? { to, pi_no: pi.pi_no } : { to }, by_name: me?.full_name ?? null });
+    if (pi) await admin.from("zq_proformas").update({ status: "sent", sent_at: new Date().toISOString(), sent_by_name: me?.full_name ?? null }).eq("id", pi.id);
+    if (!pi && q.status === "approved") await asCaller.rpc("zq_set_status", { p_request: requestId, p_status: "sent", p_reason: null });
   }
   console.log("zq-send-mail:", status, q.quote_no, error ?? "");
   if (status !== "sent") return reply(req, 502, { error: `The email was not sent: ${error}`, id: row?.id });
