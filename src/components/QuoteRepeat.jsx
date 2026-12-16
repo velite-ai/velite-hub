@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Field, Empty, useConfirm } from "./ui";
-import { lineCost, termsFor, packKey, money, dmy } from "../lib/quoteRules";
+import { lineCost, termsFor, packKey, money, dmy, earlierPrices } from "../lib/quoteRules";
 
 // Repeat quotes: a preparer applies for approval of a quote for an EXISTING party at its EXISTING (last approved) rate.
 // The rate is found again by the server (the screen cannot set it). An owner / approver then approves it on a card laid out like the paper order slip.
@@ -118,6 +118,62 @@ export function RepeatQuote({ d, onDone }) {
 }
 
 // ---------- approver: the card, laid out like the paper order slip ----------
+// Earlier prices of this product: Zoho history and the quotes made in the Hub (this request left out), to this party and to others
+function earlierOf(d, r, l) {
+  const zohoIds = [r.contact_id, ...(d.contacts || []).filter((c) => r.party_id && c.party_id === r.party_id).map((c) => c.zoho_id)].filter(Boolean);
+  const z = earlierPrices(d.history || [], l.product_name, zohoIds);
+  const key = String(l.product_name || "").trim().toLowerCase();
+  const priceOf = Object.fromEntries((d.prices?.rows || []).map((p) => [p.line_id, p.price]));
+  const reqOf = Object.fromEntries((d.requests?.rows || []).map((q) => [q.id, q]));
+  const hub = (d.lines?.rows || []).filter((x) => x.id !== l.id && x.request_id !== r.id && String(x.product_name || "").trim().toLowerCase() === key && num(priceOf[x.id]) > 0 && ["approved", "sent", "accepted"].includes(reqOf[x.request_id]?.status))
+    .map((x) => { const q = reqOf[x.request_id]; return { no: q.quote_no, date: String(q.approved_at || q.created_at || "").slice(0, 10), price: num(priceOf[x.id]), qty: num(x.qty), mine: !!r.party_id && q.party_id === r.party_id }; });
+  const keep = (a) => ({ no: a.no, date: a.date, price: a.price, qty: a.qty });
+  const mine = [...z.mine.map(keep), ...hub.filter((x) => x.mine).map(keep)].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 4);
+  const mineNos = new Set(mine.map((x) => x.no));
+  const all = [...z.all.map(keep), ...hub.map(keep)].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  return { mine, others: all.filter((x) => !mineNos.has(x.no)).slice(0, 6), n: all.length, low: all.length ? Math.min(...all.map((x) => x.price)) : null, high: all.length ? Math.max(...all.map((x) => x.price)) : null };
+}
+
+// BOM cost build-up and earlier prices, shown to the approver before approving and kept with the approval
+export function CostBox({ cost, earlier, rate, src, kept }) {
+  const cell = { padding: "3px 8px", borderBottom: "1px solid #e2e8f0" }; const r = { ...cell, textAlign: "right" };
+  const p = cost?.parts;
+  return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,300px),1fr))", gap: 12, marginTop: 8 }}>
+    <div>
+      <b>BOM cost (per piece)</b>
+      {!p ? <div className="small-muted">{kept ? "Not saved with this approval (it was approved before the cost table was kept)." : "No BOM cost found for this formula."}</div> : <table style={{ borderCollapse: "collapse", width: "100%", marginTop: 3 }}><tbody>
+        <tr><td style={cell}>Raw material</td><td style={r}>₹{money(p.rm)}</td></tr>
+        <tr><td style={cell}>Processing</td><td style={r}>₹{money(p.processing)}</td></tr>
+        <tr><td style={cell}>Wastage ({p.wastePct}% on material)</td><td style={r}>₹{money(p.waste)}</td></tr>
+        <tr style={{ fontWeight: 700 }}><td style={cell}>Making cost</td><td style={r}>₹{money(cost.nowMaking)}</td></tr>
+        {cost.packingThen > 0 && <tr><td style={cell}>Packing at the last quote</td><td style={r}>₹{money(cost.packingThen)}</td></tr>}
+        {cost.miscThen > 0 && <tr><td style={cell}>Other charges at the last quote</td><td style={r}>₹{money(cost.miscThen)}</td></tr>}
+        <tr><td style={cell}>{src?.origin === "bom" ? "BOM sell price" : "Rate being approved"}</td><td style={{ ...r, fontWeight: 700 }}>₹{money(rate)}</td></tr>
+        <tr><td style={cell}>Margin over making cost</td><td style={r}>{cost.mNow != null ? `${cost.mNow}%` : "—"}</td></tr></tbody></table>}
+      {p && cost.bomOnly && <div className="small-muted" style={{ fontSize: 12 }}>Packing is not included here: no earlier quote has a saved cost build-up.</div>}
+    </div>
+    <div>
+      <b>Earlier prices of this product</b>
+      {kept && !earlier ? <div className="small-muted" style={{ marginTop: 3 }}>Not saved with this approval.</div> : !earlier?.n ? <div className="small-muted" style={{ marginTop: 3 }}>No earlier quote found, in Zoho or in the Hub. This is the first quote for this product.</div> : <div style={{ marginTop: 3 }}>
+        <div><u>To this party</u>: {earlier.mine.length ? earlier.mine.map((x) => `₹${money(x.price)} (${dmy(x.date)})`).join(", ") : "none"}</div>
+        <div><u>To others</u>: {earlier.others.length ? earlier.others.map((x) => `₹${money(x.price)}${x.qty ? ` ×${x.qty.toLocaleString("en-IN")}` : ""} (${dmy(x.date)})`).join(", ") : "none"}</div>
+        <div className="small-muted">{earlier.n} earlier quote{earlier.n === 1 ? "" : "s"} · lowest ₹{money(earlier.low)} · highest ₹{money(earlier.high)}</div></div>}
+    </div>
+  </div>;
+}
+
+// For an approved repeat quote: the owner check as it was when it was approved
+export function RepeatKept({ d, r }) {
+  const ev = d.events.rows.filter((e) => e.request_id === r.id && e.kind === "repeat_approved").slice(-1)[0];
+  const lines = ev?.detail?.checks?.lines || [];
+  if (!lines.length) return null;
+  return <details open style={{ border: "1px solid #99f6e4", borderRadius: 8, padding: "6px 10px", margin: "8px 0", background: "#f0fdfa" }}>
+    <summary><b>Owner check kept with the approval</b> <span className="small-muted">· {ev.by_name} · {dmy(ev.at)}</span></summary>
+    {(ev.detail.checks.warnings || []).map((w, i) => <div key={i} style={{ color: "#b45309", fontSize: 13 }}>⚠ {w}</div>)}
+    {lines.map((x, i) => <div key={i} style={{ marginTop: 6 }}>{x.product || `Line ${x.line}`}{x.formula ? <span className="small-muted"> · formula {x.formula}</span> : ""}<CostBox kept cost={x.cost} earlier={x.earlier} rate={x.rate} src={{ origin: x.from === "BOM sell price" ? "bom" : "quote" }} /></div>)}
+  </details>;
+}
+
 export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
   const [ask, dialog] = useConfirm(); const [looks, setLooks] = useState({}); const [note, setNote] = useState("");
   useEffect(() => { let live = true; (async () => { const m = {}; for (const l of lines) { const x = await supabase.rpc("zq_repeat_lookup", { p_party: r.party_id, p_product: l.product_name, p_approval: l.approval_no, p_label: slipStock(l.slip?.label) != null ? null : (l.slip?.label || null), p_pack: l.pack_size || null }); m[l.id] = x.data || null; } if (live) setLooks(m); })(); return () => { live = false; }; }, [r.id]); // eslint-disable-line
@@ -144,21 +200,22 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
       const row = d.costs.find((c) => c.code === (bld.formula || formula)), lc = row ? lineCost(row, [], d.rates, false, d.purchase, 0) : null;
       if (lc) { const thenMaking = num(bld.material) + num(bld.processing) + num(bld.wastage), nowMaking = lc.parts.rm + lc.parts.processing + (lc.wastePct / 100) * lc.parts.rm, extra = num(bld.packing_total) + num(bld.misc_total);
         const mThen = num(bld.margin_pct), mNow = nowMaking > 0 ? Math.round(((num(l.proposed_price) - extra - nowMaking) / nowMaking) * 1000) / 10 : null, move = thenMaking > 0 ? Math.round(((nowMaking - thenMaking) / thenMaking) * 1000) / 10 : null;
-        cost = { thenMaking, nowMaking, extra, mThen, mNow, move, code: bld.formula || formula };
+        cost = { thenMaking, nowMaking, extra, mThen, mNow, move, code: bld.formula || formula, parts: { rm: lc.parts.rm, processing: lc.parts.processing, wastePct: lc.wastePct, waste: (lc.wastePct / 100) * lc.parts.rm }, packingThen: num(bld.packing_total), miscThen: num(bld.misc_total) };
         if (move != null && Math.abs(move) > 5) warn.push(`Raw material and processing cost moved ${move > 0 ? "+" : ""}${move}% since the last quote.`);
         if (mNow != null && mNow < mThen - 0.05) warn.push(`Margin at this rate is ${mNow}% now against ${mThen}% then.`); }
     } else if (formula) {
       const row = d.costs.find((c) => c.code === formula), lc = row ? lineCost(row, [], d.rates, false, d.purchase, 0) : null;
-      if (lc) { const nowMaking = lc.parts.rm + lc.parts.processing + (lc.wastePct / 100) * lc.parts.rm; cost = { bomOnly: true, nowMaking, mNow: nowMaking > 0 ? Math.round(((num(l.proposed_price) - nowMaking) / nowMaking) * 1000) / 10 : null }; }
+      if (lc) { const nowMaking = lc.parts.rm + lc.parts.processing + (lc.wastePct / 100) * lc.parts.rm; cost = { bomOnly: true, nowMaking, mNow: nowMaking > 0 ? Math.round(((num(l.proposed_price) - nowMaking) / nowMaking) * 1000) / 10 : null, parts: { rm: lc.parts.rm, processing: lc.parts.processing, wastePct: lc.wastePct, waste: (lc.wastePct / 100) * lc.parts.rm } }; }
       else if (src.origin !== "bom") warn.push("No cost build-up saved with the last quote: the cost cannot be compared.");
     }
-    return { l, s, src, ap, formula, usual, packDiff, packSizeDiff, labelNote, cost, warn, ok };
-  }), [lines, looks, d.lineCosts.rows, d.costs]); // eslint-disable-line
+    const earlier = earlierOf(d, r, l);
+    return { l, s, src, ap, formula, usual, packDiff, packSizeDiff, labelNote, cost, earlier, warn, ok };
+  }), [lines, looks, d.lineCosts.rows, d.costs, d.history, d.requests.rows, d.prices.rows]); // eslint-disable-line
   const allWarn = rows.flatMap((x) => x.warn.map((w) => `Line ${x.l.line_no}: ${w}`));
   const approve = async () => {
     if (allWarn.length && note.trim().length < 3) return toast("There are warnings. Please type a short reason for approving anyway.", "err");
     if (!(await ask({ title: "Approve at the last rate?", body: `${r.customer_name}: ${rows.length} product(s) at the earlier approved rate${allWarn.length ? `, with ${allWarn.length} warning(s)` : ""}. The quote gets its number now.`, okText: "Approve" }))) return;
-    setBusy(true); const res = await rpc("zq_approve_repeat", { p_request: r.id, p_valid_days: Number(valid) || 15, p_note: note.trim() || null, p_checks: { warnings: allWarn, lines: rows.map((x) => ({ line: x.l.line_no, approval: x.l.approval_no, formula: x.formula, rate: x.l.proposed_price, from: x.src.quote_no, cost: x.cost })) } }); setBusy(false);
+    setBusy(true); const res = await rpc("zq_approve_repeat", { p_request: r.id, p_valid_days: Number(valid) || 15, p_note: note.trim() || null, p_checks: { warnings: allWarn, lines: rows.map((x) => ({ line: x.l.line_no, approval: x.l.approval_no, formula: x.formula, rate: x.l.proposed_price, from: x.src.quote_no, product: x.l.product_name, cost: x.cost, earlier: x.earlier })) } }); setBusy(false);
     if (res.data) { toast(`Approved as ${res.data}`); d.reloadAll(); }
   };
   const giveBack = async () => { const why = window.prompt("Why is this request being returned?"); if (!why || !why.trim()) return; setBusy(true); const res = await rpc("zq_return_repeat", { p_request: r.id, p_reason: why.trim() }); setBusy(false); if (!res.error) { toast("Returned"); d.reloadAll(); } };
@@ -166,7 +223,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
   return <div style={{ border: "2px solid #0f766e", borderRadius: 10, padding: 10, margin: "8px 0" }}>
     {dialog}
     <b>🔁 Repeat quote: existing party, existing rate</b> <span className="small-muted">· asked by {r.created_by_name} on {dmy(r.created_at)}</span>
-    {rows.map(({ l, s, src, ap, formula, usual, packDiff, packSizeDiff, labelNote, cost, warn, ok }) => <div key={l.id} style={{ marginTop: 10 }}>
+    {rows.map(({ l, s, src, ap, formula, usual, packDiff, packSizeDiff, labelNote, cost, earlier, warn, ok }) => <div key={l.id} style={{ marginTop: 10 }}>
       <table style={{ borderCollapse: "collapse", width: "100%" }}><tbody>
         <tr style={{ background: "#f1f5f9", fontWeight: 600 }}><td style={cell}>Party</td><td style={cell}>Product</td><td style={cell}>Composition / comparative</td><td style={cell}>Pack size</td><td style={cell}>Order qty</td><td style={cell}>Rate</td><td style={cell}>Approval</td></tr>
         <tr><td style={cell}>{r.customer_name}{r.city ? `, ${r.city}` : ""}</td><td style={cell}>{l.product_name}</td><td style={cell}>{s.composition || l.description || "—"}</td>
@@ -180,6 +237,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
       <div style={{ fontSize: 12.5, margin: "6px 0", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "6px 10px" }}>
         <b>Owner check</b> · formula {formula || "—"} · {ok.join(" · ") || "no confirmations"}
         {cost?.bomOnly ? <div>Rate is the BOM sell price. Raw material + processing + wastage today: <b>₹{money(cost.nowMaking)}</b> (packing not included); margin over that: <b>{cost.mNow}%</b>.</div> : cost ? <div>Raw material + processing + wastage: <b>₹{money(cost.nowMaking)}</b> today against ₹{money(cost.thenMaking)} at the last quote ({cost.move > 0 ? "+" : ""}{cost.move}%). Packing and misc as then: ₹{money(cost.extra)}. Margin at this rate: <b>{cost.mNow}%</b> now, {cost.mThen}% then.</div> : <div className="small-muted">Cost comparison not available.</div>}
+        <CostBox cost={cost} earlier={earlier} rate={l.proposed_price} src={src} />
         {warn.map((w, i) => <div key={i} style={{ color: "#b45309", fontWeight: 600 }}>⚠ {w}</div>)}
       </div>
     </div>)}
