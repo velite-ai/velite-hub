@@ -135,7 +135,7 @@ function earlierOf(d, r, l) {
 }
 
 // BOM cost build-up and earlier prices, shown to the approver before approving and kept with the approval
-export function CostBox({ cost, earlier, rate, src, kept }) {
+export function CostBox({ cost, earlier, rate, src, kept, revisedFrom }) {
   const cell = { padding: "3px 8px", borderBottom: "1px solid #e2e8f0" }; const r = { ...cell, textAlign: "right" };
   const p = cost?.parts;
   return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,300px),1fr))", gap: 12, marginTop: 8 }}>
@@ -149,7 +149,8 @@ export function CostBox({ cost, earlier, rate, src, kept }) {
         {cost.packingThen > 0 && <tr><td style={cell}>Packing at the last quote</td><td style={r}>₹{money(cost.packingThen)}</td></tr>}
         {cost.miscThen > 0 && <tr><td style={cell}>Other charges at the last quote</td><td style={r}>₹{money(cost.miscThen)}</td></tr>}
         <tr><td style={cell}>{src?.origin === "bom" ? "BOM sell price" : "Rate being approved"}</td><td style={{ ...r, fontWeight: 700 }}>₹{money(rate)}</td></tr>
-        <tr><td style={cell}>Margin over making cost</td><td style={r}>{cost.mNow != null ? `${cost.mNow}%` : "—"}</td></tr></tbody></table>}
+        {revisedFrom != null && <tr><td style={cell}>Revised from</td><td style={r}>₹{money(revisedFrom)}</td></tr>}
+        <tr><td style={cell}>Margin over making cost</td><td style={r}>{cost.nowMaking > 0 ? `${Math.round(((num(rate) - num(cost.extra)) / cost.nowMaking - 1) * 1000) / 10}%` : "—"}</td></tr></tbody></table>}
       {p && cost.bomOnly && <div className="small-muted" style={{ fontSize: 12 }}>Packing is not included here: no earlier quote has a saved cost build-up.</div>}
     </div>
     <div>
@@ -169,13 +170,18 @@ export function RepeatKept({ d, r }) {
   if (!lines.length) return null;
   return <details open style={{ border: "1px solid #99f6e4", borderRadius: 8, padding: "6px 10px", margin: "8px 0", background: "#f0fdfa" }}>
     <summary><b>Owner check kept with the approval</b> <span className="small-muted">· {ev.by_name} · {dmy(ev.at)}</span></summary>
+    {ev.detail.revise_reason && <div style={{ fontSize: 13 }}><b>Rate revised:</b> {ev.detail.revise_reason}</div>}
+    {ev.detail.remarks && <div style={{ fontSize: 13 }}><b>Remarks:</b> {ev.detail.remarks}</div>}
     {(ev.detail.checks.warnings || []).map((w, i) => <div key={i} style={{ color: "#b45309", fontSize: 13 }}>⚠ {w}</div>)}
-    {lines.map((x, i) => <div key={i} style={{ marginTop: 6 }}>{x.product || `Line ${x.line}`}{x.formula ? <span className="small-muted"> · formula {x.formula}</span> : ""}<CostBox kept cost={x.cost} earlier={x.earlier} rate={x.rate} src={{ origin: x.from === "BOM sell price" ? "bom" : "quote" }} /></div>)}
+    {lines.map((x, i) => <div key={i} style={{ marginTop: 6 }}>{x.product || `Line ${x.line}`}{x.formula ? <span className="small-muted"> · formula {x.formula}</span> : ""}<CostBox kept cost={x.cost} earlier={x.earlier} rate={x.rate} revisedFrom={x.revisedFrom} src={{ origin: x.from === "BOM sell price" ? "bom" : "quote" }} /></div>)}
   </details>;
 }
 
 export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
   const [ask, dialog] = useConfirm(); const [looks, setLooks] = useState({}); const [note, setNote] = useState("");
+  const [rv, setRv] = useState({}); const [why, setWhy] = useState(""); const [rem, setRem] = useState(""); const [onQuote, setOnQuote] = useState(false);
+  const eff = (l) => { const v = rv[l.id]; return v !== undefined && String(v).trim() !== "" ? Number(v) : num(l.proposed_price); };
+  const changed = (l) => { const v = rv[l.id]; return v !== undefined && String(v).trim() !== "" && Math.abs(Number(v) - num(l.proposed_price)) > 0.0049; };
   useEffect(() => { let live = true; (async () => { const m = {}; for (const l of lines) { const x = await supabase.rpc("zq_repeat_lookup", { p_party: r.party_id, p_product: l.product_name, p_approval: l.approval_no, p_label: slipStock(l.slip?.label) != null ? null : (l.slip?.label || null), p_pack: l.pack_size || null }); m[l.id] = x.data || null; } if (live) setLooks(m); })(); return () => { live = false; }; }, [r.id]); // eslint-disable-line
   const cat = d.catalog || { approvals: [], formulas: [], packing: [] };
   const rows = useMemo(() => lines.map((l) => {
@@ -213,9 +219,11 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
   }), [lines, looks, d.lineCosts.rows, d.costs, d.history, d.requests.rows, d.prices.rows]); // eslint-disable-line
   const allWarn = rows.flatMap((x) => x.warn.map((w) => `Line ${x.l.line_no}: ${w}`));
   const approve = async () => {
+    for (const x of rows) { const v = rv[x.l.id]; if (v !== undefined && String(v).trim() !== "" && !(Number(v) > 0)) return toast(`Line ${x.l.line_no}: the revised rate must be a number above zero.`, "err"); }
+    const anyChanged = rows.some((x) => changed(x.l)); if (anyChanged && why.trim().length < 3) return toast("Please write the reason for the revised rate.", "err");
     if (allWarn.length && note.trim().length < 3) return toast("There are warnings. Please type a short reason for approving anyway.", "err");
-    if (!(await ask({ title: "Approve at the last rate?", body: `${r.customer_name}: ${rows.length} product(s) at the earlier approved rate${allWarn.length ? `, with ${allWarn.length} warning(s)` : ""}. The quote gets its number now.`, okText: "Approve" }))) return;
-    setBusy(true); const res = await rpc("zq_approve_repeat", { p_request: r.id, p_valid_days: Number(valid) || 15, p_note: note.trim() || null, p_checks: { warnings: allWarn, lines: rows.map((x) => ({ line: x.l.line_no, approval: x.l.approval_no, formula: x.formula, rate: x.l.proposed_price, from: x.src.quote_no, product: x.l.product_name, cost: x.cost, earlier: x.earlier })) } }); setBusy(false);
+    if (!(await ask({ title: "Approve at the last rate?", body: `${r.customer_name}: ${rows.length} product(s) at ${anyChanged ? "a revised rate" : "the earlier approved rate"}${allWarn.length ? `, with ${allWarn.length} warning(s)` : ""}. The quote gets its number now.`, okText: "Approve" }))) return;
+    setBusy(true); const res = await rpc("zq_approve_repeat", { p_request: r.id, p_valid_days: Number(valid) || 15, p_note: note.trim() || null, p_rates: Object.fromEntries(rows.filter((x) => changed(x.l)).map((x) => [x.l.id, Number(rv[x.l.id])])), p_rate_reason: anyChanged ? why.trim() : null, p_remarks: rem.trim() && !onQuote ? rem.trim() : null, p_quote_note: rem.trim() && onQuote ? rem.trim() : null, p_checks: { warnings: allWarn, lines: rows.map((x) => ({ line: x.l.line_no, approval: x.l.approval_no, formula: x.formula, rate: eff(x.l), revisedFrom: changed(x.l) ? num(x.l.proposed_price) : null, from: x.src.quote_no, product: x.l.product_name, cost: x.cost, earlier: x.earlier })) } }); setBusy(false);
     if (res.data) { toast(`Approved as ${res.data}`); d.reloadAll(); }
   };
   const giveBack = async () => { const why = window.prompt("Why is this request being returned?"); if (!why || !why.trim()) return; setBusy(true); const res = await rpc("zq_return_repeat", { p_request: r.id, p_reason: why.trim() }); setBusy(false); if (!res.error) { toast("Returned"); d.reloadAll(); } };
@@ -228,7 +236,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
         <tr style={{ background: "#f1f5f9", fontWeight: 600 }}><td style={cell}>Party</td><td style={cell}>Product</td><td style={cell}>Composition / comparative</td><td style={cell}>Pack size</td><td style={cell}>Order qty</td><td style={cell}>Rate</td><td style={cell}>Approval</td></tr>
         <tr><td style={cell}>{r.customer_name}{r.city ? `, ${r.city}` : ""}</td><td style={cell}>{l.product_name}</td><td style={cell}>{s.composition || l.description || "—"}</td>
           <td style={{ ...cell, background: packSizeDiff ? "#fef3c7" : undefined }}>{l.pack_size || "—"}</td><td style={cell}>{Number(l.qty).toLocaleString("en-IN")}</td>
-          <td style={{ ...cell, fontWeight: 700 }}>₹{money(l.proposed_price)}<div className="small-muted" style={{ fontWeight: 400 }}>{src.origin === "bom" ? `BOM sell price · ${src.formula_name || formula}` : `${src.quote_no} · ${dmy(src.date)}`}{src.origin === "zoho" ? " (Zoho)" : ""}</div></td>
+          <td style={{ ...cell, fontWeight: 700 }}>₹{money(l.proposed_price)}<div style={{ fontWeight: 400, marginTop: 4 }}><label className="small-muted">Revised rate ₹<input className="inp" autoComplete="off" inputMode="decimal" style={{ width: 90, marginLeft: 4 }} placeholder="optional" value={rv[l.id] ?? ""} onChange={(e) => setRv((x) => ({ ...x, [l.id]: e.target.value }))} /></label></div><div className="small-muted" style={{ fontWeight: 400 }}>{src.origin === "bom" ? `BOM sell price · ${src.formula_name || formula}` : `${src.quote_no} · ${dmy(src.date)}`}{src.origin === "zoho" ? " (Zoho)" : ""}</div></td>
           <td style={cell}>{l.approval_no || "—"}{ap && <div className="small-muted">{ap.cosmetic}{ap.products ? ` · ${ap.products}` : ""}</div>}</td></tr>
         <tr style={{ background: "#f1f5f9", fontWeight: 600 }}><td style={cell} colSpan={2}>Bottle / tube</td><td style={cell} colSpan={2}>Label / PM status</td><td style={cell} colSpan={3}>Special instructions</td></tr>
         <tr><td style={{ ...cell, background: packDiff ? "#fef3c7" : undefined }} colSpan={2}>On the slip: {s.bottle || "—"}<div className="small-muted">Usual for this party and approval: {usual || "not on file"}</div></td>
@@ -237,11 +245,14 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
       <div style={{ fontSize: 12.5, margin: "6px 0", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "6px 10px" }}>
         <b>Owner check</b> · formula {formula || "—"} · {ok.join(" · ") || "no confirmations"}
         {cost?.bomOnly ? <div>Rate is the BOM sell price. Raw material + processing + wastage today: <b>₹{money(cost.nowMaking)}</b> (packing not included); margin over that: <b>{cost.mNow}%</b>.</div> : cost ? <div>Raw material + processing + wastage: <b>₹{money(cost.nowMaking)}</b> today against ₹{money(cost.thenMaking)} at the last quote ({cost.move > 0 ? "+" : ""}{cost.move}%). Packing and misc as then: ₹{money(cost.extra)}. Margin at this rate: <b>{cost.mNow}%</b> now, {cost.mThen}% then.</div> : <div className="small-muted">Cost comparison not available.</div>}
-        <CostBox cost={cost} earlier={earlier} rate={l.proposed_price} src={src} />
+        <CostBox cost={cost} earlier={earlier} rate={eff(l)} revisedFrom={changed(l) ? num(l.proposed_price) : null} src={src} />
         {warn.map((w, i) => <div key={i} style={{ color: "#b45309", fontWeight: 600 }}>⚠ {w}</div>)}
       </div>
     </div>)}
     {r.remarks && <p style={{ fontSize: 13 }}><b>Remarks:</b> {r.remarks}</p>}
+    {rows.some((x) => changed(x.l)) && <Field label="Reason for the revised rate (kept in the record)"><input className="inp" autoComplete="off" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="for example: raw material cost has gone up" /></Field>}
+    <Field label="Remarks (optional)"><textarea className="inp" rows={2} value={rem} onChange={(e) => setRem(e.target.value)} placeholder="Added to the quote's remarks under your name" /></Field>
+    {rem.trim() && <label style={{ fontSize: 13, display: "block", marginBottom: 6 }}><input type="checkbox" checked={onQuote} onChange={(e) => setOnQuote(e.target.checked)} /> Also show this on the printed quote (as the note) instead of keeping it internal</label>}
     {allWarn.length > 0 && <Field label="Why approve despite the warnings? (kept in the record)"><input className="inp" autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button className="btn-primary" disabled={busy || r.created_by === d.me.id} onClick={approve}>Approve at this rate</button><button className="btn-ghost" disabled={busy} onClick={giveBack}>Return with a reason</button></div>
     {r.created_by === d.me.id && <div className="small-muted">You asked for this, so another approver must approve it.</div>}
