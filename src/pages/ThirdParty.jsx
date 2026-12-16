@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { useData } from "../lib/data";
+import { useData, run, toast } from "../lib/data";
+import { supabase } from "../supabase";
 import { todayISO } from "../lib/dates";
-import { dashboardOf, isAwaitingDispatch } from "../lib/tpOrders";
+import { dashboardOf, isAwaitingDispatch, isOpen } from "../lib/tpOrders";
 import { Dashboard, Orders } from "./TpOrders";
 import TpWaInbox, { useWaMessages } from "../components/TpWaInbox";
 import { Parties, Products, Commercials, Approvals, EqProducts, VeliteProducts, PackingMaterials } from "./TpMasters";
@@ -9,10 +10,52 @@ import Analytics from "./TpAnalytics";
 import TpBom from "./TpBom";
 import { ReadinessProvider } from "../lib/readiness";
 
+// Packing go-ahead: the packing incharge answers, per open order, whether the packing material is ready. The database function stamps name and time and changes nothing else.
+function PackGoAhead() {
+  const { tpoOrders, tpoPacking } = useData();
+  const [filter, setFilter] = useState("todo"); const [q, setQ] = useState(""); const [busy, setBusy] = useState("");
+  const lines = {}; tpoPacking.rows.forEach((l) => { (lines[l.order_id] ||= []).push(l); });
+  const all = tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o));
+  const list = all.filter((o) => (filter === "all" || (filter === "todo" ? !o.pack_go_status : o.pack_go_status === filter))
+    && (!q.trim() || [o.company_name, o.brand_name, o.pack_size].join(" ").toLowerCase().includes(q.trim().toLowerCase())));
+  const n = (k) => all.filter((o) => (k === "todo" ? !o.pack_go_status : o.pack_go_status === k)).length;
+  const give = async (o, status) => {
+    let note = null;
+    if (status === "hold") { note = window.prompt("Why is it on hold? (for example: cartons short, label not received)"); if (note == null) return; if (!note.trim()) { toast("Write the reason for the hold", "err"); return; } }
+    setBusy(o.id);
+    const r = await run(supabase.rpc("tpo_pack_goahead", { p_order: o.id, p_status: status, p_note: note }), status === "go" ? "Go-ahead given" : "Put on hold");
+    setBusy(""); if (r.ok) tpoOrders.reload();
+  };
+  const fmt = (v) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) : "");
+  return (
+    <div className="pg-go">
+      <div className="qc-filters" style={{ marginBottom: 10 }}>
+        <div className="seg">{[["todo", "Waiting for you"], ["go", "Go ahead"], ["hold", "On hold"], ["all", "All open"]].map(([k, l]) => <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l} <span className="fcount">{k === "all" ? all.length : n(k)}</span></button>)}</div>
+        <input className="inp inp-filter" style={{ flex: 1, minWidth: 180 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 Search party, product…" />
+      </div>
+      {list.length === 0 ? <div className="small-muted">No orders here.</div> : list.map((o) => (
+        <div key={o.id} className="pg-card">
+          <div className="pg-head">
+            <div><b>{o.company_name}</b> · {o.brand_name}{o.pack_size ? ` · ${o.pack_size}` : ""}<small className="small-muted"> · qty {o.order_qty ?? o.qty ?? "—"}{o.expected_dispatch_date ? ` · dispatch ${o.expected_dispatch_date}` : ""}</small></div>
+            <div className="pg-act">
+              {o.pack_go_status && <span className={"pg-state " + o.pack_go_status}>{o.pack_go_status === "go" ? "Go ahead" : "On hold"}<small> {o.pack_go_by_name} · {fmt(o.pack_go_at)}</small></span>}
+              <button className="btn-primary sm" disabled={busy === o.id || o.pack_go_status === "go"} onClick={() => give(o, "go")}>✅ Go ahead</button>
+              <button className="btn-ghost sm" disabled={busy === o.id} onClick={() => give(o, "hold")}>⏸ Hold</button>
+            </div>
+          </div>
+          {o.pack_go_status === "hold" && o.pack_go_note && <div className="pg-note">Reason: {o.pack_go_note}</div>}
+          <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Packing item</th><th>Needed</th><th>Available</th><th>Status</th><th>Expected</th></tr></thead>
+            <tbody>{(lines[o.id] || []).length === 0 ? <tr><td colSpan={5} className="small-muted">No packing lines entered for this order.</td></tr>
+              : lines[o.id].map((l) => <tr key={l.id}><td>{l.item_type}{l.by_party ? <small className="small-muted"> · by the party</small> : null}</td><td>{l.required_qty ?? "—"}</td><td>{l.available_qty ?? "—"}</td><td>{l.availability_status || "—"}</td><td>{l.expected_date || "—"}</td></tr>)}</tbody></table></div>
+        </div>))}
+    </div>
+  );
+}
+
 // Read-only planning view for the people an owner ticked in Admin: only the reports they need, nothing else of the Third-Party module
 export function TpoViewer() {
   const { tpoViews, tpoOrders } = useData();
-  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"]].filter((t) => tpoViews.includes(t[0]));
+  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"], ["goahead", "✅", "Packing go-ahead", "For each open order: is the packing material ready? Give the go-ahead or put it on hold."]].filter((t) => tpoViews.includes(t[0]));
   const [view, setView] = useState(TABS[0]?.[0]);
   const cur = TABS.find((t) => t[0] === view) || TABS[0];
   if (!cur) return null;
@@ -25,7 +68,7 @@ export function TpoViewer() {
       </aside>
       <div className="nx-main">
         <div className="nx-top"><div><h2>{cur[2]}</h2><p>{cur[3]}</p></div></div>
-        {tpoOrders.loading ? <div className="loading">Loading…</div> : cur[0] === "needs" ? <TpBom readOnly /> : <PackingMaterials readOnly />}
+        {tpoOrders.loading ? <div className="loading">Loading…</div> : cur[0] === "needs" ? <TpBom readOnly /> : cur[0] === "goahead" ? <PackGoAhead /> : <PackingMaterials readOnly />}
       </div>
     </div>
   );
