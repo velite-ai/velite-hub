@@ -21,7 +21,6 @@ export function CancelledRequests({ d }) {
   if (d.requests.loading) return <div className="loading">Loading…</div>;
   const cur = d.requests.rows.find((r) => r.id === open);
   return <>
-    <h2 style={{ marginTop: 0 }}>Cancelled requests</h2>
     <div className="small-muted" style={{ marginBottom: 8 }}>Nothing here is deleted. {d.isApprover ? "An approver can reopen a request to bring it back." : "An approver can reopen a request if it is needed again."}</div>
     <div style={{ marginBottom: 10, maxWidth: 360 }}><SearchBox value={q} onChange={setQ} placeholder="Quote number, customer or product…" /></div>
     {!rows.length ? <Empty>No cancelled requests.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Quote</th><th>Asked on</th><th>Customer</th><th>Products</th><th>Asked by</th><th>Cancelled</th><th>Reason</th>{d.isApprover && <th />}</tr></thead><tbody>
