@@ -140,11 +140,11 @@ export function RepeatQuote({ d, onDone, prefill }) {
 // Earlier prices of this product: Zoho history and the quotes made in the Hub (this request left out), to this party and to others
 function earlierOf(d, r, l) {
   const zohoIds = [r.contact_id, ...(d.contacts || []).filter((c) => r.party_id && c.party_id === r.party_id).map((c) => c.zoho_id)].filter(Boolean);
-  const z = earlierPrices(d.history || [], l.product_name, zohoIds);
+  const z = earlierPrices(d.history || [], l.product_name, zohoIds, l.pack_size);
   const key = String(l.product_name || "").trim().toLowerCase();
   const priceOf = Object.fromEntries((d.prices?.rows || []).map((p) => [p.line_id, p.price]));
   const reqOf = Object.fromEntries((d.requests?.rows || []).map((q) => [q.id, q]));
-  const hub = (d.lines?.rows || []).filter((x) => x.id !== l.id && x.request_id !== r.id && String(x.product_name || "").trim().toLowerCase() === key && num(priceOf[x.id]) > 0 && ["approved", "sent", "accepted"].includes(reqOf[x.request_id]?.status))
+  const hub = (d.lines?.rows || []).filter((x) => x.id !== l.id && x.request_id !== r.id && String(x.product_name || "").trim().toLowerCase() === key && (!packKey(l.pack_size) || !packKey(x.pack_size) || packKey(x.pack_size) === packKey(l.pack_size)) && num(priceOf[x.id]) > 0 && ["approved", "sent", "accepted"].includes(reqOf[x.request_id]?.status))
     .map((x) => { const q = reqOf[x.request_id]; return { no: q.quote_no, date: String(q.approved_at || q.created_at || "").slice(0, 10), price: num(priceOf[x.id]), qty: num(x.qty), mine: !!r.party_id && q.party_id === r.party_id }; });
   const keep = (a) => ({ no: a.no, date: a.date, price: a.price, qty: a.qty });
   const mine = [...z.mine.map(keep), ...hub.filter((x) => x.mine).map(keep)].sort((a, b) => String(b.date).localeCompare(String(a.date))).slice(0, 4);

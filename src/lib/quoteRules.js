@@ -52,15 +52,20 @@ export function quoteBuild(lc, marginPct, misc, includePrinted) {
 }
 
 // Earlier quotes (Zoho history, 816 of them) for a product: to this customer, and to everyone.
-export function earlierPrices(history, name, zohoIds) {
+// Pack size matters: a 75ml price is not a 150ml price. With a pack given, only the same size counts in mine/all; other sizes are listed apart in `other`.
+export function earlierPrices(history, name, zohoIds, pack) {
   const key = String(name || "").trim().toLowerCase(); if (!key) return { mine: [], all: [] };
   const same = (n) => { const x = String(n || "").trim().toLowerCase(); return x === key || (x.length >= 6 && key.length >= 6 && (x.includes(key) || key.includes(x))); };
-  const hit = history.filter((h) => same(h.item_name) && num(h.price) > 0);
-  const row = (h) => ({ no: h.quote_number, date: h.quote_date, price: num(h.price), qty: num(h.qty), who: h.customer_name });
+  const want = packKey(pack);
+  const named = history.filter((h) => same(h.item_name) && num(h.price) > 0);
+  const sameSize = (h) => !want || !packKey(h.pack_size) || packKey(h.pack_size) === want;
+  const hit = named.filter(sameSize);
+  const row = (h) => ({ no: h.quote_number, date: h.quote_date, price: num(h.price), qty: num(h.qty), who: h.customer_name, pack: h.pack_size });
   const sort = (a, b) => String(b.date).localeCompare(String(a.date));
   const all = hit.map(row).sort(sort);
   const mine = all.filter((x) => hit.find((h) => h.quote_number === x.no && zohoIds.includes(h.zoho_customer_id)));
-  return { mine, all };
+  const other = want ? named.filter((h) => !sameSize(h)).map(row).sort(sort) : [];
+  return { mine, all, other };
 }
 
 // The terms printed on a quote: chosen terms in order, numbered from 1. Printed-packaging variants are one-or-the-other.

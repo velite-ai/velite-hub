@@ -202,7 +202,7 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
   };
   const remember = async (id) => { const key = draft.pick?.[id]; if (!key) return; const { error } = await supabase.rpc("zq_link_packing", { p_bom_pm: id, p_key: key }); if (error) toast("Could not remember: " + error.message); else { toast("Remembered for later quotes"); d.reloadAll(); } };
   const zohoIds = useMemo(() => [r.contact_id, ...d.contacts.filter((c) => r.party_id && c.party_id === r.party_id).map((c) => c.zoho_id)].filter(Boolean), [r, d.contacts]);
-  const ep = useMemo(() => pricing ? earlierPrices(d.history, l.product_name, zohoIds) : { mine: [], all: [] }, [pricing, d.history, l.product_name, zohoIds]);
+  const ep = useMemo(() => pricing ? earlierPrices(d.history, l.product_name, zohoIds, l.pack_size) : { mine: [], all: [], other: [] }, [pricing, d.history, l.product_name, zohoIds, l.pack_size]);
   const misc = draft.misc || [];
   const qb = pricing ? quoteBuild(lc, draft.pct, misc, printed) : null;
   const cost = qb ? Math.round(qb.costBefore * 100) / 100 : null; // cost before margin: stored with the approval for the insights
@@ -272,10 +272,11 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
       </div>
       <div>
         <b style={{ fontSize: 13 }}>Earlier prices for “{l.product_name}”</b>
-        {!ep.all.length ? <div className="small-muted">No earlier quote found for this name.</div> : <div style={{ fontSize: 12.5 }}>
+        {!ep.all.length ? <div className="small-muted">No earlier quote found for this name{l.pack_size ? ` in ${l.pack_size}` : ""}.</div> : <div style={{ fontSize: 12.5 }}>
           <div><u>To this customer</u>: {ep.mine.length ? ep.mine.slice(0, 4).map((x) => `${money(x.price)} (${dmy(x.date)})`).join(", ") : "none"}</div>
           <div><u>To others</u>: {ep.all.slice(0, 6).map((x) => `${money(x.price)}${x.qty ? ` ×${x.qty.toLocaleString("en-IN")}` : ""} (${dmy(x.date)})`).join(", ")}</div>
-          <div className="small-muted">{ep.all.length} earlier quotes · lowest {money(Math.min(...ep.all.map((x) => x.price)))} · highest {money(Math.max(...ep.all.map((x) => x.price)))}</div></div>}
+          <div className="small-muted">{ep.all.length} earlier quotes · lowest {money(Math.min(...ep.all.map((x) => x.price)))} · highest {money(Math.max(...ep.all.map((x) => x.price)))}{l.pack_size ? ` (${l.pack_size} only)` : ""}</div></div>}
+        {ep.other?.length > 0 && <div className="small-muted" style={{ fontSize: 12 }}>Other sizes, not comparable: {ep.other.slice(0, 4).map((x) => `${money(x.price)} for ${x.pack || "?"} (${dmy(x.date)})`).join(", ")}</div>}
         {sell?.price > 0 && <div style={{ marginTop: 8, fontSize: 13, background: "#f1f5f9", borderRadius: 6, padding: "6px 8px" }}>BOM sell price: <b>{money(sell.price)}</b>{sell.date ? <small className="small-muted"> (set {dmy(sell.date)})</small> : ""}{sell.mrp > 0 ? <small className="small-muted"> · MRP {money(sell.mrp)}</small> : ""}
           {qb ? <div className="small-muted" style={{ fontSize: 12.5 }}>Total above is {qb.total > 0 ? `${(((qb.total - sell.price) / sell.price) * 100).toFixed(1)}% ${qb.total >= sell.price ? "above" : "below"}` : "—"} the BOM sell price{entered > 0 ? ` · your final price is ${(((entered - sell.price) / sell.price) * 100).toFixed(1)}% ${entered >= sell.price ? "above" : "below"} it` : ""}</div> : null}</div>}
         <div style={{ marginTop: 10, border: "2px solid #2563eb", borderRadius: 8, padding: "8px 10px" }}><label><b>4. Final price to quote, per piece (INR)</b><br /><input className="inp" autoComplete="off" style={{ width: 140, fontSize: 16 }} type="number" step="0.01" min="0" placeholder="type the price" value={draft.price ?? ""} onChange={(e) => setDraft({ price: e.target.value, cost })} /></label>
