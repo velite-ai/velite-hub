@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
 import { STATUS, isPrinted, lineCost, quoteBuild, packKey, rateOutliers, buildSnapshot, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
-import { RepeatCard } from "./QuoteRepeat";
+import { RepeatCard, RepeatKept } from "./QuoteRepeat";
 import { downloadQuotePdf, buildQuotePdf } from "../lib/quotePdf";
 
 const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
@@ -94,6 +94,7 @@ function Detail({ d, r, lines, onClose }) {
     <div style={{ fontSize: 14, marginBottom: 8 }}>{[r.contact_person, r.company_line, r.city, r.state, r.country].filter(Boolean).join(" · ")}{r.email ? ` · ${r.email}` : ""}{r.phone ? ` · ${r.phone}` : ""}</div>
     {repeatApprove && <><RepeatCard d={d} r={r} lines={lines} busy={busy} setBusy={setBusy} valid={valid} /><label style={{ fontSize: 13 }}>Valid for <input className="inp" autoComplete="off" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label></>}
     {!repeatApprove && lines.map((l) => <LineCard key={l.id} d={d} r={r} l={l} pricing={pricing} price={prices[l.id]} draft={draft[l.id] || {}} setDraft={(v) => setDraft((x) => ({ ...x, [l.id]: { ...x[l.id], ...v } }))} printed={printed} />)}
+    {d.isApprover && r.kind === "repeat" && r.status !== "requested" && <RepeatKept d={d} r={r} />}
     {r.note_text && <p style={{ whiteSpace: "pre-wrap", fontSize: 13 }}><b>Note on the quote:</b> {r.note_text}</p>}
     {r.remarks && <p style={{ fontSize: 13 }}><b>Internal remarks:</b> {r.remarks}</p>}
     <details style={{ marginBottom: 8 }}><summary>Terms on this quote ({(r.terms || []).length})</summary><ol style={{ fontSize: 12.5 }}>{(r.terms || []).map((t, i) => <li key={i}>{t}</li>)}</ol></details>
