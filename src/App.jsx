@@ -84,6 +84,7 @@ function Bell({ alerts, go }) {
     if (n.entity_type === "report") window.location.hash = "daily";
     if (n.entity_type === "holiday") window.location.hash = "myday";
     if (n.entity_type === "quote") window.location.hash = "quotes";
+    if (n.entity_type === "tpo") window.location.hash = "tpo";
   };
   const icon = { holiday: "🎉", assigned: "📌", helper: "🤝", moved: "↪️", status: "🔄", done: "✅", comment: "💬", due: "⏰", overdue: "🔴", escalated: "⬆️", material: "📦", goal: "🧭", qc: "🧪", report_due: "📝", quote_followup: "📑", report_missed: "⏰", report_thanks: "🌟", thanks: "👏" };
   const n = unread.length + alerts;
