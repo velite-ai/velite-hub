@@ -117,7 +117,7 @@ function Detail({ d, r, lines, onClose }) {
   };
   return <Modal wide xl title={`${r.quote_no || "Quote request"} · ${r.customer_name}`} onClose={onClose} actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
     {dialog}
-    <div className="small-muted" style={{ marginBottom: 8 }}>{STATUS[r.status]?.[0]} · asked by {r.created_by_name} on {dmy(r.created_at)} · {company?.name || "No company chosen"}{r.approved_by ? ` · approved by ${r.approved_by}` : ""}</div>
+    <div className="small-muted" style={{ marginBottom: 8 }}>{STATUS[r.status]?.[0]} · asked by {r.created_by_name} on {dmy(r.created_at)} · {company?.name || "No company chosen"}{r.approved_by ? ` · approved by ${r.approved_by}` : ""}{d.isApprover && r.status === "requested" && <> · <button type="button" className="btn-ghost sm" onClick={d.refreshBom}>↻ Refresh BOM data</button></>}</div>
     <div style={{ fontSize: 14, marginBottom: 8 }}>{[r.contact_person, r.company_line, r.city, r.state, r.country].filter(Boolean).join(" · ")}{r.email ? ` · ${r.email}` : ""}{r.phone ? ` · ${r.phone}` : ""}</div>
     {repeatApprove && <><RepeatCard d={d} r={r} lines={lines} busy={busy} setBusy={setBusy} valid={valid} /><label style={{ fontSize: 13 }}>Valid for <input className="inp" autoComplete="off" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label></>}
     {!repeatApprove && lines.map((l) => <LineCard key={l.id} d={d} r={r} l={l} pricing={pricing} price={prices[l.id]} draft={draft[l.id] || {}} setDraft={(v) => setDraft((x) => ({ ...x, [l.id]: { ...x[l.id], ...v } }))} printed={printed} />)}
