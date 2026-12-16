@@ -17,13 +17,14 @@ const slipStock = (t) => { const m = String(t || "").match(/^\s*(?:labels?\s*)?[
 // BOM first: the products and rates come live from the BOM formulas of the brands linked to the party. The party master gives only the party's details;
 // anything corrected here is written back to the master (contact fields only) and logged, so the master improves with use.
 export function RepeatQuote({ d, onDone }) {
-  const empty = () => ({ product_name: "", approval_no: "", formula: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null });
+  const empty = () => ({ product_name: "", approval_no: "", formula: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null, order: null });
   const [parties, setParties] = useState([]); const [pq, setPq] = useState(""); const [party, setParty] = useState(null); const [card, setCard] = useState(null);
   const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", contact_person: "", city: "", state: "", email: "", phone: "", address: "", remarks: "" });
-  const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false); const [prods, setProds] = useState(null); const [stateNote, setStateNote] = useState("");
+  const [orders, setOrders] = useState([]); const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false); const [prods, setProds] = useState(null); const [stateNote, setStateNote] = useState("");
   useEffect(() => { supabase.rpc("zq_parties").then(({ data }) => setParties((data || []).filter((p) => p.is_active))); }, []);
   useEffect(() => {
-    setProds(null); setCard(null); if (!party) return; let live = true;
+    setProds(null); setCard(null); setOrders([]); if (!party) return; let live = true;
+    supabase.rpc("zq_party_orders", { p_party: party.id }).then(({ data }) => { if (live) setOrders(data || []); });
     supabase.rpc("zq_party_bom_products", { p_party: party.id }).then(({ data }) => { if (live) setProds(data || []); });
     supabase.rpc("zq_party_card", { p_party: party.id }).then(({ data }) => { if (!live || !data) return; setCard(data);
       setF((x) => ({ ...x, contact_person: data.contact_person || "", city: data.city || "", state: data.state || "", email: data.email || "", phone: String(data.phone || "").replace(/^'/, ""), address: data.address || "" })); });
@@ -50,6 +51,17 @@ export function RepeatQuote({ d, onDone }) {
     const v = { product_name: x.name, approval_no: x.approval_no || "", pack_size: x.pack_size || "", formula: x.code, look: null };
     setLine(i, v); await lookWith(i, { ...lines[i], ...v });
   };
+  // Fill a line from one of this party's Third-Party orders (the order's price per piece becomes "Rate written on the slip"). The person chooses the order; nothing is matched by guesswork.
+  const pickOrder = async (i, id) => {
+    const o = orders.find((x) => x.id === id); if (!o) return;
+    const cur = lines[i], nm = (t) => String(t || "").trim().toLowerCase();
+    const bom = (prods || []).find((x) => x.ready && nm(x.name) === nm(o.brand_name) && (!o.pack_size || !x.pack_size || packKey(x.pack_size) === packKey(o.pack_size)));
+    const v = { pack_size: o.pack_size || cur.pack_size, qty: o.qty ? String(o.qty) : cur.qty, slip_rate: String(o.price), composition: o.composition || cur.composition, instruction: o.instruction || cur.instruction,
+      approval_no: bom?.approval_no || o.approval_no || cur.approval_no, product_name: bom?.name || cur.product_name || o.brand_name || "", formula: bom?.code || cur.formula, look: null,
+      order: { id: o.id, date: o.order_date, price: Number(o.price), qty: o.qty, brand: o.brand_name, pack: o.pack_size } };
+    setLine(i, v);
+    if (bom) { if (!party) return; await lookWith(i, { ...cur, ...v }); } else toast("Order filled in. Choose the matching BOM product above, then press “Find the BOM rate”.");
+  };
   const save = async () => {
     if (!party) return toast("Choose the party.", "err");
     for (const [i, l] of lines.entries()) { if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err"); if (!l.look) return toast(`Line ${i + 1}: press “Find the BOM rate” first.`, "err"); if (!l.look.source) return toast(`Line ${i + 1}: ${l.look.bom?.message || "no BOM rate"}`, "err"); }
@@ -58,7 +70,7 @@ export function RepeatQuote({ d, onDone }) {
       party_update: { contact_person: f.contact_person, city: f.city, state: f.state, email: f.email, phone: f.phone, address: f.address },
       include_printed: false, terms: termsFor(terms, false, terms.filter((t) => t.default_on).map((t) => t.id)) };
     const res = await rpc("zq_apply_repeat", { p_head: head, p_lines: lines.map((l) => ({ product_name: l.product_name.trim(), approval_no: l.approval_no.trim() || null, pack_size: l.pack_size || null, qty: num(l.qty), description: l.composition || null,
-      formula_code: l.formula || null, slip: { slip_rate: l.slip_rate || null, composition: l.composition || null, bottle: l.bottle || null, label: l.label || null, instruction: l.instruction || null } })) });
+      formula_code: l.formula || null, slip: { order: l.order || null, slip_rate: l.slip_rate || null, composition: l.composition || null, bottle: l.bottle || null, label: l.label || null, instruction: l.instruction || null } })) });
     setBusy(false); if (res.error) return;
     toast("Sent to the owners for approval"); d.reloadAll(); onDone();
   };
@@ -91,6 +103,9 @@ export function RepeatQuote({ d, onDone }) {
         {party && <Field label={`Pick from the BOM products of ${party.name}`} wide><select className="inp" value="" onChange={(e) => pick(i, e.target.value)}><option value="">{prods === null ? "Loading…" : ready.length ? "Choose a product to fill everything…" : "No product ready to quote"}</option>
           {ready.map((o) => <option key={o.k} value={o.k}>{o.x.name}{o.x.pack_size ? ` · ${o.x.pack_size}` : ""} · {o.x.approval_no} · ₹{money(o.x.rate)}</option>)}
           {notReady.length > 0 && <optgroup label="Cannot be quoted yet: fix the BOM">{notReady.map((x) => <option key={x.code} value="" disabled>{x.full_name} — {x.why}</option>)}</optgroup>}</select></Field>}
+        {party && orders.length > 0 && <Field label={`Or pull from an order of ${party.name} (rate comes from the order)`} wide><select className="inp" value="" onChange={(e) => pickOrder(i, e.target.value)}><option value="">Choose an order…</option>
+          {orders.map((o) => <option key={o.id} value={o.id}>{o.order_date ? dmy(o.order_date) : "no date"} · {o.brand_name}{o.pack_size ? ` · ${o.pack_size}` : ""} · {o.qty ? Number(o.qty).toLocaleString("en-IN") + " pcs" : "qty ?"} · ₹{money(o.price)}{o.closed ? " (closed)" : ""}</option>)}</select></Field>}
+        {l.order && <div className="small-muted" style={{ gridColumn: "1 / -1", color: "#0f766e" }}>✔ Rate ₹{money(l.order.price)} and quantity taken from the order of {l.order.date ? dmy(l.order.date) : "—"} ({l.order.brand}). <button type="button" className="btn-ghost sm" onClick={() => setLine(i, { order: null })}>remove link</button></div>}
         <Field label="Product name *"><input className="inp" autoComplete="off" value={l.product_name} onChange={(e) => setLine(i, { product_name: e.target.value, look: null })} /></Field>
         <Field label="Composition / comparative product"><input className="inp" autoComplete="off" value={l.composition} onChange={(e) => setLine(i, { composition: e.target.value })} /></Field>
         <Field label="Approval number"><input className="inp" autoComplete="off" value={l.approval_no} onChange={(e) => setLine(i, { approval_no: e.target.value, look: null })} /></Field>
@@ -183,6 +198,8 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
   const eff = (l) => { const v = rv[l.id]; return v !== undefined && String(v).trim() !== "" ? Number(v) : num(l.proposed_price); };
   const changed = (l) => { const v = rv[l.id]; return v !== undefined && String(v).trim() !== "" && Math.abs(Number(v) - num(l.proposed_price)) > 0.0049; };
   useEffect(() => { let live = true; (async () => { const m = {}; for (const l of lines) { const x = await supabase.rpc("zq_repeat_lookup", { p_party: r.party_id, p_product: l.product_name, p_approval: l.approval_no, p_label: slipStock(l.slip?.label) != null ? null : (l.slip?.label || null), p_pack: l.pack_size || null }); m[l.id] = x.data || null; } if (live) setLooks(m); })(); return () => { live = false; }; }, [r.id]); // eslint-disable-line
+  const [orderNow, setOrderNow] = useState({});
+  useEffect(() => { const ids = lines.map((l) => l.slip?.order?.id).filter(Boolean); if (!ids.length) return; let live = true; supabase.rpc("zq_orders_price", { p_ids: ids }).then(({ data }) => { if (live) setOrderNow(Object.fromEntries((data || []).map((x) => [x.id, x]))); }); return () => { live = false; }; }, [lines]);
   const cat = d.catalog || { approvals: [], formulas: [], packing: [] };
   const rows = useMemo(() => lines.map((l) => {
     const s = l.slip || {}, src = l.source || {}, lk = looks[l.id], warn = [], ok = [];
@@ -246,6 +263,9 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
         <b>Owner check</b> · formula {formula || "—"} · {ok.join(" · ") || "no confirmations"}
         {cost?.bomOnly ? <div>Rate is the BOM sell price. Raw material + processing + wastage today: <b>₹{money(cost.nowMaking)}</b> (packing not included); margin over that: <b>{cost.mNow}%</b>.</div> : cost ? <div>Raw material + processing + wastage: <b>₹{money(cost.nowMaking)}</b> today against ₹{money(cost.thenMaking)} at the last quote ({cost.move > 0 ? "+" : ""}{cost.move}%). Packing and misc as then: ₹{money(cost.extra)}. Margin at this rate: <b>{cost.mNow}%</b> now, {cost.mThen}% then.</div> : <div className="small-muted">Cost comparison not available.</div>}
         <CostBox cost={cost} earlier={earlier} rate={eff(l)} revisedFrom={changed(l) ? num(l.proposed_price) : null} src={src} />
+        {s.order && (() => { const op = num(s.order.price), now = orderNow[s.order.id], bom = num(l.proposed_price), diff = bom > 0 ? Math.round(((op - bom) / bom) * 1000) / 10 : null;
+          return <div style={{ marginTop: 4 }}><b>Party order rate</b> ₹{money(op)} <span className="small-muted">(Third-Party order of {s.order.date ? dmy(s.order.date) : "—"}, {s.order.brand}{s.order.qty ? `, ${Number(s.order.qty).toLocaleString("en-IN")} pcs` : ""})</span> · BOM rate ₹{money(bom)}{diff != null && <b style={{ color: Math.abs(diff) > 0.05 ? "#b45309" : "#0f766e" }}> · {diff > 0 ? "+" : ""}{diff}%</b>}
+            {now && (now.deleted ? <div style={{ color: "#b45309", fontWeight: 600 }}>⚠ That order has since been removed.</div> : num(now.price) > 0 && Math.abs(num(now.price) - op) > 0.005 ? <div style={{ color: "#b45309", fontWeight: 600 }}>⚠ The price on the order was changed after this request: now ₹{money(now.price)}.</div> : null)}</div>; })()}
         {warn.map((w, i) => <div key={i} style={{ color: "#b45309", fontWeight: 600 }}>⚠ {w}</div>)}
       </div>
     </div>)}
