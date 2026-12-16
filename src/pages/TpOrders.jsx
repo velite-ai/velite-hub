@@ -317,6 +317,25 @@ function YesNo({ label, value, onChange }) {
   );
 }
 
+// Quote box inside the order window: request a repeat quote from this order (the order is saved first, then Repeat quote opens filled in).
+function OrderQuoteBox({ row, f, busy, onRequest }) {
+  const [reqs, setReqs] = useState(null);
+  useEffect(() => { if (!row) return; let live = true; supabase.rpc("zq_order_quotes", { p_order: row.id }).then(({ data }) => { if (live) setReqs(data || []); }); return () => { live = false; }; }, [row]);
+  const price = Number(String(f.order_price || "").trim()), priceOk = /^[0-9]+(\.[0-9]+)?$/.test(String(f.order_price || "").trim()) && price > 0;
+  const live = (reqs || []).filter((r) => r.status !== "cancelled");
+  const open = (id) => { try { sessionStorage.setItem("zq_prefill", JSON.stringify({ open: id })); } catch { /* ignore */ } window.location.hash = "quotes"; };
+  let why = "";
+  if (!row) why = "Save the order to request a quote.";
+  else if (!f.party_id) why = "Choose the party from the Parties list first (a repeat quote needs a party that is already in the party master).";
+  else if (!priceOk) why = "Add the price per piece first.";
+  return <div style={{ border: "1px solid #c7d2fe", background: "#eef2ff", borderRadius: 8, padding: "8px 12px", margin: "10px 0", display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+    <b>Quote</b>
+    {live.length ? <span style={{ fontSize: 13 }}>{live.map((r) => <span key={r.request_id} style={{ marginRight: 10 }}>{r.quote_no || "Waiting for approval"} · {({ requested: "waiting for the owners", approved: "approved, to share", sent: "shared", accepted: "accepted", lost: "lost", expired: "expired" })[r.status] || r.status} <button type="button" className="btn-ghost sm" onClick={() => open(r.request_id)}>Open</button></span>)}</span>
+      : why ? <span className="small-muted">{why}</span>
+      : <><button type="button" className="btn-primary sm" disabled={busy} onClick={onRequest}>Save and request quote</button><span className="small-muted">Saves this order, then opens Repeat quote filled in from it. Nothing goes to the owners until you press send there.</span></>}
+  </div>;
+}
+
 function OrderForm({ row, onClose }) {
   const d = useData();
   const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials, tpoDealingHands } = d;
@@ -475,8 +494,9 @@ function OrderForm({ row, onClose }) {
   };
   const openDoc = async (path) => { const u = await proofUrl(path); if (u) window.open(u, "_blank", "noopener"); else toast("Could not open the file.", "err"); };
   const openProof = async () => { const u = await proofUrl(f.proof_path); if (u) window.open(u, "_blank", "noopener"); else toast("Could not open the file.", "err"); };
-  const save = async () => {
+  const save = async (opts) => {
     if (busy) return;
+    const thenQuote = opts && opts.quote === true;
     if (!f.company_name.trim()) { toast("Enter the party (company) name.", "err"); return; }
     if (!f.brand_name.trim()) { toast("Enter the brand.", "err"); return; }
     if (isDreamax && !f.mrp_option) { toast("Dreamax order: choose With MRP or Without MRP.", "err"); return; }
@@ -543,6 +563,7 @@ function OrderForm({ row, onClose }) {
       if (!w.ok) { setBusy(false); return; }
     }
     setBusy(false); if (!(isNew && more.some((m) => String(m.brand_name || "").trim()))) toast(isNew ? "Order saved" : "Saved"); tpoOrders.reload(); tpoPacking.reload(); onClose();
+    if (thenQuote) { try { sessionStorage.setItem("zq_prefill", JSON.stringify({ party_id: body.party_id, order_id: id })); } catch { /* ignore */ } window.location.hash = "quotes"; }
   };
   const remove = async () => {
     if (!(await ask({ title: "Remove this order?", body: `${row.company_name} · ${row.brand_name}. It disappears from the lists; an owner can bring it back from the database.`, okText: "Remove", danger: true }))) return;
@@ -616,6 +637,7 @@ function OrderForm({ row, onClose }) {
         <Field label="Batch status" hint="Moving past Under Designing needs quantity and price. Production Done moves the order to Awaiting dispatch. Order Closed needs the dispatch details at the bottom."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
       </div>
       {isNew && <MoreProducts f={f} more={more} setMore={setMore} products={products} partyProducts={partyProducts} />}
+      {d.canQuotes && <OrderQuoteBox row={row} f={f} busy={busy} onRequest={() => save({ quote: true })} />}
       <h4 className="tp-h">Advance payment</h4>
       <div className="form-grid">
         <Field label="Advance"><div className="nx-chips" style={{ margin: 0 }}>{ADVANCE_STATES.map(([v, label, c]) => <button type="button" key={v} className={f.advance_state === v ? "on" : ""} style={{ "--c": c }} onClick={() => setF((x) => ({ ...x, advance_state: x.advance_state === v ? "" : v }))}>{label}</button>)}</div></Field>

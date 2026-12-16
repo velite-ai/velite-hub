@@ -11,7 +11,9 @@ import { RepeatQuote, RepeatHistory, BomGaps, BrandLinks } from "../components/Q
 export default function Quotes() {
   const { isOwner, me, canTpo, tpoParties, tpoOrders } = useData();
   const isApprover = isOwner || !!me.quotes_admin;
-  const [view, setView] = useState("requests");
+  const [view, setView] = useState("requests"); const [prefill, setPrefill] = useState(null);
+  // Arriving from a Third-Party order: open Repeat quote filled in from that order, or open the request already made for it.
+  useEffect(() => { try { const raw = sessionStorage.getItem("zq_prefill"); if (!raw) return; sessionStorage.removeItem("zq_prefill"); const p = JSON.parse(raw); if (p.open) { setFocusId(p.open); setView("requests"); } else if (p.order_id) { setPrefill(p); setView("repeat"); } } catch { /* ignore */ } }, []); // eslint-disable-line
   const requests = useTable("zq_requests", { order: "created_at", ascending: false });
   // The Zoho history (816 quotes, 1,379 lines) is large: it loads only when a screen needs it (its own screens, Insights, or pricing a waiting request).
   const waiting = requests.rows.filter((r) => r.status === "requested").length;
@@ -52,7 +54,7 @@ export default function Quotes() {
         <div className="nx-top"><div><h2>{NAV.find((n) => n[0] === view)?.[2]}</h2><p>{SUB[view]}</p></div></div>
         {view === "requests" ? <Requests d={d} focus={focusId} onFocused={() => setFocusId(null)} />
           : view === "new" ? <NewQuote d={d} onDone={() => setView("requests")} />
-          : view === "repeat" ? <RepeatQuote d={d} onDone={() => setView("requests")} />
+          : view === "repeat" ? <RepeatQuote d={d} prefill={prefill} onDone={() => { setPrefill(null); setView("requests"); }} />
           : view === "bomgaps" ? <BomGaps />
           : view === "brandlinks" ? <BrandLinks d={d} />
           : view === "repeathist" ? <RepeatHistory d={d} />
