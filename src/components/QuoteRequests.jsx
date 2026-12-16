@@ -4,6 +4,7 @@ import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
 import { STATUS, isPrinted, lineCost, quoteBuild, packKey, rateOutliers, buildSnapshot, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
 import { RepeatCard, RepeatKept } from "./QuoteRepeat";
+import { ProformaBox } from "./QuoteProforma";
 import { downloadQuotePdf, buildQuotePdf } from "../lib/quotePdf";
 
 const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
@@ -111,8 +112,9 @@ function Detail({ d, r, lines, onClose }) {
       {r.status === "approved" && <button className="btn-ghost" disabled={busy} onClick={() => status("sent")}>Mark as shared (sent another way)</button>}
       {["approved", "sent"].includes(r.status) && <><button className="btn-ghost" disabled={busy} onClick={() => status("accepted")}>Party accepted</button><button className="btn-ghost" disabled={busy} onClick={lost}>Lost</button><button className="btn-ghost" disabled={busy} onClick={() => status("expired")}>Expired</button></>}
     </div>}
+    <ProformaBox d={d} r={r} lines={lines} prices={prices} company={company} revised={events.some((e) => e.kind === "repeat_approved" && (Array.isArray(e.detail?.revised) ? e.detail.revised.length : e.detail?.revised && Object.keys(e.detail.revised).length))} />
     {mails.length > 0 && <div style={{ margin: "6px 0" }}>{mails.map((m) => <div key={m.id} className="small-muted" title={m.error || ""}>{m.status === "sent" ? "✔" : "✖"} {dmy(m.sent_at)} · {m.sent_by_name || "—"} · emailed to {m.to_addrs.join(", ")} · {(m.attachments || []).join(", ")}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
-    {mailOpen && <MailQuote followup={follow} r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent")} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
+    {mailOpen && <MailQuote followup={follow} r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent" && !(m.attachments || []).some((x) => /-PI-/.test(x)))} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
     {r.status === "accepted" && <ClientPanel d={d} r={r} lines={lines} done={done} busy={busy} />}
     {r.outcome_reason && <div className="small-muted">Reason: {r.outcome_reason}</div>}
     {r.status === "requested" && r.kind !== "repeat" && (r.created_by === d.me.id || d.isApprover) && <button className="btn-ghost sm" disabled={busy} style={{ marginRight: 8 }} onClick={() => setEditing(true)}>✏️ Edit this request</button>}
