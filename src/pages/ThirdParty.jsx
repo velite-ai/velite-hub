@@ -55,7 +55,7 @@ function PackGoAhead() {
 // Read-only planning view for the people an owner ticked in Admin: only the reports they need, nothing else of the Third-Party module
 export function TpoViewer() {
   const { tpoViews, tpoOrders } = useData();
-  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"], ["goahead", "✅", "Packing go-ahead", "For each open order: is the packing material ready? Give the go-ahead or put it on hold."]].filter((t) => tpoViews.includes(t[0]));
+  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"], ["goahead", "✅", "Packing go-ahead", "For each open order: is the packing material ready? Give the go-ahead or put it on hold."]].filter((t) => tpoViews.includes(t[0]) || (t[0] === "goahead" && tpoViews.includes("packing"))); // whoever sees Packing Materials also gets the go-ahead tab
   const [view, setView] = useState(TABS[0]?.[0]);
   const cur = TABS.find((t) => t[0] === view) || TABS[0];
   if (!cur) return null;
