@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useData, run, toast } from "../lib/data";
 import { supabase } from "../supabase";
 import { todayISO } from "../lib/dates";
-import { dashboardOf, isAwaitingDispatch, isOpen } from "../lib/tpOrders";
+import { dashboardOf, isAwaitingDispatch, isOpen, availability } from "../lib/tpOrders";
 import { Dashboard, Orders } from "./TpOrders";
 import TpWaInbox, { useWaMessages } from "../components/TpWaInbox";
 import { Parties, Products, Commercials, Approvals, EqProducts, VeliteProducts, PackingMaterials } from "./TpMasters";
@@ -10,9 +10,53 @@ import Analytics from "./TpAnalytics";
 import TpBom from "./TpBom";
 import { ReadinessProvider } from "../lib/readiness";
 
+const METHOD = { exact: "counted", weighed: "weighed", rough: "rough look" };
+// Latest physical check per packing material (people who may see the packing view).
+function useStockChecks() {
+  const [rows, setRows] = useState([]); const [tick, setTick] = useState(0);
+  useEffect(() => { let live = true; supabase.from("tpo_stock_checks").select("id, material_id, counted_qty, method, system_qty, note, by_name, checked_at").order("checked_at", { ascending: false }).limit(4000).then(({ data }) => { if (live) setRows(data || []); }); return () => { live = false; }; }, [tick]);
+  const latest = useMemo(() => { const m = {}; for (const r of rows) if (!m[r.material_id]) m[r.material_id] = r; return m; }, [rows]);
+  return { latest, reload: () => setTick((x) => x + 1) };
+}
+
+// Stock check: the packing incharge's physical count (a working figure, may be a weighed estimate) beside the system stock. It never changes the Purchase app.
+function PackStockCheck() {
+  const { tpoPackingMaterials, tpoPacking, tpoOrders } = useData();
+  const checks = useStockChecks(); const [q, setQ] = useState(""); const [onlyOrders, setOnlyOrders] = useState(true); const [rows, setRows] = useState({}); const [busy, setBusy] = useState(false);
+  const needed = useMemo(() => { const open = new Set(tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o)).map((o) => o.id)); const s = new Set(); for (const l of tpoPacking.rows) if (open.has(l.order_id) && !l.by_party) s.add(l.item_type); return s; }, [tpoOrders.rows, tpoPacking.rows]);
+  const list = tpoPackingMaterials.rows.filter((m) => m.is_active !== false && m.purchase_key && (!onlyOrders || needed.has(m.material_name)) && (!q.trim() || m.material_name.toLowerCase().includes(q.trim().toLowerCase()))).slice(0, 300);
+  const set = (id, k, v) => setRows((x) => ({ ...x, [id]: { method: "exact", ...x[id], [k]: v } }));
+  const counted = (r) => { if (!r) return null; if (r.method === "weighed") { const sq = Number(r.sq), sg = Number(r.sg), tw = Number(r.tw); return sq > 0 && sg > 0 && tw > 0 ? Math.round(tw / (sg / sq)) : null; } return r.qty === "" || r.qty == null || isNaN(Number(r.qty)) ? null : Math.round(Number(r.qty)); };
+  const ready = Object.entries(rows).map(([id, r]) => ({ id, r, c: counted(r) })).filter((x) => x.c != null && x.c >= 0);
+  const save = async () => {
+    if (!ready.length) { toast("Enter at least one count", "err"); return; } setBusy(true);
+    const items = ready.map(({ id, r, c }) => ({ material_id: id, counted_qty: c, method: r.method || "exact", sample_qty: r.method === "weighed" ? r.sq : null, sample_weight_g: r.method === "weighed" ? r.sg : null, total_weight_g: r.method === "weighed" ? r.tw : null, note: r.note || "" }));
+    const { error } = await supabase.rpc("tpo_stock_check", { p_items: items }); setBusy(false);
+    if (error) { toast(error.message, "err"); return; } toast(`${items.length} count${items.length > 1 ? "s" : ""} saved. The team is told about any difference.`); setRows({}); checks.reload();
+  };
+  const I = { className: "inp", style: { width: 84 } };
+  return <div>
+    <div className="small-muted" style={{ marginBottom: 8 }}>Enter what you find on the shelf. A weighed or rough figure is fine: choose how you counted. It is shown beside the system stock; the system stock itself is not changed.</div>
+    <div className="qc-filters" style={{ marginBottom: 10 }}>
+      <input className="inp inp-filter" style={{ flex: 1, minWidth: 180 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 Search packing material…" />
+      <label style={{ fontSize: 13 }}><input type="checkbox" checked={onlyOrders} onChange={(e) => setOnlyOrders(e.target.checked)} /> Only items needed on open orders ({needed.size})</label>
+      <button className="btn-primary" disabled={busy || !ready.length} onClick={save}>{busy ? "Saving…" : `Save ${ready.length || ""} count${ready.length === 1 ? "" : "s"}`}</button>
+    </div>
+    {list.length === 0 ? <div className="small-muted">No materials here.</div> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Material</th><th>System stock</th><th>Last check</th><th>How counted</th><th>Count</th></tr></thead><tbody>
+      {list.map((m) => { const r = rows[m.id] || { method: "exact" }, ck = checks.latest[m.id], c = counted(r), sys = Math.max(0, Number(m.stock_qty) || 0);
+        return <tr key={m.id}><td><b>{m.material_name}</b><small className="small-muted"> {m.unit || ""}</small></td><td>{sys.toLocaleString("en-IN")}</td>
+          <td>{ck ? <small>{ck.method === "exact" ? "" : "≈ "}{Number(ck.counted_qty).toLocaleString("en-IN")} · {METHOD[ck.method]} · {new Date(ck.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</small> : <small className="small-muted">never</small>}</td>
+          <td><select className="inp" style={{ width: "auto" }} value={r.method || "exact"} onChange={(e) => set(m.id, "method", e.target.value)}><option value="exact">Counted</option><option value="weighed">Weighed</option><option value="rough">Rough look</option></select></td>
+          <td>{r.method === "weighed" ? <div style={{ display: "flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}><input {...I} inputMode="decimal" placeholder="sample pcs" value={r.sq ?? ""} onChange={(e) => set(m.id, "sq", e.target.value)} /><input {...I} inputMode="decimal" placeholder="sample g" value={r.sg ?? ""} onChange={(e) => set(m.id, "sg", e.target.value)} /><input {...I} inputMode="decimal" placeholder="total g" value={r.tw ?? ""} onChange={(e) => set(m.id, "tw", e.target.value)} />{c != null && <b>≈ {c.toLocaleString("en-IN")}</b>}</div>
+            : <div style={{ display: "flex", gap: 4, alignItems: "center" }}><input {...I} inputMode="numeric" placeholder="qty" value={r.qty ?? ""} onChange={(e) => set(m.id, "qty", e.target.value)} />{c != null && c !== Math.round(sys) && <small style={{ color: "#b45309" }}>differs by {(c - Math.round(sys)).toLocaleString("en-IN")}</small>}</div>}</td></tr>; })}
+    </tbody></table></div>}
+  </div>;
+}
+
 // Packing go-ahead: the packing incharge answers, per open order, whether the packing material is ready. The database function stamps name and time and changes nothing else.
 function PackGoAhead() {
-  const { tpoOrders, tpoPacking } = useData();
+  const { tpoOrders, tpoPacking, tpoPackingMaterials } = useData();
+  const checks = useStockChecks(); const matByName = useMemo(() => { const m = {}; for (const x of tpoPackingMaterials.rows) if (x.purchase_key) m[x.material_name] = x; return m; }, [tpoPackingMaterials.rows]);
   const [filter, setFilter] = useState("todo"); const [q, setQ] = useState(""); const [busy, setBusy] = useState("");
   const lines = {}; tpoPacking.rows.forEach((l) => { (lines[l.order_id] ||= []).push(l); });
   const all = tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o));
@@ -44,9 +88,10 @@ function PackGoAhead() {
             </div>
           </div>
           {o.pack_go_status === "hold" && o.pack_go_note && <div className="pg-note">Reason: {o.pack_go_note}</div>}
-          <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Packing item</th><th>Needed</th><th>Available</th><th>Status</th><th>Expected</th></tr></thead>
-            <tbody>{(lines[o.id] || []).length === 0 ? <tr><td colSpan={5} className="small-muted">No packing lines entered for this order.</td></tr>
-              : lines[o.id].map((l) => <tr key={l.id}><td>{l.item_type}{l.by_party ? <small className="small-muted"> · by the party</small> : null}</td><td>{l.required_qty ?? "—"}</td><td>{l.available_qty ?? "—"}</td><td>{l.availability_status || "—"}</td><td>{l.expected_date || "—"}</td></tr>)}</tbody></table></div>
+          <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Packing item</th><th>Needed</th><th>System stock</th><th>Physical check</th><th>Status</th><th>Expected</th></tr></thead>
+            <tbody>{(lines[o.id] || []).length === 0 ? <tr><td colSpan={6} className="small-muted">No packing lines entered for this order.</td></tr>
+              : lines[o.id].map((l) => { const mat = !l.by_party ? matByName[l.item_type] : null, sys = mat ? Math.max(0, Number(mat.stock_qty) || 0) : null, shown = sys ?? l.available_qty, ck = mat ? checks.latest[mat.id] : null, st = l.by_party ? (l.availability_status || "—") : availability(l.required_qty, shown), short = ck && l.required_qty != null && ck.counted_qty < l.required_qty;
+                return <tr key={l.id}><td>{l.item_type}{l.by_party ? <small className="small-muted"> · by the party</small> : null}</td><td>{l.required_qty ?? "—"}</td><td>{shown ?? "—"}{mat ? <small className="small-muted" title="Live from the Purchase app"> live</small> : null}</td><td>{ck ? <span style={{ color: short ? "#b91c1c" : undefined }}>{ck.method === "exact" ? "" : "≈ "}{Number(ck.counted_qty).toLocaleString("en-IN")}<small className="small-muted"> · {METHOD[ck.method]} · {new Date(ck.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })} · {ck.by_name || ""}</small>{short ? <b> · short</b> : null}</span> : <span className="small-muted">not checked</span>}</td><td>{st}</td><td>{l.expected_date || "—"}</td></tr>; })}</tbody></table></div>
         </div>))}
     </div>
   );
@@ -55,7 +100,7 @@ function PackGoAhead() {
 // Read-only planning view for the people an owner ticked in Admin: only the reports they need, nothing else of the Third-Party module
 export function TpoViewer() {
   const { tpoViews, tpoOrders } = useData();
-  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"], ["goahead", "✅", "Packing go-ahead", "For each open order: is the packing material ready? Give the go-ahead or put it on hold."]].filter((t) => tpoViews.includes(t[0]) || (t[0] === "goahead" && tpoViews.includes("packing"))); // whoever sees Packing Materials also gets the go-ahead tab
+  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"], ["goahead", "✅", "Packing go-ahead", "For each open order: is the packing material ready? Give the go-ahead or put it on hold."], ["stockcheck", "☑️", "Stock check", "Enter the physical stock you find. It is shown beside the system stock for the team."]].filter((t) => tpoViews.includes(t[0]) || ((t[0] === "goahead" || t[0] === "stockcheck") && tpoViews.includes("packing"))); // whoever sees Packing Materials also gets the go-ahead tab
   const [view, setView] = useState(TABS[0]?.[0]);
   const cur = TABS.find((t) => t[0] === view) || TABS[0];
   if (!cur) return null;
@@ -68,7 +113,7 @@ export function TpoViewer() {
       </aside>
       <div className="nx-main">
         <div className="nx-top"><div><h2>{cur[2]}</h2><p>{cur[3]}</p></div></div>
-        {tpoOrders.loading ? <div className="loading">Loading…</div> : cur[0] === "needs" ? <TpBom readOnly /> : cur[0] === "goahead" ? <PackGoAhead /> : <PackingMaterials readOnly />}
+        {tpoOrders.loading ? <div className="loading">Loading…</div> : cur[0] === "needs" ? <TpBom readOnly /> : cur[0] === "goahead" ? <PackGoAhead /> : cur[0] === "stockcheck" ? <PackStockCheck /> : <PackingMaterials readOnly />}
       </div>
     </div>
   );
@@ -81,8 +126,8 @@ export default function ThirdParty() {
   const wa = useWaMessages(); const waNew = wa.rows.filter((m) => m.direction === "in" && !m.read_at).length;
   const d = dashboardOf(tpoOrders.rows.filter((o) => !o.deleted_at), todayISO());
   const on = (r) => r.rows.filter((x) => x.is_active).length;
-  const NAV = [["dashboard", "🏠", "Dashboard"], ["orders", "📋", "Orders", d.open.length], ["replies", "💬", "Party replies", waNew || null], ["dispatch", "🚚", "Awaiting dispatch", tpoOrders.rows.filter((o) => !o.deleted_at && isAwaitingDispatch(o)).length], ["_m", "Masters"], ["parties", "🤝", "Parties", on(tpoParties)], ["products", "🧴", "Products", on(tpoProducts)], ["eq", "🔁", "Eq. Products", on(tpoEqProducts)], ["velite", "🏭", "Velite Products", on(tpoVeliteProducts)], ["commercials", "💰", "Agreed rates", on(tpoCommercials)], ["approvals", "📑", "Approvals", on(tpoApprovals)], ["packmat", "📦", "Packing Materials", on(tpoPackingMaterials)], ["_r", "Reports"], ["bom", "🧪", "Raw material needed"], ["analytics", "📊", "Analytics"]];
-  const SUB = { dashboard: "Overview of your orders and packing status", orders: "Orders still being planned, with their batch and packing status", replies: "WhatsApp messages from parties, and what was sent to them", dispatch: "Production is done. Enter the dispatch details here to close each order", parties: "The third-party parties", products: "Their products", eq: "Equivalent (Eq.) products an order can be matched to", velite: "Velite's own products", packmat: "Packing materials you buy and their stock", commercials: "Rates agreed with each party", approvals: "Retention approvals", bom: "Exact raw and packing material for the pending orders, from the BOM formulas", analytics: "Categories, packing shortage, approvals and quiet parties" };
+  const NAV = [["dashboard", "🏠", "Dashboard"], ["orders", "📋", "Orders", d.open.length], ["replies", "💬", "Party replies", waNew || null], ["dispatch", "🚚", "Awaiting dispatch", tpoOrders.rows.filter((o) => !o.deleted_at && isAwaitingDispatch(o)).length], ["goahead", "✅", "Packing go-ahead"], ["stockcheck", "☑️", "Stock check"], ["_m", "Masters"], ["parties", "🤝", "Parties", on(tpoParties)], ["products", "🧴", "Products", on(tpoProducts)], ["eq", "🔁", "Eq. Products", on(tpoEqProducts)], ["velite", "🏭", "Velite Products", on(tpoVeliteProducts)], ["commercials", "💰", "Agreed rates", on(tpoCommercials)], ["approvals", "📑", "Approvals", on(tpoApprovals)], ["packmat", "📦", "Packing Materials", on(tpoPackingMaterials)], ["_r", "Reports"], ["bom", "🧪", "Raw material needed"], ["analytics", "📊", "Analytics"]];
+  const SUB = { goahead: "Is the packing material ready for each open order? Live system stock with the physical check beside it", stockcheck: "The packing incharge's physical counts, shown beside the system stock", dashboard: "Overview of your orders and packing status", orders: "Orders still being planned, with their batch and packing status", replies: "WhatsApp messages from parties, and what was sent to them", dispatch: "Production is done. Enter the dispatch details here to close each order", parties: "The third-party parties", products: "Their products", eq: "Equivalent (Eq.) products an order can be matched to", velite: "Velite's own products", packmat: "Packing materials you buy and their stock", commercials: "Rates agreed with each party", approvals: "Retention approvals", bom: "Exact raw and packing material for the pending orders, from the BOM formulas", analytics: "Categories, packing shortage, approvals and quiet parties" };
   const goOrders = (filter) => { setPreset(filter); setView("orders"); setOpenId(null); };
   const go = (k) => { setView(k); setPreset(null); setOpenId(null); setBomFocus(null); };
   return (
@@ -100,6 +145,8 @@ export default function ThirdParty() {
           : view === "dashboard" ? <Dashboard openOrder={(o) => { setView("orders"); setOpenId(o.id); }} goOrders={goOrders} goBom={(q) => { setBomFocus({ tab: "match", q, n: Date.now() }); setView("bom"); setPreset(null); setOpenId(null); }} />
           : view === "orders" ? <Orders preset={preset} setPreset={setPreset} openId={openId} setOpenId={setOpenId} />
           : view === "replies" ? <TpWaInbox msgs={wa} />
+          : view === "goahead" ? <PackGoAhead />
+          : view === "stockcheck" ? <PackStockCheck />
           : view === "dispatch" ? <Orders dispatchOnly preset={null} setPreset={setPreset} openId={openId} setOpenId={setOpenId} />
           : view === "bom" ? <TpBom focus={bomFocus} openOrder={(id) => { setView("orders"); setOpenId(id); }} />
           : view === "analytics" ? <Analytics openOrder={(o) => { setView("orders"); setPreset(null); setOpenId(o.id); }} />
