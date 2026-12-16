@@ -127,16 +127,16 @@ function Products({ products, prices, parties, reloadAll }) {
               <td>{pr ? `${pr.currency} ${pr.rate}` : hasPrice.has(p.id) ? "party rates" : "—"}</td>
               <td title={p.check_note || ""}>{p.check_note ? "⚠️" : ""}</td></tr>); })}</tbody></table></div>)}
       <div className="small-muted" style={{ marginTop: 6 }}>{list.length} of {products.length} products</div>
-      {edit && <ProductForm row={edit.id ? edit : null} prices={prices.filter((x) => x.product_id === edit.id)} parties={parties} onClose={() => setEdit(null)} onSaved={reloadAll} />}
+      {edit && <ProductForm row={edit.id ? edit : null} all={products} defaultFirm={firm} prices={prices.filter((x) => x.product_id === edit.id)} parties={parties} onClose={() => setEdit(null)} onSaved={reloadAll} />}
       {upload && <DataSheet products={products} onClose={() => setUpload(false)} onDone={reloadAll} />}
     </>
   );
 }
 
-function ProductForm({ row, prices, parties, onClose, onSaved }) {
+function ProductForm({ row, all = [], defaultFirm = "", prices, parties, onClose, onSaved }) {
   const { isOwner, canReg, regProducts } = useData();
   const [ask, dialog] = useConfirm();
-  const [f, setF] = useState(() => ({ firm_id: row?.firm_id || "VH", name: row?.name || "", hsn: row?.hsn || "", pcs_per_carton: row?.pcs_per_carton ?? "", net_kg: row?.net_kg ?? "", gross_kg: row?.gross_kg ?? "",
+  const [f, setF] = useState(() => ({ firm_id: row?.firm_id || defaultFirm || "VH", name: row?.name || "", hsn: row?.hsn || "", pcs_per_carton: row?.pcs_per_carton ?? "", net_kg: row?.net_kg ?? "", gross_kg: row?.gross_kg ?? "",
     carton_size: row?.carton_size || "", shelf_life_months: row?.shelf_life_months ?? "", brand_owner: row?.brand_owner || "", reg_product_id: row?.reg_product_id || "", check_note: row?.check_note || "", notes: row?.notes || "" }));
   const [pr, setPr] = useState(() => prices.map((x) => ({ id: x.id, party_id: x.party_id || "", currency: x.currency, rate: x.rate, as_of: x.as_of || "", note: x.note || "" })));
   const [busy, setBusy] = useState(false);
@@ -170,6 +170,9 @@ function ProductForm({ row, prices, parties, onClose, onSaved }) {
   return (
     <Modal wide title={row ? row.name : "New product"} onClose={onClose}
       actions={<>{row && isOwner && <button className="btn-danger" onClick={del} style={{ marginRight: "auto" }}>Remove</button>}<button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
+      {(() => { const n = f.name.trim().toLowerCase(); const hit = n ? all.filter((x) => x.id !== row?.id && x.name.trim().toLowerCase() === n) : []; if (!hit.length) return null;
+        const same = hit.some((x) => x.firm_id === f.firm_id);
+        return <div className="mt-dup">{same ? "⚠️ This product is already in the list under " + FIRM_NAME[f.firm_id] + "." : "ℹ️ The same name exists under " + hit.map((x) => FIRM_NAME[x.firm_id]).join(", ") + ". It is not shown on " + FIRM_NAME[f.firm_id] + " papers until you save it here."}</div>; })()}
       {row?.check_note && <div className="mt-dup">⚠️ {row.check_note}</div>}
       <div className="ex-grid">
         <Field label="Exporting firm"><select className="form-inp" value={f.firm_id} onChange={set("firm_id")}>{FIRM_IDS.map((x) => <option key={x} value={x}>{FIRM_NAME[x]}</option>)}</select></Field>
