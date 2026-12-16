@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Field, Empty, useConfirm } from "./ui";
@@ -16,7 +16,7 @@ const slipStock = (t) => { const m = String(t || "").match(/^\s*(?:labels?\s*)?[
 // ---------- preparer: apply ----------
 // BOM first: the products and rates come live from the BOM formulas of the brands linked to the party. The party master gives only the party's details;
 // anything corrected here is written back to the master (contact fields only) and logged, so the master improves with use.
-export function RepeatQuote({ d, onDone }) {
+export function RepeatQuote({ d, onDone, prefill }) {
   const empty = () => ({ product_name: "", approval_no: "", formula: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null, order: null });
   const [parties, setParties] = useState([]); const [pq, setPq] = useState(""); const [party, setParty] = useState(null); const [card, setCard] = useState(null);
   const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", contact_person: "", city: "", state: "", email: "", phone: "", address: "", remarks: "" });
@@ -62,6 +62,10 @@ export function RepeatQuote({ d, onDone }) {
     setLine(i, v);
     if (bom) { if (!party) return; await lookWith(i, { ...cur, ...v }); } else toast("Order filled in. Choose the matching BOM product above, then press “Find the BOM rate”.");
   };
+  // Coming from a Third-Party order: choose its party, then fill line 1 from that order once the party's orders and BOM products have loaded.
+  const pre = useRef({ party: false, order: false });
+  useEffect(() => { if (!prefill || pre.current.party || !parties.length) return; pre.current.party = true; const p = parties.find((x) => x.id === prefill.party_id); if (p) { setParty(p); setPq(p.name); } else toast("This party is not in the party master yet, so a repeat quote cannot be made. Use New quote.", "err"); }, [prefill, parties]); // eslint-disable-line
+  useEffect(() => { if (!prefill || pre.current.order || !party || prods === null || !orders.length) return; pre.current.order = true; if (orders.some((o) => o.id === prefill.order_id)) pickOrder(0, prefill.order_id); else toast("That order has no price, so nothing was filled in."); }, [prefill, party, prods, orders]); // eslint-disable-line
   const save = async () => {
     if (!party) return toast("Choose the party.", "err");
     for (const [i, l] of lines.entries()) { if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err"); if (!l.look) return toast(`Line ${i + 1}: press “Find the BOM rate” first.`, "err"); if (!l.look.source) return toast(`Line ${i + 1}: ${l.look.bom?.message || "no BOM rate"}`, "err"); }
