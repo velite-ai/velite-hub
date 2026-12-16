@@ -13,13 +13,23 @@ Deno.serve(async (req) => {
     const key = Deno.env.get("BOM_EXPORT_KEY"), src = Deno.env.get("BOM_EXPORT_URL") || "https://bom.velite.in/api/export/bom";
     if (!key) return reply(500, { error: "BOM_EXPORT_KEY is not set in Supabase (Edge Functions → Secrets)." });
 
-    // only people who can use Third-Party Orders may refresh
-    const auth = req.headers.get("Authorization") || "";
-    const asUser = createClient(url, anon, { global: { headers: { Authorization: auth } } });
-    const who = await asUser.auth.getUser();
-    if (who.error || !who.data.user) return reply(401, { error: "Please sign in again." });
-    const ok = await asUser.rpc("hub_can_tpo");
-    if (ok.error || ok.data !== true) return reply(403, { error: "No access to Third-Party Orders." });
+    // Either the schedule (header x-cron-key = the Hub's cron key, the same one the regulatory jobs use) or a signed-in person who can use Third-Party Orders / Quotes.
+    const cronKey = req.headers.get("x-cron-key") || "";
+    let viaCron = false, userId: string | null = null;
+    if (cronKey) {
+      const k = (await createClient(url, svc).from("hub_reg_config").select("value").eq("key", "cron_key").maybeSingle()).data?.value;
+      if (!k || cronKey !== k) return reply(401, { error: "Bad schedule key." });
+      viaCron = true;
+    } else {
+      const auth = req.headers.get("Authorization") || "";
+      const asUser = createClient(url, anon, { global: { headers: { Authorization: auth } } });
+      const who = await asUser.auth.getUser();
+      if (who.error || !who.data.user) return reply(401, { error: "Please sign in again." });
+      const ok = await asUser.rpc("hub_can_tpo");
+      const okq = ok.data === true ? ok : await asUser.rpc("hub_can_quotes");
+      if (okq.error || okq.data !== true) return reply(403, { error: "No access to Third-Party Orders or Quotes." });
+      userId = who.data.user.id;
+    }
 
     const r = await fetch(src, { headers: { "x-export-key": key } });
     if (r.status === 401 || r.status === 404) return reply(502, { error: "The BOM app refused the key. Check BOM_EXPORT_KEY in Supabase matches the one in Coolify." });
@@ -60,8 +70,9 @@ Deno.serve(async (req) => {
       }
       linked = rows.length;
     }
-    const name = (await db.from("hub_profiles").select("full_name").eq("id", who.data.user.id).maybeSingle()).data?.full_name || null;
-    await db.from("bom_sync_log").insert({ by_name: name ? `${name} (auto)` : "auto", exported_at: d.exported_at || null, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length });
+    const name = userId ? (await db.from("hub_profiles").select("full_name").eq("id", userId).maybeSingle()).data?.full_name || null : null;
+    if (viaCron) await db.from("bom_sync_log").delete().eq("by_name", "schedule").lt("synced_at", new Date(Date.now() - 3 * 86400000).toISOString()); // the 5-minute schedule keeps only 3 days of log
+    await db.from("bom_sync_log").insert({ by_name: viaCron ? "schedule" : name ? `${name} (auto)` : "auto", exported_at: d.exported_at || null, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length });
     return reply(200, { ok: true, formulas: F.length, raw_materials: R.length, packing_items: P.length, approvals: A.length, prices: PRC.length, pm_linked: linked, linked: A.filter((x: any) => x.formula_code).length });
   } catch (e) {
     return reply(500, { error: String((e as Error)?.message || e) });
