@@ -10,6 +10,31 @@ import { downloadQuotePdf, buildQuotePdf } from "../lib/quotePdf";
 const MIN_MARKUP = 40; // warning only: the price is below BOM cost + 40%
 const rpc = async (name, args) => { const { data, error } = await supabase.rpc(name, args); if (error) { toast(error.message, "err"); return { error }; } return { data }; };
 
+// ---------- cancelled requests (kept, but out of the main list) ----------
+export function CancelledRequests({ d }) {
+  const [q, setQ] = useState(""); const [open, setOpen] = useState(null); const [busy, setBusy] = useState(false);
+  const by = useMemo(() => { const m = {}; for (const l of d.lines.rows) (m[l.request_id] ||= []).push(l); return m; }, [d.lines.rows]);
+  const who = (id) => { const e = d.events.rows.filter((x) => x.request_id === id && x.kind === "cancelled").sort((a, b) => String(b.at).localeCompare(String(a.at)))[0]; return e?.by_name || ""; };
+  const rows = d.requests.rows.filter((r) => r.status === "cancelled" && (!q || `${r.quote_no || ""} ${r.customer_name} ${(by[r.id] || []).map((l) => l.product_name).join(" ")}`.toLowerCase().includes(q.toLowerCase())))
+    .sort((a, b) => String(b.closed_at || b.updated_at).localeCompare(String(a.closed_at || a.updated_at)));
+  const reopen = async (r) => { const why = window.prompt(`Why is ${r.quote_no || "this request"} being reopened?`); if (!why || !why.trim()) return; setBusy(true); const { error } = await supabase.rpc("zq_reopen_cancelled", { p_request: r.id, p_reason: why.trim() }); setBusy(false); if (error) toast(error.message, "err"); else { toast("Reopened"); d.reloadAll(); } };
+  if (d.requests.loading) return <div className="loading">Loading…</div>;
+  const cur = d.requests.rows.find((r) => r.id === open);
+  return <>
+    <h2 style={{ marginTop: 0 }}>Cancelled requests</h2>
+    <div className="small-muted" style={{ marginBottom: 8 }}>Nothing here is deleted. {d.isApprover ? "An approver can reopen a request to bring it back." : "An approver can reopen a request if it is needed again."}</div>
+    <div style={{ marginBottom: 10, maxWidth: 360 }}><SearchBox value={q} onChange={setQ} placeholder="Quote number, customer or product…" /></div>
+    {!rows.length ? <Empty>No cancelled requests.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Quote</th><th>Asked on</th><th>Customer</th><th>Products</th><th>Asked by</th><th>Cancelled</th><th>Reason</th>{d.isApprover && <th />}</tr></thead><tbody>
+      {rows.map((r) => { const ls = by[r.id] || []; return <tr key={r.id} style={{ cursor: "pointer" }} onClick={() => setOpen(r.id)}>
+        <td><b>{r.quote_no || "—"}</b>{r.kind === "repeat" && <span title="Repeat quote"> 🔁</span>}</td><td>{dmy(r.created_at)}</td><td>{r.customer_name}</td>
+        <td>{ls.slice(0, 2).map((l) => l.product_name).join(", ")}{ls.length > 2 ? ` +${ls.length - 2}` : ""}</td><td>{r.created_by_name}</td>
+        <td>{dmy(r.closed_at || r.updated_at)}{who(r.id) && <small className="small-muted"> · {who(r.id)}</small>}</td><td>{r.outcome_reason || <span className="small-muted">not recorded</span>}</td>
+        {d.isApprover && <td onClick={(e) => e.stopPropagation()}><button className="btn-ghost sm" disabled={busy} onClick={() => reopen(r)}>Reopen</button></td>}</tr>; })}
+    </tbody></table></div>}
+    {cur && <Detail d={d} r={cur} lines={by[cur.id] || []} onClose={() => setOpen(null)} />}
+  </>;
+}
+
 // ---------- list ----------
 export function Requests({ d, focus, onFocused }) {
   const [f, setF] = useState(""); const [q, setQ] = useState(""); const [open, setOpen] = useState(null);
@@ -18,14 +43,15 @@ export function Requests({ d, focus, onFocused }) {
   const lastContact = useMemo(() => { const m = {}; for (const r of d.requests.rows) if (r.status === "sent" && r.sent_at) m[r.id] = new Date(r.sent_at).getTime(); for (const e of d.events.rows) if ((e.kind === "followup" || e.kind === "emailed") && m[e.request_id] !== undefined) m[e.request_id] = Math.max(m[e.request_id], new Date(e.at).getTime()); return m; }, [d.requests.rows, d.events.rows]);
   const age = (t) => Math.floor((Date.now() - t) / 86400000);
   const due = (r) => r.status === "sent" && lastContact[r.id] !== undefined && age(lastContact[r.id]) >= 2;
-  const rows = d.requests.rows.filter((r) => (!f || (f === "due" ? due(r) : r.status === f)) && (!q || `${r.quote_no || ""} ${r.customer_name} ${(by[r.id] || []).map((l) => l.product_name).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
-  const cnt = (k) => k === "due" ? d.requests.rows.filter(due).length : d.requests.rows.filter((r) => r.status === k).length;
+  const live = d.requests.rows.filter((r) => r.status !== "cancelled"); // cancelled requests are kept on their own screen
+  const rows = live.filter((r) => (!f || (f === "due" ? due(r) : r.status === f)) && (!q || `${r.quote_no || ""} ${r.customer_name} ${(by[r.id] || []).map((l) => l.product_name).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  const cnt = (k) => k === "due" ? live.filter(due).length : live.filter((r) => r.status === k).length;
   if (d.requests.loading) return <div className="loading">Loading…</div>;
   const cur = d.requests.rows.find((r) => r.id === open);
   return <>
-    <div className="nx-chips">{[["", "All", "#64748b"], ["due", "Follow-up due", "#ea580c"], ...Object.entries(STATUS).map(([k, [l, c]]) => [k, l, c])].map(([k, l, c]) => (k && !cnt(k)) ? null : <button key={k} className={f === k ? "on" : ""} style={{ "--c": c }} onClick={() => setF(f === k ? "" : k)}><i />{l}<b>{k ? cnt(k) : d.requests.rows.length}</b></button>)}</div>
+    <div className="nx-chips">{[["", "All", "#64748b"], ["due", "Follow-up due", "#ea580c"], ...Object.entries(STATUS).filter(([k]) => k !== "cancelled").map(([k, [l, c]]) => [k, l, c])].map(([k, l, c]) => (k && !cnt(k)) ? null : <button key={k} className={f === k ? "on" : ""} style={{ "--c": c }} onClick={() => setF(f === k ? "" : k)}><i />{l}<b>{k ? cnt(k) : live.length}</b></button>)}</div>
     <div style={{ marginBottom: 10, maxWidth: 360 }}><SearchBox value={q} onChange={setQ} placeholder="Quote number, customer or product…" /></div>
-    {!d.requests.rows.length ? <Empty>No quote requests yet. Use “New quote” to start one.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Quote</th><th>Asked on</th><th>Customer</th><th>Products</th><th>By</th><th>Status</th></tr></thead><tbody>
+    {!live.length ? <Empty>No quote requests yet. Use “New quote” to start one.</Empty> : <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Quote</th><th>Asked on</th><th>Customer</th><th>Products</th><th>By</th><th>Status</th></tr></thead><tbody>
       {rows.map((r) => { const ls = by[r.id] || []; return <tr key={r.id} style={{ cursor: "pointer" }} onClick={() => setOpen(r.id)}>
         <td><b>{r.quote_no || "—"}</b>{r.kind === "repeat" && <span title="Repeat quote"> 🔁</span>}</td><td>{dmy(r.created_at)}</td><td>{r.customer_name}</td>
         <td>{ls.slice(0, 2).map((l) => l.product_name).join(", ")}{ls.length > 2 ? ` +${ls.length - 2}` : ""}</td><td>{r.created_by_name}</td>
@@ -79,6 +105,7 @@ function Detail({ d, r, lines, onClose }) {
     if (res.data) { toast(`Approved as ${res.data}`); await supabase.from("zq_drafts").delete().eq("request_id", r.id); d.reloadAll(); }
   };
   const status = async (s, reason) => done(rpc("zq_set_status", { p_request: r.id, p_status: s, p_reason: reason || null }).then((x) => { if (!x.error) toast("Saved"); }));
+  const cancelWithReason = () => { const why = window.prompt("Why is this request cancelled? (it is kept in Cancelled requests)"); if (why && why.trim()) status("cancelled", why.trim()); };
   const lost = async () => { const why = window.prompt("Why was this quote lost? (price, competitor, no reply, product not needed, other)"); if (why && why.trim()) status("lost", why.trim()); };
   const pdfLines = lines.map((l) => ({ ...l, price: prices[l.id]?.price }));
   const printed = r.include_printed;
@@ -103,7 +130,7 @@ function Detail({ d, r, lines, onClose }) {
     {pricing && <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", margin: "10px 0" }}>
       <label>Valid for <input className="inp" autoComplete="off" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label>
       <button className="btn-primary" disabled={busy} onClick={approve}>Approve prices and give the quote its number</button>
-      <button className="btn-ghost" disabled={busy} onClick={() => status("cancelled", "Cancelled by approver")}>Cancel request</button></div>}
+      <button className="btn-ghost" disabled={busy} onClick={() => cancelWithReason()}>Cancel request</button></div>}
     {!d.isApprover && r.status === "requested" && <div className="small-muted" style={{ margin: "8px 0" }}>Waiting for the price to be approved.</div>}
     {r.status !== "requested" && r.status !== "cancelled" && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
       <button className="btn-primary" disabled={pdfBusy} onClick={pdf}>{pdfBusy ? "Making PDF…" : "Download PDF"}</button>
@@ -119,7 +146,7 @@ function Detail({ d, r, lines, onClose }) {
     {r.outcome_reason && <div className="small-muted">Reason: {r.outcome_reason}</div>}
     {r.status === "requested" && r.kind !== "repeat" && (r.created_by === d.me.id || d.isApprover) && <button className="btn-ghost sm" disabled={busy} style={{ marginRight: 8 }} onClick={() => setEditing(true)}>✏️ Edit this request</button>}
     {editing && <Modal wide xl title={`Edit request · ${r.customer_name}`} onClose={() => setEditing(false)} actions={<button className="btn-ghost" onClick={() => setEditing(false)}>Close without saving</button>}><NewQuote d={d} edit={{ r, lines }} onDone={() => setEditing(false)} /></Modal>}
-    {r.status === "requested" && r.created_by === d.me.id && <button className="btn-ghost sm" disabled={busy} onClick={() => status("cancelled", "Cancelled by the person who asked")}>Cancel my request</button>}
+    {r.status === "requested" && r.created_by === d.me.id && <button className="btn-ghost sm" disabled={busy} onClick={() => cancelWithReason()}>Cancel my request</button>}
     {events.length > 0 && <div className="small-muted" style={{ marginTop: 8 }}>{events.map((e) => `${dmy(e.at)} ${e.kind} (${e.by_name || ""})`).join(" · ")}</div>}
   </Modal>;
 }
