@@ -1593,3 +1593,11 @@ img{max-width:100%;}
   table.qc-tbl[data-rt] tr.qc-grp-child{background:#dbeafe;border-left:6px solid #3b82f6;} table.qc-tbl[data-rt] tr.qc-grp-child td{background:transparent;}
   table.qc-tbl[data-rt] tr.qc-vh-child{background:#ccfbf1;border-left:6px solid #0d9488;} table.qc-tbl[data-rt] tr.qc-vh-child td{background:transparent;}
 }
+
+/* Third-Party: packing go-ahead */
+.pg-card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:12px 14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(15,23,42,.05);}
+.pg-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:8px;}
+.pg-act{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+.pg-state{font-weight:700;border-radius:999px;padding:3px 12px;color:#fff;font-size:13px;} .pg-state small{font-weight:400;opacity:.9;}
+.pg-state.go{background:#16a34a;} .pg-state.hold{background:#dc2626;}
+.pg-note{background:#fef2f2;color:#991b1b;border-radius:8px;padding:6px 10px;margin-bottom:8px;font-size:13px;}
