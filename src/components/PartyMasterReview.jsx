@@ -107,7 +107,9 @@ function Differences() {
   </div>;
 }
 
-export default function PartyMasterReview({ who = "approver" }) {
+export default function PartyMasterReview({ who: whoProp, team = false }) {
+  const [me, setMe] = useState(""); useEffect(() => { supabase.rpc("hub_my_name").then(({ data }) => { if (typeof data === "string") setMe(data); }); }, []);
+  const who = whoProp || me || "team";
   const [tab, setTab] = useState("match"); const [match, setMatch] = useState([]); const [dupes, setDupes] = useState([]); const [parties, setParties] = useState([]); const [err, setErr] = useState("");
   const load = async () => {
     const [a, b, c] = await Promise.all([supabase.from("tpo_party_review_match").select("*").order("sheet_name"), supabase.from("tpo_party_review_dupes").select("*").order("group_name"), supabase.from("tpo_parties").select("id,name").order("name")]);
@@ -119,7 +121,7 @@ export default function PartyMasterReview({ who = "approver" }) {
   return <div>
     <p className="small-muted" style={{ marginTop: 0 }}>One master list of Third-Party parties: the Hub’s Third-Party Orders list stays the master, and the Google sheet “THIRD_PARTY_MASTER” fills it. Before anything is filled, confirm which sheet names are the same firm as a Hub party. <b>This screen only records answers — no party is changed.</b></p>
     <div className="nx-chips" style={{ marginBottom: 10 }}>
-      {[["match", `Match list (${done}/${match.length} confirmed)`], ["dupes", `Duplicates (${new Set(dupes.map((d) => d.group_name)).size} groups)`], ["diff", "Differences from the sheet"]].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+      {[["match", `Match list (${done}/${match.length} confirmed)`], ["dupes", `Duplicates (${new Set(dupes.map((d) => d.group_name)).size} groups)`], ...(team ? [] : [["diff", "Differences from the sheet"]])].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
     </div>
     {tab === "match" ? <MatchList rows={match} parties={parties} reload={load} who={who} /> : tab === "dupes" ? <Dupes rows={dupes} parties={parties} reload={load} who={who} /> : <Differences />}
   </div>;
