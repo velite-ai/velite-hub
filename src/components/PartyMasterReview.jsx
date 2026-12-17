@@ -117,7 +117,7 @@ function ApplyTab({ reload }) {
     setOn(o);
   };
   useEffect(() => { load(); }, []);
-  if (err) return <p className="small-muted">Only the owners can use this screen. ({err})</p>;
+  if (err) return <p className="small-muted">Only the owners and people they have allowed can use this screen. ({err})</p>;
   if (!plan) return <p className="small-muted">Preparing the preview…</p>;
   const keys = Object.keys(on).filter((k) => on[k]);
   const cnt = (p) => keys.filter((k) => k.startsWith(p)).length;
@@ -172,7 +172,7 @@ export default function PartyMasterReview({ who: whoProp, team = false }) {
   return <div>
     <p className="small-muted" style={{ marginTop: 0 }}>One master list of Third-Party parties: the Hub’s Third-Party Orders list stays the master, and the Google sheet “THIRD_PARTY_MASTER” fills it. Before anything is filled, confirm which sheet names are the same firm as a Hub party. <b>This screen only records answers — no party is changed.</b></p>
     <div className="nx-chips" style={{ marginBottom: 10 }}>
-      {[["match", `Match list (${done}/${match.length} confirmed)`], ["dupes", `Duplicates (${new Set(dupes.map((d) => d.group_name)).size} groups)`], ...(team ? [] : [["diff", "Differences from the sheet"], ["apply", "Apply"]])].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+      {[["match", `Match list (${done}/${match.length} confirmed)`], ["dupes", `Duplicates (${new Set(dupes.map((d) => d.group_name)).size} groups)`], ...(team ? [["apply", "Apply"]] : [["diff", "Differences from the sheet"], ["apply", "Apply"]])].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
     </div>
     {tab === "match" ? <MatchList rows={match} parties={parties} reload={load} who={who} /> : tab === "dupes" ? <Dupes rows={dupes} parties={parties} reload={load} who={who} /> : tab === "apply" ? <ApplyTab reload={load} /> : <Differences />}
   </div>;
