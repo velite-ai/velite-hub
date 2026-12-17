@@ -21,6 +21,8 @@ const CHIP = { pass: ["#dcfce7", "#166534"], change: ["#fef3c7", "#92400e"], rej
 const sizeG = (t) => (Number(t.batch_size) || 0) * (String(t.batch_size_unit || "").toLowerCase() === "kg" ? 1000 : 1);
 const sizeText = (t) => (t.batch_size ? `${t.batch_size} ${t.batch_size_unit || "g"}` : "");
 const decLabel = (t) => DEC_LABEL[t.decision] || (t.decision ? String(t.decision).replace(/_/g, " ") : "");
+const statusText = (t) => (t.trial_status === "closed" ? "Completed" : t.trial_status === "hold" ? "On hold" : "Open");
+const chipText = (t) => decLabel(t) || statusText(t);
 const fmtG = (g) => (g >= 1000 ? `${(g / 1000).toFixed(3)} kg` : `${(Math.round(g * 100) / 100).toFixed(2)} g`);
 const LV = { bad: ["⛔", "#dc2626"], warn: ["⚠️", "#d97706"], ok: ["✓", "#16a34a"], info: ["•", "#64748b"] };
 
@@ -33,10 +35,10 @@ export default function Trials({ project: p, canEdit }) {
   const cur = trials.find((t) => t.id === sel) || trials[0] || null;
   const evalsOf = (id) => npdEvals.rows.filter((e) => e.trial_id === id);
   const avg = (id) => { const r = evalsOf(id).filter((e) => e.rating_value != null).map((e) => Number(e.rating_value)); return r.length ? Math.round((r.reduce((a, b) => a + b, 0) / r.length) * 10) / 10 : null; };
-  const exportCsv = () => downloadCsv(`trials-${p.code}.csv`, [["Trial no.", "Date", "Formula version", "Batch size", "Unit", "Prepared by", "Checked by", "Purpose", "Result", "Next action", "Remarks"], ...trials.slice().reverse().map((t) => [t.batch_no, t.trial_date, fv(t.formula_id) ? `v${fv(t.formula_id).version_number}` : "", t.batch_size, t.batch_size_unit, t.prepared_by, t.checked_by, t.purpose, decLabel(t) || trialState(t).label, t.next_action, t.remarks])]);
+  const exportCsv = () => downloadCsv(`trials-${p.code}.csv`, [["Trial no.", "Date", "Formula version", "Batch size", "Unit", "Prepared by", "Checked by", "Purpose", "Result", "Next action", "Remarks"], ...trials.slice().reverse().map((t) => [t.batch_no, t.trial_date, fv(t.formula_id) ? `v${fv(t.formula_id).version_number}` : "", t.batch_size, t.batch_size_unit, t.prepared_by, t.checked_by, t.purpose, chipText(t), t.next_action, t.remarks])]);
   const listPdf = async (mode) => { try { await npdPdf({ mode, title: `Trials: ${p.product_name || p.code}`, subtitle: `${p.code}${p.client_name ? ` · ${p.client_name}` : ""} · ${trials.length} trial${trials.length === 1 ? "" : "s"} · ${fmtDate(todayISO())}${p.confidential ? " · CONFIDENTIAL" : ""}`, fileName: `trials-${p.code}.pdf`,
     head: ["Trial", "Date", "Formula", "Batch size", "Prepared by", "Purpose", "Result", "Avg rating", "Next action", "Remarks"],
-    rows: trials.slice().reverse().map((t) => [t.batch_no || "", t.trial_date ? fmtDate(t.trial_date) : "", fv(t.formula_id) ? `v${fv(t.formula_id).version_number}` : "", sizeText(t), t.prepared_by || "", t.purpose || "", decLabel(t) || trialState(t).label, avg(t.id) ?? "", t.next_action || "", t.remarks || ""]) }); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
+    rows: trials.slice().reverse().map((t) => [t.batch_no || "", t.trial_date ? fmtDate(t.trial_date) : "", fv(t.formula_id) ? `v${fv(t.formula_id).version_number}` : "", sizeText(t), t.prepared_by || "", t.purpose || "", chipText(t), avg(t.id) ?? "", t.next_action || "", t.remarks || ""]) }); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
   const done = trials.filter((t) => trialState(t).key !== "open").length;
   return (
     <div className="fx">
@@ -54,7 +56,7 @@ export default function Trials({ project: p, canEdit }) {
             <div className="fx-card-h"><h3>All Trials</h3></div>
             {trials.map((t) => { const s = trialState(t); const [bg, fg] = CHIP[s.key]; const a = avg(t.id); return (
               <button key={t.id} className={`fx-trial${cur?.id === t.id ? " on" : ""}`} onClick={() => { setSel(t.id); setTab("sheet"); }}>
-                <div><b className="mono">{t.batch_no || "Trial"}</b><span className="fx-chip" style={{ background: bg, color: fg }}>{decLabel(t) || s.label}</span></div>
+                <div><b className="mono">{t.batch_no || "Trial"}</b><span className="fx-chip" style={{ background: bg, color: fg }}>{chipText(t)}</span></div>
                 <div className="small-muted">{t.trial_date ? fmtDate(t.trial_date) : "No date"}{fv(t.formula_id) ? ` · formula v${fv(t.formula_id).version_number}` : ""}</div>
                 <div className="small-muted">{sizeText(t) ? `Batch: ${sizeText(t)}` : "Batch size not set"}{a != null ? ` · ★ ${a}` : ""}</div>
               </button>); })}
@@ -86,13 +88,14 @@ function TrialDetail({ trial: t, trials, project: p, canEdit, formula, forms, ta
         <div className="fx-sp" />
         {canEdit && <button className="btn-ghost sm" onClick={clone}>⧉ Clone</button>}
         {canEdit && <button className="btn-ghost sm" onClick={onEdit}>✎ Edit Trial</button>}
-        <span className="fx-chip big" style={{ background: bg, color: fg }}>{decLabel(t) || s.label}</span>
+        <span className="fx-chip big" style={{ background: bg, color: fg }}>{chipText(t)}</span>
       </div>
       <div className="fx-ready">{chk.items.map((i) => <span key={i.key} className="fx-rchip" style={{ borderColor: LV[i.level][1], color: LV[i.level][1] }} title={i.detail}>{LV[i.level][0]} {i.title}</span>)}</div>
       <div className="fx-tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
       {tab === "sheet" && <BatchSheet trial={t} items={items} formula={formula} project={p} canEdit={canEdit} reload={reload} />}
-      {tab === "details" && <div className="fx-facts">{[["Trial no.", t.batch_no], ["Date", t.trial_date && fmtDate(t.trial_date)], ["Formula", formula && `Version ${formula.version_number}`], ["Batch size", sizeText(t)], ["Prepared by", t.prepared_by], ["Checked by", t.checked_by], ["Purpose", t.purpose], ["Status", decLabel(t) || s.label], ["Next action", t.next_action], ["Remarks", t.remarks]].map(([k, v]) => <div key={k}><small>{k}</small><b>{v || "—"}</b></div>)}</div>}
-      {tab === "eval" && <Evaluation trial={t} trials={trials} params={params} templates={templates} template={template} setTpl={(v) => { setTplId(v); try { localStorage.setItem(`npdTpl:${p.id}`, v); } catch { /* ignore */ } }} evals={evals} project={p} canEdit={canEdit} reload={npdEvals.reload} allEvals={npdEvals.rows} />}
+      {tab === "details" && <div className="fx-facts">{[["Trial no.", t.batch_no], ["Date", t.trial_date && fmtDate(t.trial_date)], ["Formula", formula && `Version ${formula.version_number}`], ["Batch size", sizeText(t)], ["Prepared by", t.prepared_by], ["Checked by", t.checked_by], ["Purpose", t.purpose], ["Status", statusText(t)], ["Decision", decLabel(t)], ["Next action", t.next_action], ["Remarks", t.remarks]].map(([k, v]) => <div key={k}><small>{k}</small><b>{v || "—"}</b></div>)}</div>}
+      {tab === "details" && (t.eval_observations || t.eval_conditions || t.eval_remarks) && <div className="fx-facts" style={{ marginTop: 8 }}>{[["General observations", t.eval_observations], ["Test conditions", t.eval_conditions], ["Additional remarks", t.eval_remarks]].map(([k, v]) => <div key={k}><small>{k}</small><b>{v || "—"}</b></div>)}</div>}
+      {tab === "eval" && <Evaluation trial={t} trials={trials} params={params} templates={templates} template={template} setTpl={(v) => { setTplId(v); try { localStorage.setItem(`npdTpl:${p.id}`, v); } catch { /* ignore */ } }} evals={evals} project={p} canEdit={canEdit} reload={npdEvals.reload} allEvals={npdEvals.rows} reloadTrials={reload} />}
       {tab === "decision" && <Decision trial={t} project={p} canEdit={canEdit} reload={reload} chk={chk} formula={formula} forms={forms} items={items} onNewVersion={async () => {
         const from = formula; if (!from) { toast("This trial has no formula linked.", "err"); return; }
         const r = await supabase.from("npd_formulas").insert({ project_id: p.id, version_number: nextVersion(forms), version_date: todayISO(), status: "draft", prepared_by: me.full_name, reason_for_change: `From trial ${t.batch_no || ""}: rework needed${t.next_action ? ` - ${t.next_action}` : ""}`, total_percentage: from.total_percentage }).select("id").single();
@@ -146,7 +149,7 @@ function BatchSheet({ trial: t, items, formula, project, canEdit, reload }) {
   );
 }
 
-function Evaluation({ trial: t, trials, params, templates, template, setTpl, evals, project, canEdit, reload, allEvals }) {
+function Evaluation({ trial: t, trials, params, templates, template, setTpl, evals, project, canEdit, reload, allEvals, reloadTrials }) {
   const byName = new Map(evals.map((e) => [String(e.parameter_name).toLowerCase(), e]));
   const base = params.map((p) => ({ name: p.parameter_name, type: p.parameter_type, mandatory: !!p.is_mandatory }));
   evals.forEach((e) => { if (!base.some((b) => b.name.toLowerCase() === String(e.parameter_name).toLowerCase())) base.push({ name: e.parameter_name, type: e.parameter_type || "text", mandatory: false }); });
@@ -154,7 +157,12 @@ function Evaluation({ trial: t, trials, params, templates, template, setTpl, eva
   const all = [...base, ...custom.filter((c) => !base.some((b) => b.name.toLowerCase() === c.name.toLowerCase()))];
   const val = (b) => { const e = byName.get(b.name.toLowerCase()); const v = vals[b.name] || {}; return { rating: v.rating ?? e?.rating_value ?? null, text: v.text ?? e?.text_value ?? "", num: v.num ?? e?.numeric_value ?? "", unit: v.unit ?? e?.unit ?? "", remarks: v.remarks ?? e?.remarks ?? "" }; };
   const set = (name, patch) => setVals((x) => ({ ...x, [name]: { ...(x[name] || {}), ...patch } }));
+  const [notes, setNotes] = useState({ eval_observations: t.eval_observations || "", eval_conditions: t.eval_conditions || "", eval_remarks: t.eval_remarks || "" });
+  const notesDirty = ["eval_observations", "eval_conditions", "eval_remarks"].some((k) => (txt(notes[k]) || "") !== (t[k] || ""));
   const changed = Object.keys(vals);
+  const prev = trials.filter((x) => x.id !== t.id && allEvals.some((e) => e.trial_id === x.id))[0];
+  const copyPrev = () => { const o = {}; allEvals.filter((e) => e.trial_id === prev.id).forEach((e) => { const b = all.find((x) => x.name.toLowerCase() === String(e.parameter_name).toLowerCase()); if (b) o[b.name] = { rating: e.rating_value ?? null, text: e.text_value ?? "", num: e.numeric_value ?? "", unit: e.unit ?? "", remarks: e.remarks ?? "" }; }); setVals((x) => ({ ...x, ...o })); toast(`Copied from ${prev.batch_no}: check and press Save`); };
+  const quick = (n) => { const o = {}; all.filter((b) => b.type === "rating").forEach((b) => { if (val(b).rating == null) o[b.name] = { rating: n }; }); setVals((x) => { const m = { ...x }; Object.entries(o).forEach(([k, v]) => { m[k] = { ...(m[k] || {}), ...v }; }); return m; }); };
   const save = async () => {
     setBusy(true); let err = null;
     for (const name of changed) {
@@ -162,6 +170,7 @@ function Evaluation({ trial: t, trials, params, templates, template, setTpl, eva
       const row = { trial_id: t.id, project_id: project.id, parameter_name: name, parameter_type: b.type === "passfail" ? "passfail" : b.type, rating_value: b.type === "rating" ? (v.rating === "" ? null : v.rating) : null, text_value: b.type === "text" || b.type === "passfail" ? txt(v.text) : null, numeric_value: b.type === "number" ? nm(v.num) : null, unit: txt(v.unit), remarks: txt(v.remarks) };
       const r = ex ? await supabase.from("npd_trial_evals").update(row).eq("id", ex.id) : await supabase.from("npd_trial_evals").insert(row); if (r.error) { err = r.error; break; }
     }
+    if (!err && notesDirty) { const r = await supabase.from("npd_trials").update({ eval_observations: txt(notes.eval_observations), eval_conditions: txt(notes.eval_conditions), eval_remarks: txt(notes.eval_remarks) }).eq("id", t.id); err = r.error; if (!err) reloadTrials(); }
     setBusy(false); if (err) { toast(err.message, "err"); return; } toast("Evaluation saved"); setVals({}); reload();
   };
   const ratings = all.map((b) => val(b)).filter((v, i) => all[i].type === "rating" && v.rating != null).map((v) => Number(v.rating));
@@ -174,16 +183,19 @@ function Evaluation({ trial: t, trials, params, templates, template, setTpl, eva
     <div>
       <div className="fx-bs-h"><div><h4 style={{ margin: 0 }}>Evaluation</h4><div className="small-muted">{avg != null ? `Average rating ${avg} of 5` : "Enter the checks done on this trial."} {params.filter((p) => p.is_mandatory).length ? "* = required" : ""}</div></div><span className="fx-sp" />
         <label className="small-muted">Checks for <select className="inp inp-filter" value={template ? template.id : "none"} onChange={(e) => setTpl(e.target.value)}>{templates.map((x) => <option key={x.id} value={x.id}>{x.template_name}</option>)}<option value="none">Only my own checks</option></select></label>
-        {canEdit && <button className="btn-primary sm" disabled={!changed.length || busy} onClick={save}>{busy ? "Saving…" : `Save evaluation${changed.length ? ` (${changed.length})` : ""}`}</button>}</div>
+        {canEdit && <button className="btn-primary sm" disabled={(!changed.length && !notesDirty) || busy} onClick={save}>{busy ? "Saving…" : `Save evaluation${changed.length + (notesDirty ? 1 : 0) ? ` (${changed.length + (notesDirty ? 1 : 0)})` : ""}`}</button>}</div>
+      {canEdit && <div className="fx-quick small-muted">Quick rate empty stars: {[1, 2, 3, 4, 5].map((n) => <button key={n} className="fx-mini" onClick={() => quick(n)}>★ {n}</button>)}{prev && <button className="fx-mini" onClick={copyPrev}>Copy from {prev.batch_no}</button>}</div>}
       <div className="fx-ev">{all.map((b) => { const v = val(b); return (
         <div key={b.name} className="fx-ev-r"><div className="fx-ev-n"><b>{b.name}{b.mandatory ? " *" : ""}</b><small>{b.type === "rating" ? "rating 1-5" : b.type === "passfail" ? "pass / fail" : b.type}</small></div>
-          <div>{b.type === "rating" ? <div className="fx-stars">{[1, 2, 3, 4, 5].map((n) => <button key={n} disabled={!canEdit} className={Number(v.rating) === n ? "on" : ""} onClick={() => set(b.name, { rating: Number(v.rating) === n ? "" : n })}>{n}</button>)}</div>
+          <div>{b.type === "rating" ? <div className="fx-stars fx-star5">{[1, 2, 3, 4, 5].map((n) => <button key={n} disabled={!canEdit} className={Number(v.rating) >= n ? "on" : ""} title={`${n} of 5`} onClick={() => set(b.name, { rating: Number(v.rating) === n ? "" : n })}>★</button>)}</div>
             : b.type === "passfail" ? <div className="fx-stars">{[["pass", "Pass"], ["fail", "Fail"]].map(([k, l]) => <button key={k} disabled={!canEdit} className={`${v.text === k ? "on" : ""} ${k}`} onClick={() => set(b.name, { text: v.text === k ? "" : k })}>{l}</button>)}</div>
             : b.type === "number" ? <div className="fx-num"><input className="form-inp" disabled={!canEdit} inputMode="decimal" value={v.num} onChange={(e) => set(b.name, { num: e.target.value })} /><input className="form-inp" style={{ width: 70 }} disabled={!canEdit} placeholder="unit" value={v.unit} onChange={(e) => set(b.name, { unit: e.target.value })} /></div>
             : <input className="form-inp" disabled={!canEdit} value={v.text} onChange={(e) => set(b.name, { text: e.target.value })} placeholder="Write what you observed" />}</div>
           <input className="form-inp" disabled={!canEdit} value={v.remarks} onChange={(e) => set(b.name, { remarks: e.target.value })} placeholder="Remarks" /></div>); })}
         {all.length === 0 && <div className="small-muted" style={{ padding: 10 }}>No checks yet. Choose a formula type above, or add your own below.</div>}</div>
       {canEdit && <div className="fx-addchk"><input className="form-inp" placeholder="Add your own check, e.g. Viscosity" value={newName} onChange={(e) => setNewName(e.target.value)} /><select className="inp inp-filter" value={newType} onChange={(e) => setNewType(e.target.value)}><option value="rating">Rating 1-5</option><option value="text">Text</option><option value="number">Number</option><option value="passfail">Pass/Fail</option></select><button className="btn-ghost sm" disabled={!newName.trim()} onClick={() => { setCustom((c) => [...c, { name: newName.trim(), type: newType, mandatory: false }]); setNewName(""); }}>＋ Add check</button></div>}
+      <div className="fx-sec" style={{ marginTop: 14 }}>Evaluation Notes</div>
+      <div className="fx-notes fx-notes3">{[["eval_observations", "General observations", "Overall look, feel and behaviour of this trial"], ["eval_conditions", "Test conditions", "e.g. room 25 °C, 24 h after making, 50 g in glass jar"], ["eval_remarks", "Additional remarks", "Anything else worth remembering"]].map(([k, l, ph]) => <label key={k}>{l}<textarea className="form-inp" rows={2} disabled={!canEdit} value={notes[k]} placeholder={ph} onChange={(e) => setNotes((x) => ({ ...x, [k]: e.target.value }))} /></label>)}</div>
       {others.length > 1 && names.length > 0 && <><div className="fx-sec" style={{ marginTop: 14 }}>Compared with the other trials</div>
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Check</th>{others.map((x) => <th key={x.id} className={x.id === t.id ? "fx-cur" : ""}>{x.batch_no}</th>)}</tr></thead><tbody>{names.map((n) => <tr key={n}><td>{n}</td>{others.map((x) => { const e = allEvals.find((y) => y.trial_id === x.id && String(y.parameter_name).toLowerCase() === n.toLowerCase()); return <td key={x.id} className={x.id === t.id ? "fx-cur" : ""}>{show(e)}</td>; })}</tr>)}</tbody></table></div></>}
     </div>
@@ -191,20 +203,21 @@ function Evaluation({ trial: t, trials, params, templates, template, setTpl, eva
 }
 
 function Decision({ trial: t, project, canEdit, reload, chk, formula, onNewVersion }) {
-  const [dec, setDec] = useState(t.decision || ""); const [next, setNext] = useState(t.next_action || ""); const [rem, setRem] = useState(t.remarks || ""); const [busy, setBusy] = useState(false);
+  const [dec, setDec] = useState(t.decision || ""); const [next, setNext] = useState(t.next_action || ""); const [rem, setRem] = useState(t.remarks || ""); const [busy, setBusy] = useState(false); const [st, setSt] = useState(t.trial_status === "closed" || t.trial_status === "hold" ? t.trial_status : "open");
   const missing = chk.items.filter((i) => i.level === "bad" || i.level === "warn");
-  const save = async (value) => {
-    setBusy(true); const d = value === undefined ? dec : value;
-    const r = await run(supabase.from("npd_trials").update({ decision: d || null, trial_status: d ? "closed" : "open", next_action: txt(next), remarks: txt(rem) }).eq("id", t.id), d ? "Decision recorded" : "Trial reopened"); setBusy(false); if (r.ok) reload();
+  const save = async (value, status) => {
+    setBusy(true); const d = value === undefined ? dec : value; const st2 = status || st;
+    const r = await run(supabase.from("npd_trials").update({ decision: d || null, trial_status: d ? (st2 === "open" ? "closed" : st2) : st2, next_action: txt(next), remarks: txt(rem) }).eq("id", t.id), d ? "Decision recorded" : status === "open" ? "Trial reopened" : "Status saved"); setBusy(false); if (r.ok) reload();
   };
   return (
     <div>
       <div className="fx-bs-h"><div><h4 style={{ margin: 0 }}>Decision</h4><div className="small-muted">What happens to this trial?</div></div></div>
       {missing.length > 0 && <div className="rg-note amber" style={{ marginBottom: 10 }}>Before deciding: {missing.map((i) => i.title).join(" · ")}</div>}
-      <div className="fx-dec">{DECISIONS.map(([k, l, kind]) => <button key={k} disabled={!canEdit} className={`${dec === k ? "on" : ""} ${kind}`} onClick={() => setDec(k)}>{dec === k ? "● " : "○ "}{l}</button>)}</div>
-      <div className="fx-notes"><label>Next action<textarea className="form-inp" rows={2} disabled={!canEdit} value={next} onChange={(e) => setNext(e.target.value)} placeholder="e.g. reduce thickener by 0.2%, make trial 3" /></label>
+      <div className="fx-dec">{DECISIONS.map(([k, l, kind]) => <button key={k} disabled={!canEdit} className={`${dec === k ? "on" : ""} ${kind}`} onClick={() => { setDec(k); if (st === "open") setSt("closed"); }}>{dec === k ? "● " : "○ "}{l}</button>)}</div>
+      <div className="fx-notes fx-notes3"><label>Status<select className="form-inp" disabled={!canEdit} value={st} onChange={(e) => setSt(e.target.value)}><option value="open">Open</option><option value="closed">Completed</option><option value="hold">On Hold</option></select></label>
+        <label>Next action<textarea className="form-inp" rows={2} disabled={!canEdit} value={next} onChange={(e) => setNext(e.target.value)} placeholder="e.g. reduce thickener by 0.2%, make trial 3" /></label>
         <label>Remarks<textarea className="form-inp" rows={2} disabled={!canEdit} value={rem} onChange={(e) => setRem(e.target.value)} placeholder="Result notes" /></label></div>
-      {canEdit && <div className="npd-actions" style={{ marginTop: 10 }}><button className="btn-primary" disabled={busy || !dec} onClick={() => save()}>Save decision</button>{t.decision && <button className="btn-ghost" disabled={busy} onClick={() => { setDec(""); save(""); }}>Reopen trial</button>}
+      {canEdit && <div className="npd-actions" style={{ marginTop: 10 }}><button className="btn-primary" disabled={busy || (!dec && st === (t.trial_status || "open"))} onClick={() => save()}>{dec ? "Save decision" : "Save status"}</button>{t.decision && <button className="btn-ghost" disabled={busy} onClick={() => { setDec(""); setSt("open"); save("", "open"); }}>Reopen trial</button>}
         {(dec === "rework_needed" || t.decision === "rework_needed") && formula && <button className="btn-ghost" onClick={onNewVersion} title="Makes a new draft formula version from this trial's formula, with this trial as the reason">Start the next formula version</button>}</div>}
     </div>
   );
