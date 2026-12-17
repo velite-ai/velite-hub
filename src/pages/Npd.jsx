@@ -4,6 +4,7 @@ import { useData, toast } from "../lib/data";
 import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox } from "../components/ui";
 import { CATS, catLabel, STAGES8, STAGE8_BY_KEY, stageKey, stagePatch, TYPE_LABEL, isLive, isStuck, idleDays, latestFormula, formulaTotal, totalState } from "../lib/npd";
+import { downloadCsv, parseCsv, tableFrom, isoDate, readFile } from "../lib/csv";
 import Project from "./NpdProject";
 import Ingredients from "./NpdIngredients";
 
@@ -14,7 +15,7 @@ const NAV = [["dashboard", "🏠", "Dashboard"], ["projects", "📁", "Projects"
 
 export default function Npd() {
   const { npdProjects, npdFormulas, npdTrials, npdNotes, npdItems, npdReference, canNpdEdit } = useData();
-  const [view, setView] = useState("dashboard"); const [shape, setShape] = useState("board"); const [openId, setOpenId] = useState(null); const [filter, setFilter] = useState("all"); const [q, setQ] = useState(""); const [adding, setAdding] = useState(false);
+  const [view, setView] = useState("dashboard"); const [shape, setShape] = useState("board"); const [openId, setOpenId] = useState(null); const [sort, setSort] = useState("default"); const [importing, setImporting] = useState(false); const [filter, setFilter] = useState("all"); const [q, setQ] = useState(""); const [adding, setAdding] = useState(false);
   const today = todayISO();
   // when anything last happened on a project: the project, its formulas, trials and notes
   const touched = useMemo(() => { const m = {}; const add = (id, t) => { if (id && t) (m[id] ||= []).push(t); }; npdFormulas.rows.forEach((f) => add(f.project_id, f.updated_at)); npdTrials.rows.forEach((t) => add(t.project_id, t.updated_at)); npdNotes.rows.forEach((n) => add(n.project_id, n.created_at)); return m; }, [npdFormulas.rows, npdTrials.rows, npdNotes.rows]);
@@ -28,6 +29,12 @@ export default function Npd() {
       && (filter !== "stuck" || isStuck(p, touched[p.id] || [], today))
       && (!s || [p.product_name, p.brand_name, p.client_name, p.code].join(" ").toLowerCase().includes(s)));
   }, [npdProjects.rows, filter, q, touched, today]);
+  const sorted = useMemo(() => {
+    const d = (p) => String(p.created_at || ""); const nm = (p) => String(p.product_name || p.brand_name || "").toLowerCase();
+    const by = { newest: (a, b) => d(b).localeCompare(d(a)), oldest: (a, b) => d(a).localeCompare(d(b)), due: (a, b) => (a.target_launch_date || "9999").localeCompare(b.target_launch_date || "9999"), name: (a, b) => nm(a).localeCompare(nm(b)) }[sort];
+    return by ? rows.slice().sort(by) : rows;
+  }, [rows, sort]);
+  const exportProjects = () => downloadCsv(`npd-projects-${todayISO()}.csv`, [["Code", "Product", "Client", "Brand", "Type", "Category", "Stage", "Status", "Priority", "Start date", "Target launch date", "Created on", "Notes"], ...sorted.map((p) => [p.code, p.product_name, p.client_name, p.brand_name, TYPE_LABEL[p.project_type] || p.project_type, catLabel(p.product_category) === "—" ? "" : catLabel(p.product_category), STAGE8_BY_KEY[stageKey(p)].label, String(p.status || "").replace(/_/g, " "), p.priority, p.start_date, p.target_launch_date, String(p.created_at || "").slice(0, 10), p.remarks])]);
   const stuckList = useMemo(() => live.filter((p) => isStuck(p, touched[p.id] || [], today)), [live, touched, today]);
   const opened = openId ? npdProjects.rows.find((p) => p.id === openId) : null;
   const go = (k) => { setView(k); setOpenId(null); };
@@ -53,16 +60,19 @@ export default function Npd() {
         <div className="rg-search" style={{ flex: 1, minWidth: 220 }}><SearchBox value={q} onChange={setQ} placeholder="🔎 Search product, client, brand, code" /></div>
         <div className="tk-views">{FILTERS.map(([k, l]) => <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l}{k === "stuck" && stuckList.length ? ` (${stuckList.length})` : ""}</button>)}</div>
         <div className="tk-views">{[["board", "▦ Board"], ["list", "☰ List"]].map(([k, l]) => <button key={k} className={shape === k ? "on" : ""} onClick={() => setShape(k)}>{l}</button>)}</div>
+        <label className="small-muted">Sort <select className="inp inp-filter" value={sort} onChange={(e) => setSort(e.target.value)}><option value="default">Standard</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="due">Due date (soonest)</option><option value="name">Name A to Z</option></select></label>
+        <button className="btn-ghost sm" onClick={exportProjects} title="Download the projects shown, for Excel">⬇ Export Excel</button>
+        {canNpdEdit && <button className="btn-ghost sm" onClick={() => setImporting(true)}>⬆ Import Excel</button>}
       </div>
       {npdProjects.loading ? <div className="loading">Loading…</div> : shape === "list" || filter === "closed" ? (
         rows.length === 0 ? <Empty>{filter === "closed" ? "No closed projects." : "No projects match."}</Empty> : (
           <div className="nx-panel"><table className="tbl nx-tbl"><thead><tr><th>Code</th><th>Product</th><th>Client</th><th>Type</th><th>Stage</th><th>Priority</th><th>Status</th><th>Target</th><th>Last activity</th></tr></thead>
-            <tbody>{rows.slice().sort((a, b) => String(b.code || "").localeCompare(String(a.code || ""))).map((p) => { const idle = idleDays(p, touched[p.id] || [], today); const stuck = isStuck(p, touched[p.id] || [], today); return (
+            <tbody>{(sort === "default" ? rows.slice().sort((a, b) => String(b.code || "").localeCompare(String(a.code || ""))) : sorted).map((p) => { const idle = idleDays(p, touched[p.id] || [], today); const stuck = isStuck(p, touched[p.id] || [], today); return (
               <tr key={p.id} className="clickable" onClick={() => open(p.id)}><td className="mono">{p.code}</td><td><b>{p.product_name || p.brand_name}</b>{p.confidential && " 🔒"}</td><td>{p.client_name || "—"}</td><td>{TYPE_LABEL[p.project_type] || "—"}</td><td>{stageChip(p)}</td>
                 <td><span className={`nx-prio ${p.priority}`}>{p.priority}</span></td><td>{String(p.status || "").replace(/_/g, " ")}</td><td>{p.target_launch_date ? fmtDate(p.target_launch_date) : "—"}</td><td className={stuck ? "npd-red" : ""}>{idle == null ? "—" : idle === 0 ? "today" : `${idle} days ago`}</td></tr>); })}</tbody></table></div>)
       ) : (
         <div className="npd-scroll"><div className="nx-board">{STAGES8.map((st, i) => {
-          const list = rows.filter((p) => stageKey(p) === st.k).sort((a, b) => (isStuck(b, touched[b.id] || [], today) ? 1 : 0) - (isStuck(a, touched[a.id] || [], today) ? 1 : 0) || (a.target_launch_date || "9999").localeCompare(b.target_launch_date || "9999"));
+          const list = sort === "default" ? rows.filter((p) => stageKey(p) === st.k).sort((a, b) => (isStuck(b, touched[b.id] || [], today) ? 1 : 0) - (isStuck(a, touched[a.id] || [], today) ? 1 : 0) || (a.target_launch_date || "9999").localeCompare(b.target_launch_date || "9999")) : sorted.filter((p) => stageKey(p) === st.k);
           return <div key={st.k} className="nx-col" style={{ "--c": st.color, "--s": st.soft }}><h4><span><em className="nx-no">{i + 1}</em>{st.label}</span><i>{list.length}</i></h4><div className="npd-hint">{st.hint}</div>{list.length === 0 ? <div className="small-muted" style={{ padding: 6 }}>Nothing here</div> : list.map(card)}</div>;
         })}</div></div>)}
     </>
@@ -89,6 +99,7 @@ export default function Npd() {
           {canNpdEdit && (view === "dashboard" || view === "projects") && <button className="nx-new" onClick={() => setAdding(true)}>＋ New project</button>}</div>}
         {body}
       </div>
+      {importing && <ImportProjects existing={npdProjects.rows} onClose={() => setImporting(false)} onDone={() => { setImporting(false); npdProjects.reload(); }} />}
       {adding && <NewProject onClose={() => setAdding(false)} onCreated={(id) => { setAdding(false); setView("projects"); setOpenId(id); }} />}
     </div>
   );
@@ -177,6 +188,50 @@ function NewProject({ onClose, onCreated }) {
       </div>
       <Field label="Notes"><textarea className="form-inp" rows={2} value={f.remarks} onChange={set("remarks")} /></Field>
       {f.project_type === "third_party" && <div className="rg-note amber">Third-party projects are confidential: only owners and the people you name on the project can open them.</div>}
+    </Modal>
+  );
+}
+
+const TYPE_IN = { internal: "internal", thirdparty: "third_party", third: "third_party", tp: "third_party", newproduct: "new_product", new: "new_product" };
+const IMPORT_COLS = { product_name: ["product", "productname", "name"], client_name: ["client", "clientname", "party"], project_type: ["type", "projecttype"], brand_name: ["brand", "brandname"], product_category: ["category"], target_launch_date: ["targetlaunchdate", "targetdate", "duedate", "due", "target"], priority: ["priority"], remarks: ["notes", "remarks", "note"] };
+function ImportProjects({ existing, onClose, onDone }) {
+  const [plan, setPlan] = useState(null); const [busy, setBusy] = useState(false);
+  const template = () => downloadCsv("npd-projects-import-template.csv", [["Product", "Client", "Type", "Brand", "Category", "Target launch date", "Priority", "Notes"], ["Niacinamide serum 10%", "", "Internal", "Velite", "", "2027-03-31", "Medium", "Example row: delete it"], ["Face wash", "Sample Client", "Third-party", "SC Care", "", "31-03-2027", "High", ""]]);
+  const pick = async (e) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    const { items, missing } = tableFrom(parseCsv(await readFile(f)), IMPORT_COLS);
+    if (missing.includes("product_name")) { setPlan({ error: "The file needs a column named Product." }); return; }
+    const cats = Object.fromEntries(CATS.flatMap(([k, l]) => [[k.toLowerCase(), k], [l.toLowerCase(), k]]));
+    const have = new Set(existing.filter((p) => !p.deleted_at).map((p) => `${String(p.product_name || "").toLowerCase().trim()}|${String(p.client_name || "").toLowerCase().trim()}`));
+    const seen = new Set();
+    const rows = items.map((r) => {
+      const type = TYPE_IN[r.project_type.toLowerCase().replace(/[^a-z]/g, "")] || (r.project_type ? null : (r.client_name ? "third_party" : "internal"));
+      const date = isoDate(r.target_launch_date); const pr = r.priority.toLowerCase();
+      const key = `${r.product_name.toLowerCase()}|${r.client_name.toLowerCase()}`;
+      const bad = !r.product_name ? "No product name" : !type ? `Type "${r.project_type}" not understood (Internal, Third-party, New product)` : type === "third_party" && !r.client_name ? "Third-party needs a client" : r.target_launch_date && !date ? `Date "${r.target_launch_date}" not understood` : r.priority && !["high", "medium", "low"].includes(pr) ? `Priority "${r.priority}" not understood` : null;
+      const dup = !bad && (have.has(key) || seen.has(key)); seen.add(key);
+      return { ...r, type, date, pr: pr || "medium", cat: cats[r.product_category.toLowerCase()] || null, bad, dup };
+    });
+    setPlan({ rows, name: f.name });
+  };
+  const go = async () => {
+    const ok = plan.rows.filter((r) => !r.bad && !r.dup); if (!ok.length) return;
+    setBusy(true);
+    const year = new Date().getFullYear(); const n = existing.filter((p) => String(p.code || "").includes(`-${year}-`)).map((p) => Number(String(p.code).split("-").pop()) || 0); let next = n.length ? Math.max(...n) : 0;
+    const recs = ok.map((r) => ({ code: `VH-NPD-${year}-${String(++next).padStart(3, "0")}`, product_name: r.product_name, client_name: txt(r.client_name), project_type: r.type, product_category: r.cat, brand_name: txt(r.brand_name), target_launch_date: r.date, priority: r.pr, remarks: txt(r.remarks), ...stagePatch("idea_intake"), status: "active", confidential: r.type === "third_party" }));
+    const e = (await supabase.from("npd_projects").insert(recs)).error; setBusy(false);
+    if (e) { toast(e.message, "err"); return; }
+    toast(`${recs.length} project${recs.length > 1 ? "s" : ""} created`); onDone();
+  };
+  const good = plan?.rows?.filter((r) => !r.bad && !r.dup).length || 0;
+  return (
+    <Modal wide title="Import projects from Excel" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button>{plan?.rows && <button className="btn-primary" onClick={go} disabled={busy || !good}>{busy ? "Creating…" : `Create ${good} project${good === 1 ? "" : "s"}`}</button>}</>}>
+      <p className="small-muted">Save your Excel sheet as <b>CSV</b> and choose it here. Columns: Product (needed), Client, Type, Brand, Category, Target launch date, Priority, Notes. New projects start at Idea Intake and get the next project code. <button className="btn-ghost sm" onClick={template}>⬇ Download a sample file</button></p>
+      <input type="file" accept=".csv,text/csv" onChange={pick} />
+      {plan?.error && <div className="rg-note amber" style={{ marginTop: 8 }}>{plan.error}</div>}
+      {plan?.rows && <>
+        <p className="small-muted" style={{ marginTop: 8 }}>{plan.rows.length} rows read: <b>{good}</b> will be created{plan.rows.filter((r) => r.dup).length ? `, ${plan.rows.filter((r) => r.dup).length} skipped (same product and client already exist)` : ""}{plan.rows.filter((r) => r.bad).length ? `, ${plan.rows.filter((r) => r.bad).length} need fixing` : ""}.</p>
+        <div className="table-wrap" style={{ maxHeight: 300, overflow: "auto" }}><table className="tbl"><thead><tr><th>Row</th><th>Product</th><th>Client</th><th>Type</th><th>Due</th><th></th></tr></thead><tbody>{plan.rows.slice(0, 200).map((r) => <tr key={r._row}><td>{r._row}</td><td>{r.product_name}</td><td>{r.client_name}</td><td>{TYPE_LABEL[r.type] || r.project_type}</td><td>{r.date || ""}</td><td>{r.bad ? <span className="npd-red">{r.bad}</span> : r.dup ? <span className="small-muted">already exists</span> : "✓"}</td></tr>)}</tbody></table></div></>}
     </Modal>
   );
 }
