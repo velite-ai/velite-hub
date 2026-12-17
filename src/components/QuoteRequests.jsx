@@ -238,6 +238,17 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
     </div>
     {!pricing && d.isApprover && d.lineCosts?.rows?.find((c) => c.line_id === l.id)?.build && <BuildView b={d.lineCosts.rows.find((c) => c.line_id === l.id).build} />}
     <div className="small-muted" style={{ fontSize: 12.5 }}>Packaging: {(lpack || []).map((p) => `${p.name}${isPrinted(p.category) ? (printed ? " (printed, included)" : " (printed, left out)") : ""}`).join("; ") || "none chosen"}</div>
+    {pricing && fcode && (() => {
+      const bp = packOf(fcode); if (!bp.length) return null;
+      const ids = (a) => (a || []).map((x) => `${x.id}`).sort().join("|"); if (ids(bp) === ids(lpack)) return null;
+      const rt = (x) => { const v = d.rates?.[x.id]; return v > 0 ? ` ₹${money(v)}` : ""; };
+      return <div style={{ fontSize: 12.5, background: "#fffbeb", border: "1px solid #fcd34d", borderRadius: 6, padding: "6px 10px", margin: "6px 0" }}>
+        <b>⚠ Packing differs from the BOM formula {fcode}.</b>
+        <div>This quote: {(lpack || []).map((x) => `${x.name}${d.rates?.[x.id] > 0 ? ` ₹${money(d.rates[x.id])}` : ""}`).join("; ") || "none"}</div>
+        <div>BOM formula: {bp.map((x) => `${x.name}${rt(x)}`).join("; ")}</div>
+        <button type="button" className="btn-ghost sm" style={{ marginTop: 4 }} onClick={() => setDraft({ packaging: bp, pick: {} })}>Use the BOM's packing</button>
+        <span className="small-muted"> Nothing changes unless you press it. If the request's packing was chosen on purpose, leave it.</span></div>;
+    })()}
     {pricing && <div style={{ marginTop: 8, display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,320px),1fr))", gap: 14 }}>
       <div>
         <b style={{ fontSize: 13 }}>How the price is built (per piece)</b>
