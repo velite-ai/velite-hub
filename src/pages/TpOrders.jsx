@@ -361,7 +361,7 @@ function OrderForm({ row, onClose }) {
   const [mats, setMats] = useState(() => saved.map((m) => ({ ...m, kind: kindOf(m.item_type, m.kind), by_party: !!m.by_party })));
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState([]); // more products on the same order form (new orders only): one order is saved for each
-  const [copied, setCopied] = useState(null); const [otherPack, setOtherPack] = useState(false); const [addHand, setAddHand] = useState(null);
+  const [copied, setCopied] = useState(null); const [otherPack, setOtherPack] = useState(false); const [linkIt, setLinkIt] = useState(true); const [addHand, setAddHand] = useState(null);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const parties = useMemo(() => tpoParties.rows.filter((p) => p.is_active), [tpoParties.rows]);
   const prodLabel = (p) => `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}`;
@@ -371,6 +371,7 @@ function OrderForm({ row, onClose }) {
   const brands = useMemo(() => { const mine = partyProducts; const src = mine.length ? mine : products; return [...new Set(src.map((p) => p.brand_name))].sort(); }, [products, partyProducts]);
   const packSizes = useMemo(() => [...new Set(products.filter((p) => normName(p.brand_name) === normName(f.brand_name) && p.pack_size).map((p) => p.pack_size))].sort(), [products, f.brand_name]);
   const comm = useMemo(() => (f.party_id && f.product_id ? tpoCommercials.rows.filter((c) => c.is_active && c.party_id === f.party_id && c.product_id === f.product_id) : []), [tpoCommercials.rows, f.party_id, f.product_id]);
+  const price = Number(String(f.order_price || "").trim()), priceOk = /^[0-9]+(\.[0-9]+)?$/.test(String(f.order_price || "").trim()) && price > 0;
   const ppc = comm.find((c) => c.id === f.ppc_id) || (comm.length === 1 ? comm[0] : null);
   const approval = useMemo(() => tpoApprovals.rows.find((a) => a.approval_number.toLowerCase() === f.retention_approval_number.trim().toLowerCase()), [tpoApprovals.rows, f.retention_approval_number]);
   // Trademark status comes from the Trademarks app (Third-party Brands) when the brand is listed there
@@ -538,6 +539,11 @@ function OrderForm({ row, onClose }) {
       const w = await supabase.rpc("tpo_party_update", { p_party: body.party_id, p_changes: { email: f.email_address, phone: f.contact_no, billing_address: f.billing_address, delivery_address: f.delivery_address }, p_order: id });
       if (!w.error && Array.isArray(w.data) && w.data.length) { const nm_ = { email: "email", phone: "contact no.", billing_address: "billing address", delivery_address: "delivery address" }; tpoParties.reload(); toast(`Party master updated: ${w.data.map((k) => nm_[k]).join(", ")}`); }
     }
+    // a party and a product that are not linked yet: save the link (an Agreed rates entry; the order's price becomes the rate when it is a valid number)
+    if (body.party_id && body.product_id && linkIt && !tpoCommercials.rows.some((c) => c.is_active && c.party_id === body.party_id && c.product_id === body.product_id)) {
+      const lk = await supabase.from("tpo_commercials").insert({ party_id: body.party_id, product_id: body.product_id, rate_per_unit_ex_gst: priceOk ? price : null, gst_percent: 18, is_active: true, source_list: "Order", notes: "Linked from an order" });
+      if (lk.error) toast("The order is saved, but the party and product could not be linked: " + lk.error.message, "err"); else { tpoCommercials.reload(); toast("Party and product linked (Agreed rates)"); }
+    }
     if (isNew) {
       const extra = more.filter((m) => String(m.brand_name || "").trim());
       let made = 0;
@@ -637,6 +643,7 @@ function OrderForm({ row, onClose }) {
         <Field label="Batch status" hint="Moving past Under Designing needs quantity and price. Production Done moves the order to Awaiting dispatch. Order Closed needs the dispatch details at the bottom."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
       </div>
       {isNew && <MoreProducts f={f} more={more} setMore={setMore} products={products} partyProducts={partyProducts} />}
+      {f.party_id && f.product_id && !comm.length && <label className="chk" style={{ display: "block", margin: "8px 0", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 6, padding: "6px 10px" }}><input type="checkbox" checked={linkIt} onChange={(e) => setLinkIt(e.target.checked)} /> <b>Link this product to this party</b> when I save <small className="small-muted">(adds it to Agreed rates{priceOk ? `, with ₹${price} per piece as the rate` : ", rate left empty"}; next orders of this party find the product by themselves)</small></label>}
       {d.canQuotes && <OrderQuoteBox row={row} f={f} busy={busy} onRequest={() => save({ quote: true })} />}
       <h4 className="tp-h">Advance payment</h4>
       <div className="form-grid">
