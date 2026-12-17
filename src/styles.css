@@ -1670,3 +1670,6 @@ img{max-width:100%;}
 .fx-num { display: flex; gap: 6px; } .fx-addchk { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; } .fx-addchk input { flex: 1; min-width: 180px; } .fx-cur { background: #f0fdfa; font-weight: 700; }
 .fx-dec { display: grid; gap: 8px; margin-bottom: 12px; } .fx-dec button { text-align: left; padding: 11px 14px; border: 1px solid var(--fxb); background: #fff; border-radius: 10px; cursor: pointer; font-weight: 600; } .fx-dec button.on.pass { border-color: #16a34a; background: #f0fdf4; color: #166534; } .fx-dec button.on.change { border-color: #d97706; background: #fffbeb; color: #92400e; } .fx-dec button.on.rejected { border-color: #dc2626; background: #fef2f2; color: #991b1b; }
 @media print { .fx-save, .fx-bar, .fx-side { display: none; } }
+.fx-star5 button { width: 34px; font-size: 18px; color: #cbd5e1; padding: 0; } .fx-star5 button.on { background: #fff; color: #f59e0b; border-color: #f59e0b; }
+.fx-quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.fx-notes3 { grid-template-columns: 1fr; }
