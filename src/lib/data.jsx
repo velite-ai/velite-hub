@@ -70,6 +70,7 @@ export function DataProvider({ me, children }) {
   const npdFormulas = useTable("npd_formulas", { enabled: canNpd, order: "version_number", ascending: true });
   const npdItems = useTable("npd_formula_items", { enabled: canNpd, order: "position", ascending: true });
   const npdTrials = useTable("npd_trials", { enabled: canNpd, order: "trial_date", ascending: false });
+  const npdEvals = useTable("npd_trial_evals", { enabled: canNpd, order: "created_at", ascending: true });
   const npdNotes = useTable("npd_notes", { enabled: canNpd, order: "created_at", ascending: false });
   const npdIngredients = useTable("npd_ingredients", { enabled: canNpd, order: "inci_name", ascending: true });
   const npdReference = useTable("npd_reference", { enabled: canNpd, order: "created_at", ascending: true });
@@ -120,7 +121,7 @@ export function DataProvider({ me, children }) {
   const cmpDocs = useTable("hub_cmp_docs", { enabled: isStaff, order: "created_at", ascending: true });
   const chkHeads = useTable("hub_chk_heads", { enabled: isStaff, order: "dept", ascending: true });
 
-  const value = { qcLog, canQuotes, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
+  const value = { qcLog, canQuotes, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
     iprNotices, iprThird, iprDocs, iprMatters, iprOptions,
     cmpItems, cmpLib, cmpFirms, cmpAssign, cmpLic, chkPoints, chkAnswers, chkHeads, cmpDocs, notifs };
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;
