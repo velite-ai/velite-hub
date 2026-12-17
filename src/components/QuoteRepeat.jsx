@@ -165,12 +165,14 @@ export function CostBox({ cost, earlier, rate, src, kept, revisedFrom }) {
         <tr><td style={cell}>Processing</td><td style={r}>₹{money(p.processing)}</td></tr>
         <tr><td style={cell}>Wastage ({p.wastePct}% on material)</td><td style={r}>₹{money(p.waste)}</td></tr>
         <tr style={{ fontWeight: 700 }}><td style={cell}>Making cost</td><td style={r}>₹{money(cost.nowMaking)}</td></tr>
+        {cost.packing?.items?.map((x) => <tr key={x.id}><td style={cell}>{x.name}{x.qty !== 1 ? ` × ${x.qty}` : ""} <small className="small-muted">{x.rate > 0 ? "packing, BOM rate" : "no rate"}</small></td><td style={r}>₹{money(x.value)}</td></tr>)}
+        {cost.packing?.items?.length > 0 && <tr style={{ fontWeight: 700 }}><td style={cell}>Making + packing cost</td><td style={r}>₹{money(cost.nowMaking + cost.packing.total)}</td></tr>}
         {cost.packingThen > 0 && <tr><td style={cell}>Packing at the last quote</td><td style={r}>₹{money(cost.packingThen)}</td></tr>}
         {cost.miscThen > 0 && <tr><td style={cell}>Other charges at the last quote</td><td style={r}>₹{money(cost.miscThen)}</td></tr>}
         <tr><td style={cell}>{src?.origin === "bom" ? "BOM sell price" : "Rate being approved"}</td><td style={{ ...r, fontWeight: 700 }}>₹{money(rate)}</td></tr>
         {revisedFrom != null && <tr><td style={cell}>Revised from</td><td style={r}>₹{money(revisedFrom)}</td></tr>}
         <tr><td style={cell}>Margin over making cost</td><td style={r}>{cost.nowMaking > 0 ? `${Math.round(((num(rate) - num(cost.extra)) / cost.nowMaking - 1) * 1000) / 10}%` : "—"}</td></tr></tbody></table>}
-      {p && cost.bomOnly && <div className="small-muted" style={{ fontSize: 12 }}>Packing is not included here: no earlier quote has a saved cost build-up.</div>}
+      {p && cost.bomOnly && (cost.packing?.items?.length ? <div className="small-muted" style={{ fontSize: 12 }}>Packing is the BOM formula's packing at BOM rates (no earlier quote has a saved cost build-up).{cost.packing.missing?.length ? ` No rate for: ${cost.packing.missing.join(", ")}.` : ""}</div> : <div className="small-muted" style={{ fontSize: 12 }}>Packing is not included here: the BOM formula lists no packing and no earlier quote has a saved cost build-up.</div>)}
     </div>
     <div>
       <b>Earlier prices of this product</b>
@@ -232,7 +234,13 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
         if (mNow != null && mNow < mThen - 0.05) warn.push(`Margin at this rate is ${mNow}% now against ${mThen}% then.`); }
     } else if (formula) {
       const row = d.costs.find((c) => c.code === formula), lc = row ? lineCost(row, [], d.rates, false, d.purchase, 0) : null;
-      if (lc) { const nowMaking = lc.parts.rm + lc.parts.processing + (lc.wastePct / 100) * lc.parts.rm; cost = { bomOnly: true, nowMaking, mNow: nowMaking > 0 ? Math.round(((num(l.proposed_price) - nowMaking) / nowMaking) * 1000) / 10 : null, parts: { rm: lc.parts.rm, processing: lc.parts.processing, wastePct: lc.wastePct, waste: (lc.wastePct / 100) * lc.parts.rm } }; }
+      if (lc) { const nowMaking = lc.parts.rm + lc.parts.processing + (lc.wastePct / 100) * lc.parts.rm;
+        // packing from the BOM formula (bottle, cap, carton...) at BOM / Purchase rates
+        const cat = d.catalog || { formulas: [], packing: [] }, fm = cat.formulas.find((x) => x.code === formula), pcs = Number(fm?.pcs) || 1, pb = Object.fromEntries((cat.packing || []).map((x) => [x.id, x]));
+        const plist = (fm?.pack || []).map((q) => ({ id: q.id, name: pb[q.id]?.name || q.id, category: pb[q.id]?.category || "", qty_pc: Math.round((q.qty / pcs) * 10000) / 10000 }));
+        const pk = plist.length ? lineCost(row, plist, d.rates, true, d.purchase, 0) : null;
+        const packing = pk ? { items: pk.items, total: pk.parts.unprinted + pk.parts.printed, missing: pk.missing } : null;
+        cost = { bomOnly: true, packing, nowMaking, mNow: nowMaking > 0 ? Math.round(((num(l.proposed_price) - nowMaking) / nowMaking) * 1000) / 10 : null, parts: { rm: lc.parts.rm, processing: lc.parts.processing, wastePct: lc.wastePct, waste: (lc.wastePct / 100) * lc.parts.rm } }; }
       else if (src.origin !== "bom") warn.push("No cost build-up saved with the last quote: the cost cannot be compared.");
     }
     const earlier = earlierOf(d, r, l);
@@ -265,7 +273,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
       </tbody></table>
       <div style={{ fontSize: 12.5, margin: "6px 0", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: 8, padding: "6px 10px" }}>
         <b>Owner check</b> · formula {formula || "—"} · {ok.join(" · ") || "no confirmations"}
-        {cost?.bomOnly ? <div>Rate is the BOM sell price. Raw material + processing + wastage today: <b>₹{money(cost.nowMaking)}</b> (packing not included); margin over that: <b>{cost.mNow}%</b>.</div> : cost ? <div>Raw material + processing + wastage: <b>₹{money(cost.nowMaking)}</b> today against ₹{money(cost.thenMaking)} at the last quote ({cost.move > 0 ? "+" : ""}{cost.move}%). Packing and misc as then: ₹{money(cost.extra)}. Margin at this rate: <b>{cost.mNow}%</b> now, {cost.mThen}% then.</div> : <div className="small-muted">Cost comparison not available.</div>}
+        {cost?.bomOnly ? <div>Rate is the BOM sell price. Raw material + processing + wastage today: <b>₹{money(cost.nowMaking)}</b> {cost.packing?.items?.length ? <>; with packing <b>₹{money(cost.nowMaking + cost.packing.total)}</b>; margin over that: <b>{Math.round(((num(eff(l)) - (cost.nowMaking + cost.packing.total)) / (cost.nowMaking + cost.packing.total)) * 1000) / 10}%</b>.</> : <> (packing not included); margin over that: <b>{cost.mNow}%</b>.</>}</div> : cost ? <div>Raw material + processing + wastage: <b>₹{money(cost.nowMaking)}</b> today against ₹{money(cost.thenMaking)} at the last quote ({cost.move > 0 ? "+" : ""}{cost.move}%). Packing and misc as then: ₹{money(cost.extra)}. Margin at this rate: <b>{cost.mNow}%</b> now, {cost.mThen}% then.</div> : <div className="small-muted">Cost comparison not available.</div>}
         <CostBox cost={cost} earlier={earlier} rate={eff(l)} revisedFrom={changed(l) ? num(l.proposed_price) : null} src={src} />
         {s.order && (() => { const op = num(s.order.price), now = orderNow[s.order.id], bom = num(l.proposed_price), diff = bom > 0 ? Math.round(((op - bom) / bom) * 1000) / 10 : null;
           return <div style={{ marginTop: 4 }}><b>Party order rate</b> ₹{money(op)} <span className="small-muted">(Third-Party order of {s.order.date ? dmy(s.order.date) : "—"}, {s.order.brand}{s.order.qty ? `, ${Number(s.order.qty).toLocaleString("en-IN")} pcs` : ""})</span> · BOM rate ₹{money(bom)}{diff != null && <b style={{ color: Math.abs(diff) > 0.05 ? "#b45309" : "#0f766e" }}> · {diff > 0 ? "+" : ""}{diff}%</b>}
