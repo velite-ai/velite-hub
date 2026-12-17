@@ -105,6 +105,12 @@ function Detail({ d, r, lines, onClose }) {
   };
   const status = async (s, reason) => done(rpc("zq_set_status", { p_request: r.id, p_status: s, p_reason: reason || null }).then((x) => { if (!x.error) toast("Saved"); }));
   const cancelWithReason = () => { const why = window.prompt("Why is this request cancelled? (it is kept in Cancelled requests)"); if (why && why.trim()) status("cancelled", why.trim()); };
+  const reopenForPrice = async () => {
+    const why = window.prompt(`Why is the price of ${r.quote_no} being changed?${r.status === "sent" ? " (It has already been shared with the party.)" : ""}`); if (!why || !why.trim()) return;
+    setBusy(true); const { data, error } = await supabase.rpc("zq_reopen_for_price", { p_request: r.id, p_reason: why.trim() }); setBusy(false);
+    if (error) return toast(error.message, "err");
+    toast(`${data?.quote_no || "Quote"} reopened: set the new price and approve again${data?.was_shared ? ". It was already shared, so send the revised quote to the party again." : ""}`); d.reloadAll();
+  };
   const lost = async () => { const why = window.prompt("Why was this quote lost? (price, competitor, no reply, product not needed, other)"); if (why && why.trim()) status("lost", why.trim()); };
   const pdfLines = lines.map((l) => ({ ...l, price: prices[l.id]?.price }));
   const printed = r.include_printed;
@@ -136,6 +142,7 @@ function Detail({ d, r, lines, onClose }) {
       {["approved", "sent"].includes(r.status) && <button className="btn-primary" onClick={() => { setFollow(false); setMailOpen(true); }}>✉ Email to the party…</button>}
       {r.status === "sent" && <><button className="btn-ghost" onClick={() => { setFollow(true); setMailOpen(true); }}>✉ Send a reminder to the party…</button><button className="btn-ghost" disabled={busy} onClick={noteFollowup}>📝 I followed up (note it)</button></>}
       {r.status === "approved" && <button className="btn-ghost" disabled={busy} onClick={() => status("sent")}>Mark as shared (sent another way)</button>}
+      {d.isApprover && r.kind !== "repeat" && ["approved", "sent"].includes(r.status) && <button className="btn-ghost" disabled={busy} onClick={reopenForPrice}>✏️ Change the price…</button>}
       {["approved", "sent"].includes(r.status) && <><button className="btn-ghost" disabled={busy} onClick={() => status("accepted")}>Party accepted</button><button className="btn-ghost" disabled={busy} onClick={lost}>Lost</button><button className="btn-ghost" disabled={busy} onClick={() => status("expired")}>Expired</button></>}
     </div>}
     <ProformaBox d={d} r={r} lines={lines} prices={prices} company={company} revised={events.some((e) => e.kind === "repeat_approved" && (Array.isArray(e.detail?.revised) ? e.detail.revised.length : e.detail?.revised && Object.keys(e.detail.revised).length))} />
