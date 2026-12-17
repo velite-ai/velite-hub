@@ -59,7 +59,7 @@ export function trialState(t) {
   const d = String(t.decision || t.trial_status || "").toLowerCase();
   if (d.includes("reject")) return { key: "rejected", label: "Rejected" };
   if (d.includes("pass") || d.includes("approv") || d === "approved") return { key: "pass", label: "Passed" };
-  if (d.includes("modif") || d.includes("change") || d.includes("revise")) return { key: "change", label: "Change formula" };
+  if (d.includes("modif") || d.includes("change") || d.includes("revise") || d.includes("rework")) return { key: "change", label: "Change formula" };
   return { key: "open", label: "Waiting for result" };
 }
 
