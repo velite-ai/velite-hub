@@ -1673,3 +1673,4 @@ img{max-width:100%;}
 .fx-star5 button { width: 34px; font-size: 18px; color: #cbd5e1; padding: 0; } .fx-star5 button.on { background: #fff; color: #f59e0b; border-color: #f59e0b; }
 .fx-quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 .fx-notes3 { grid-template-columns: 1fr; }
+.fx-evn { grid-template-columns: repeat(3, 1fr); } .fx-evn textarea { height: 64px; min-height: 0; resize: vertical; font-size: 13px; } @media (max-width: 900px) { .fx-evn { grid-template-columns: 1fr; } }
