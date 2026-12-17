@@ -12,7 +12,7 @@ const nm = (v) => { const s = String(v ?? "").replace(/,/g, "").trim(); if (!s) 
 const norm = (s) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 // fields: [key, label, kind]  kind: "text" (default) | "area" | "num" | "bool" | ["select", options]
-function Editor({ title, table, row, fields, defaults, onClose, onSaved, extraBody, children, validate }) {
+function Editor({ title, table, row, fields, defaults, onClose, onSaved, extraBody, children, validate, afterSave }) {
   const [f, setF] = useState(() => Object.fromEntries(fields.map(([k, , kind]) => [k, row ? (row[k] ?? (kind === "bool" ? true : "")) : (defaults?.[k] ?? (kind === "bool" ? true : ""))])));
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === "checkbox" ? e.target.checked : e.target.value }));
@@ -20,9 +20,11 @@ function Editor({ title, table, row, fields, defaults, onClose, onSaved, extraBo
     const bad = validate?.(f); if (bad) { toast(bad, "err"); return; }
     setBusy(true);
     const body = { ...Object.fromEntries(fields.map(([k, , kind]) => [k, kind === "bool" ? !!f[k] : kind === "num" ? nm(f[k]) : txt(f[k])])), ...(extraBody?.(f) || {}) };
-    const r = row ? await supabase.from(table).update(body).eq("id", row.id) : await supabase.from(table).insert(body);
+    const r = row ? await supabase.from(table).update(body).eq("id", row.id) : await supabase.from(table).insert(body).select("id").single();
+    if (r.error) { setBusy(false); toast(r.error.code === "23505" ? "That one already exists." : r.error.message, "err"); return; }
+    const after = await afterSave?.(f, row?.id || r.data?.id);
     setBusy(false);
-    if (r.error) { toast(r.error.code === "23505" ? "That one already exists." : r.error.message, "err"); return; }
+    if (after) { toast(after, "err"); }
     toast("Saved"); onSaved(); onClose();
   };
   return (
@@ -74,7 +76,7 @@ export function Parties() {
 }
 
 export function Products() {
-  const { tpoProducts, tpoOrders, tpoEqProducts } = useData(); const [edit, setEdit] = useState(null);
+  const { tpoProducts, tpoOrders, tpoEqProducts, tpoParties, tpoCommercials } = useData(); const [edit, setEdit] = useState(null);
   const eqName = useMemo(() => Object.fromEntries(tpoEqProducts.rows.map((e) => [e.id, e.product_name])), [tpoEqProducts.rows]);
   const count = useMemo(() => { const m = {}; tpoOrders.rows.forEach((o) => { if (o.product_id && !o.deleted_at) m[o.product_id] = (m[o.product_id] || 0) + 1; }); return m; }, [tpoOrders.rows]);
   const F = [["brand_name", "Brand"], ["pack_size", "Pack size"], ["classification", "Classification"], ["approval_number", "Approval number"], ["mrp", "MRP"], ["comparative_product_name", "Comparative (Velite) product"],
@@ -83,7 +85,16 @@ export function Products() {
     <List heading="products" rows={tpoProducts.rows} total={tpoProducts.rows.length} search={(r) => `${r.brand_name} ${r.pack_size} ${r.classification} ${r.approval_number}`} onAdd={() => setEdit({})} onEdit={setEdit}
       cols={[["Brand", (r) => <b>{r.brand_name}</b>], ["Pack", (r) => r.pack_size || "—"], ["Classification", (r) => r.classification || "—"], ["Approval", (r) => r.approval_number || "—"], ["Eq. product", (r) => eqName[r.equivalent_product_id] || "—"], ["Orders", (r) => count[r.id] || 0]]} />
     {edit && <Editor title={edit.id ? edit.brand_name : "New product"} table="tpo_products" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoProducts.reload}
-      children={(f, setF) => <Field label="Equivalent (Eq.) product" hint="New orders of this product pick it up automatically."><select className="form-inp" value={f.equivalent_product_id || ""} onChange={(e) => setF((x) => ({ ...x, equivalent_product_id: e.target.value }))}><option value="">—</option>{tpoEqProducts.rows.filter((e) => e.is_active !== false).map((e) => <option key={e.id} value={e.id}>{e.product_name}</option>)}</select></Field>}
+      afterSave={async (f, productId) => {
+        const have = new Set(tpoCommercials.rows.filter((c) => c.product_id === productId && c.is_active).map((c) => c.party_id));
+        const add = (f._parties || []).filter((id) => !have.has(id)); if (!add.length || !productId) return null;
+        const ins = await supabase.from("tpo_commercials").insert(add.map((party_id) => ({ party_id, product_id: productId, gst_percent: 18, is_active: true, source_list: "Product", notes: "Linked from the product" })));
+        tpoCommercials.reload(); return ins.error ? "The product is saved, but linking the parties failed: " + ins.error.message : null; }}
+      children={(f, setF) => <><Field label="Parties that buy this product" hint="Pick the parties to link. The link is an entry in Agreed rates (the rate can stay empty until it is agreed). Existing links stay as they are."><div>
+        {edit.id && <div className="small-muted" style={{ marginBottom: 4 }}>Linked now: {tpoCommercials.rows.filter((c) => c.product_id === edit.id && c.is_active).map((c) => tpoParties.rows.find((p) => p.id === c.party_id)?.name).filter(Boolean).join(", ") || "none"}</div>}
+        {(f._parties || []).map((id) => <span key={id} className="chip" style={{ marginRight: 6 }}>{tpoParties.rows.find((p) => p.id === id)?.name} <a href="#x" onClick={(e) => { e.preventDefault(); setF((x) => ({ ...x, _parties: (x._parties || []).filter((i) => i !== id) })); }}>×</a></span>)}
+        <select className="form-inp" value="" onChange={(e) => { const v = e.target.value; if (v) setF((x) => ({ ...x, _parties: [...new Set([...(x._parties || []), v])] })); }}><option value="">＋ Add a party…</option>{tpoParties.rows.filter((p) => p.is_active !== false && !(f._parties || []).includes(p.id) && !(edit.id && tpoCommercials.rows.some((c) => c.product_id === edit.id && c.is_active && c.party_id === p.id))).sort((a, b) => a.name.localeCompare(b.name)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div></Field>
+        <Field label="Equivalent (Eq.) product" hint="New orders of this product pick it up automatically."><select className="form-inp" value={f.equivalent_product_id || ""} onChange={(e) => setF((x) => ({ ...x, equivalent_product_id: e.target.value }))}><option value="">—</option>{tpoEqProducts.rows.filter((e) => e.is_active !== false).map((e) => <option key={e.id} value={e.id}>{e.product_name}</option>)}</select></Field></>}
       validate={(f) => (!String(f.brand_name).trim() ? "Enter the brand." : null)} extraBody={(f) => ({ brand_norm: norm(f.brand_name) })} />}
   </>);
 }
@@ -99,7 +110,7 @@ export function Commercials() {
   return (<>
     <List heading="commercials" rows={tpoCommercials.rows} total={tpoCommercials.rows.length} extraFilters={filter} search={(r) => `${pn[r.party_id]} ${prn[r.product_id]} ${r.parallel_velite_product} ${r.approval_no}`} onAdd={() => setEdit({})} onEdit={setEdit}
       note="The agreed rate for each party and product. An order picks it up automatically when its party and brand are chosen from the lists."
-      cols={[["List", (r) => r.source_list || "—"], ["Party", (r) => <b>{pn[r.party_id] || "?"}</b>], ["Product", (r) => prn[r.product_id] || "?"], ["Rate ex GST", (r) => (r.rate_per_unit_ex_gst != null ? `₹${r.rate_per_unit_ex_gst}` : "—")], ["GST", (r) => `${r.gst_percent}%`], ["Pack", (r) => r.primary_pack || "—"], ["Approval", (r) => r.approval_no || "—"]]} />
+      cols={[["List", (r) => r.source_list || "—"], ["Party", (r) => <b>{pn[r.party_id] || "?"}</b>], ["Product", (r) => prn[r.product_id] || "?"], ["Rate ex GST", (r) => (r.rate_per_unit_ex_gst != null ? `₹${r.rate_per_unit_ex_gst}` : <span style={{ color: "#b45309", fontWeight: 600 }}>No rate yet</span>)], ["GST", (r) => `${r.gst_percent}%`], ["Pack", (r) => r.primary_pack || "—"], ["Approval", (r) => r.approval_no || "—"]]} />
     {edit && <Editor title={edit.id ? `${pn[edit.party_id] || ""} · ${prn[edit.product_id] || ""}` : "New agreed rate"} table="tpo_commercials" row={edit.id ? edit : null} fields={F} defaults={{ gst_percent: 18 }} onClose={() => setEdit(null)} onSaved={tpoCommercials.reload}
       validate={(f) => (!edit.id && (!f._party || !f._product) ? "Choose the party and the product." : null)}
       extraBody={(f) => (edit.id ? {} : { party_id: tpoParties.rows.find((p) => p.name === f._party)?.id, product_id: tpoProducts.rows.find((p) => `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}` === f._product)?.id })}>
