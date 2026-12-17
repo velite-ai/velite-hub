@@ -107,6 +107,57 @@ function Differences() {
   </div>;
 }
 
+function ApplyTab({ reload }) {
+  const [plan, setPlan] = useState(null); const [err, setErr] = useState(""); const [on, setOn] = useState({}); const [fill, setFill] = useState(true); const [busy, setBusy] = useState(false); const [out, setOut] = useState(null);
+  const load = async () => {
+    const { data, error } = await supabase.rpc("tpo_party_apply_plan");
+    if (error) { setErr(error.message); return; }
+    setPlan(data); const o = {};
+    [...data.merges, ...data.removes, ...data.news].forEach((x) => { o[x.key] = true; });
+    setOn(o);
+  };
+  useEffect(() => { load(); }, []);
+  if (err) return <p className="small-muted">Only the owners can use this screen. ({err})</p>;
+  if (!plan) return <p className="small-muted">Preparing the preview…</p>;
+  const keys = Object.keys(on).filter((k) => on[k]);
+  const cnt = (p) => keys.filter((k) => k.startsWith(p)).length;
+  const fillParties = new Set(plan.fills.map((f) => f.party_id)).size;
+  const tickAll = (list, v) => setOn((o) => { const n = { ...o }; list.forEach((x) => { n[x.key] = v; }); return n; });
+  const run = async () => {
+    if (!window.confirm(`Apply now?\n\n${cnt("merge:")} duplicates combined, ${cnt("remove:")} switched off, ${cnt("new:")} new parties, ${fill ? fillParties + " parties get blank details filled" : "no details filled"}, ${cnt("deactivate:")} switched off as Inactive.\n\nNothing is deleted and the last run can be undone.`)) return;
+    setBusy(true); const { data, error } = await supabase.rpc("tpo_party_apply", { p_keys: keys, p_fill: fill }); setBusy(false);
+    if (error) { toast(error.message); return; }
+    setOut(data); toast("Applied"); load(); reload && reload();
+  };
+  const undo = async () => {
+    if (!window.confirm("Undo the last run? Combined orders and rates go back to their old parties and details return to what they were.")) return;
+    setBusy(true); const { data, error } = await supabase.rpc("tpo_party_apply_undo", { p_run: plan.last_run.id }); setBusy(false);
+    if (error) { toast(error.message); return; }
+    setOut({ undone: data }); toast("Undone"); load(); reload && reload();
+  };
+  const Sec = ({ title, list, note }) => <div className="card" style={{ marginBottom: 10 }}>
+    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><b>{title} ({list.length})</b>{list.length > 0 && <><button onClick={() => tickAll(list, true)}>Tick all</button><button onClick={() => tickAll(list, false)}>Untick all</button></>}</div>
+    {note && <p className="small-muted" style={{ margin: "4px 0" }}>{note}</p>}
+    {list.length === 0 ? <p className="small-muted">Nothing.</p> : list.map((x) => <label key={x.key} style={{ display: "block", padding: "3px 0", fontSize: 14 }}>
+      <input type="checkbox" checked={!!on[x.key]} onChange={(e) => setOn({ ...on, [x.key]: e.target.checked })} /> {x.from_name ? <><b>{x.from_name}</b> → into <b>{x.into_name}</b> <span className="small-muted">({x.orders} orders, {x.rates} rates, {x.quotes} quotes move)</span></> : <b>{x.name}</b>}
+      {x.exists ? <Chip c="warn">a party with this name exists: will be skipped</Chip> : null}
+      {x.orders !== undefined && !x.from_name ? <span className="small-muted"> ({x.orders} orders, {x.rates ?? 0} rates stay on it)</span> : null}
+      {x.warn ? <Chip c="warn">{x.warn}</Chip> : null}</label>)}
+  </div>;
+  const lr = plan.last_run;
+  return <div>
+    <p className="small-muted" style={{ marginTop: 0 }}>Preview of what your answers would do. <b>Nothing is deleted.</b> Combining moves orders, rates, quotes and contacts to the party you keep and switches the other one off. Where the sheet and the Hub disagree (location, state…), the Hub value stays. Every run can be undone.</p>
+    {lr && <div className="card" style={{ marginBottom: 10 }}>Last run: {new Date(lr.at).toLocaleString("en-IN")} by {lr.by}{lr.undone ? " (undone)" : ""} — {lr.summary?.merged} combined, {lr.summary?.removed} switched off, {lr.summary?.new_parties} new, {lr.summary?.details_filled} details filled, {lr.summary?.switched_off} inactive. {!lr.undone && <button disabled={busy} onClick={undo}>↩ Undo this run</button>}</div>}
+    <Sec title="Combine duplicates" list={plan.merges} />
+    <Sec title="Switch off (removed rows)" list={plan.removes} />
+    <Sec title="Add new parties from the sheet" list={plan.news} note="Only the name is added; the details are filled from the sheet in the next step." />
+    <div className="card" style={{ marginBottom: 10 }}><label><input type="checkbox" checked={fill} onChange={(e) => setFill(e.target.checked)} /> <b>Fill blank details from the sheet</b> — {plan.fills.length} items for {fillParties} parties (phone, email, contact person, address, GST…). Only blanks are filled; nothing is overwritten.</label></div>
+    <Sec title="Switch off parties the sheet marks Inactive" list={plan.deactivate} note="Not ticked to start with. Orders and rates stay on them; they just stop appearing in lists." />
+    <button className="btn" disabled={busy || !keys.length && !fill} onClick={run}>{busy ? "Working…" : "Apply the ticked changes"}</button>
+    {out && <pre className="small-muted" style={{ whiteSpace: "pre-wrap" }}>{JSON.stringify(out, null, 1)}</pre>}
+  </div>;
+}
+
 export default function PartyMasterReview({ who: whoProp, team = false }) {
   const [me, setMe] = useState(""); useEffect(() => { supabase.rpc("hub_my_name").then(({ data }) => { if (typeof data === "string") setMe(data); }); }, []);
   const who = whoProp || me || "team";
@@ -121,8 +172,8 @@ export default function PartyMasterReview({ who: whoProp, team = false }) {
   return <div>
     <p className="small-muted" style={{ marginTop: 0 }}>One master list of Third-Party parties: the Hub’s Third-Party Orders list stays the master, and the Google sheet “THIRD_PARTY_MASTER” fills it. Before anything is filled, confirm which sheet names are the same firm as a Hub party. <b>This screen only records answers — no party is changed.</b></p>
     <div className="nx-chips" style={{ marginBottom: 10 }}>
-      {[["match", `Match list (${done}/${match.length} confirmed)`], ["dupes", `Duplicates (${new Set(dupes.map((d) => d.group_name)).size} groups)`], ...(team ? [] : [["diff", "Differences from the sheet"]])].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+      {[["match", `Match list (${done}/${match.length} confirmed)`], ["dupes", `Duplicates (${new Set(dupes.map((d) => d.group_name)).size} groups)`], ...(team ? [] : [["diff", "Differences from the sheet"], ["apply", "Apply"]])].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
     </div>
-    {tab === "match" ? <MatchList rows={match} parties={parties} reload={load} who={who} /> : tab === "dupes" ? <Dupes rows={dupes} parties={parties} reload={load} who={who} /> : <Differences />}
+    {tab === "match" ? <MatchList rows={match} parties={parties} reload={load} who={who} /> : tab === "dupes" ? <Dupes rows={dupes} parties={parties} reload={load} who={who} /> : tab === "apply" ? <ApplyTab reload={load} /> : <Differences />}
   </div>;
 }
