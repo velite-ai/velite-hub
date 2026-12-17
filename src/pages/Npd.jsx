@@ -5,6 +5,7 @@ import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox } from "../components/ui";
 import { CATS, catLabel, STAGES8, STAGE8_BY_KEY, stageKey, stagePatch, TYPE_LABEL, isLive, isStuck, idleDays, latestFormula, formulaTotal, totalState } from "../lib/npd";
 import { downloadCsv, parseCsv, tableFrom, isoDate, readFile } from "../lib/csv";
+import { npdPdf } from "../lib/npdPdf";
 import Project from "./NpdProject";
 import Ingredients from "./NpdIngredients";
 
@@ -35,6 +36,12 @@ export default function Npd() {
     return by ? rows.slice().sort(by) : rows;
   }, [rows, sort]);
   const exportProjects = () => downloadCsv(`npd-projects-${todayISO()}.csv`, [["Code", "Product", "Client", "Brand", "Type", "Category", "Stage", "Status", "Priority", "Start date", "Target launch date", "Created on", "Notes"], ...sorted.map((p) => [p.code, p.product_name, p.client_name, p.brand_name, TYPE_LABEL[p.project_type] || p.project_type, catLabel(p.product_category) === "—" ? "" : catLabel(p.product_category), STAGE8_BY_KEY[stageKey(p)].label, String(p.status || "").replace(/_/g, " "), p.priority, p.start_date, p.target_launch_date, String(p.created_at || "").slice(0, 10), p.remarks])]);
+  const printProjects = async (mode) => {
+    try { await npdPdf({ mode, title: "NPD projects", subtitle: `${sorted.length} project${sorted.length === 1 ? "" : "s"} · ${FILTERS.find((f) => f[0] === filter)[1]}${q.trim() ? ` · Search: ${q.trim()}` : ""} · ${fmtDate(today)}`, fileName: `npd-projects-${today}.pdf`,
+      head: ["Code", "Product", "Client", "Brand", "Type", "Stage", "Status", "Priority", "Target launch", "Created"],
+      rows: sorted.map((p) => [p.code, p.product_name || "", p.client_name || "", p.brand_name || "", TYPE_LABEL[p.project_type] || "", STAGE8_BY_KEY[stageKey(p)].label, String(p.status || "").replace(/_/g, " "), p.priority || "", p.target_launch_date ? fmtDate(p.target_launch_date) : "", p.created_at ? fmtDate(String(p.created_at).slice(0, 10)) : ""]) }); }
+    catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); }
+  };
   const stuckList = useMemo(() => live.filter((p) => isStuck(p, touched[p.id] || [], today)), [live, touched, today]);
   const opened = openId ? npdProjects.rows.find((p) => p.id === openId) : null;
   const go = (k) => { setView(k); setOpenId(null); };
@@ -62,6 +69,8 @@ export default function Npd() {
         <div className="tk-views">{[["board", "▦ Board"], ["list", "☰ List"]].map(([k, l]) => <button key={k} className={shape === k ? "on" : ""} onClick={() => setShape(k)}>{l}</button>)}</div>
         <label className="small-muted">Sort <select className="inp inp-filter" value={sort} onChange={(e) => setSort(e.target.value)}><option value="default">Standard</option><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="due">Due date (soonest)</option><option value="name">Name A to Z</option></select></label>
         <button className="btn-ghost sm" onClick={exportProjects} title="Download the projects shown, for Excel">⬇ Export Excel</button>
+        <button className="btn-ghost sm" onClick={() => printProjects("download")} title="Download the projects shown as a PDF">⬇ PDF</button>
+        <button className="btn-ghost sm" onClick={() => printProjects("print")} title="Print the projects shown">🖨 Print</button>
         {canNpdEdit && <button className="btn-ghost sm" onClick={() => setImporting(true)}>⬆ Import Excel</button>}
       </div>
       {npdProjects.loading ? <div className="loading">Loading…</div> : shape === "list" || filter === "closed" ? (

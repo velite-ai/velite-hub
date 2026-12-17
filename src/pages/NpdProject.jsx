@@ -3,6 +3,7 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, useConfirm } from "../components/ui";
+import { npdPdf } from "../lib/npdPdf";
 import { downloadCsv, parseCsv, tableFrom, isoDate, readFile, numIn } from "../lib/csv";
 import { catLabel, STAGES8, STAGE8_LABEL, STAGE8_BY_KEY, stageKey, stagePatch, TYPE_LABEL, formulaTotal, totalState, totalText, usageWarning, batchSheet, nextVersion, latestFormula, trialState, idleDays, isStuck } from "../lib/npd";
 
@@ -135,6 +136,13 @@ function FormulaEditor({ formula, items, ingredients, canEdit, project, onSaved,
     setBusy(false); if (e) { toast(e.message, "err"); return; }
     toast("Formula saved"); setDirty(false); onSaved();
   };
+  const formulaPdf = async (mode) => {
+    const sh = size ? batchSheet(lines.map((l) => ({ ...l, percentage: nm(l.percentage) || 0 })), size) : null;
+    const rows = lines.filter((l) => l.ingredient_name.trim()).map((l, i) => [l.phase, l.ingredient_name + (l.trade_name && l.trade_name !== l.ingredient_name ? ` (${l.trade_name})` : ""), nm(l.percentage) == null ? "" : String(nm(l.percentage)), ...(sh ? [sh[i] ? (sh[i].grams >= 1000 ? `${(sh[i].grams / 1000).toFixed(3)} kg` : `${sh[i].grams} g`) : ""] : []), l.remarks]);
+    try { await npdPdf({ mode, landscape: false, title: `Formula v${formula.version_number}: ${project.product_name || project.code}`, subtitle: [project.code, project.client_name, project.brand_name && `Brand: ${project.brand_name}`, `Status: ${status}`, formula.version_date && fmtDate(formula.version_date), formula.prepared_by && `Prepared by ${formula.prepared_by}`, formula.reason_for_change, size && `Batch of ${size} kg`, project.confidential && "CONFIDENTIAL"].filter(Boolean).join(" · "), fileName: `formula-${project.code}-v${formula.version_number}.pdf`,
+      head: ["Phase", "Ingredient", "%", ...(sh ? [`For ${size} kg`] : []), "Remarks"], rows, totalRow: ["", "Total", total.toFixed(2), ...(sh ? [""] : []), ""], columnStyles: { 2: { halign: "right" } } }); }
+    catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); }
+  };
   const sheet = size ? batchSheet(lines.map((l) => ({ ...l, percentage: nm(l.percentage) || 0 })), size) : null;
   return (
     <>
@@ -158,6 +166,7 @@ function FormulaEditor({ formula, items, ingredients, canEdit, project, onSaved,
         {canEdit && <button className="btn-ghost sm" onClick={() => onClone(lines)} title="Copy this formula as a new version here, or into another project">⧉ Clone</button>}
         <button className="btn-ghost sm" onClick={() => downloadCsv(`formula-${project.code}-v${formula.version_number}.csv`, [["Phase", "Ingredient", "Trade name", "%", "Remarks"], ...lines.map((l) => [l.phase, l.ingredient_name, l.trade_name, l.percentage, l.remarks]), ["", "Total", "", total.toFixed(2), ""]])}>⬇ Export Excel</button>
         {canEdit && <button className="btn-ghost sm" onClick={() => setImporting(true)}>⬆ Import Excel</button>}
+        {["download", "print"].map((m) => <button key={m} className="btn-ghost sm" onClick={() => formulaPdf(m)}>{m === "print" ? "🖨 Print" : "⬇ PDF"}</button>)}
         <label className="small-muted">Batch sheet for <input className="inp inp-filter" style={{ width: 70, display: "inline-block" }} inputMode="decimal" placeholder="kg" value={size} onChange={(e) => setSize(e.target.value)} /> kg</label></div>
       {importing && <ImportFormula ingredients={ingredients} hasLines={lines.some((l) => l.ingredient_name.trim())} onClose={() => setImporting(false)} onLines={(add, replace) => { setLines((x) => (replace ? add : [...x, ...add])); setDirty(true); setImporting(false); toast(`${add.length} lines loaded: check them, then press Save this version`); }} />}
       {sheet && <div className="table-wrap" style={{ marginTop: 8 }}><table className="tbl qc-tbl"><thead><tr><th>Phase</th><th>Ingredient</th><th>%</th><th>For {size} kg</th></tr></thead><tbody>{sheet.map((l, i) => <tr key={i}><td>{l.phase}</td><td>{l.ingredient_name}</td><td>{l.percentage}</td><td><b>{l.grams >= 1000 ? `${(l.grams / 1000).toFixed(3)} kg` : `${l.grams} g`}</b></td></tr>)}</tbody></table></div>}
@@ -254,10 +263,13 @@ function Trials({ project: p, canEdit }) {
   const trials = npdTrials.rows.filter((t) => t.project_id === p.id).sort((a, b) => (b.trial_date || "").localeCompare(a.trial_date || "") || (b.created_at || "").localeCompare(a.created_at || ""));
   const fv = (id) => npdFormulas.rows.find((f) => f.id === id);
   const exportTrials = () => downloadCsv(`trials-${p.code}.csv`, [["Trial no.", "Date", "Formula version", "Batch size", "Unit", "Prepared by", "Checked by", "Purpose", "Result", "Next action", "Remarks"], ...trials.slice().reverse().map((t) => [t.batch_no, t.trial_date, fv(t.formula_id) ? `v${fv(t.formula_id).version_number}` : "", t.batch_size, t.batch_size_unit, t.prepared_by, t.checked_by, t.purpose, trialState(t).label, t.next_action, t.remarks])]);
+  const trialsPdf = async (mode) => { try { await npdPdf({ mode, title: `Trials: ${p.product_name || p.code}`, subtitle: `${p.code}${p.client_name ? ` · ${p.client_name}` : ""} · ${trials.length} trial${trials.length === 1 ? "" : "s"} · ${fmtDate(todayISO())}${p.confidential ? " · CONFIDENTIAL" : ""}`, fileName: `trials-${p.code}.pdf`,
+      head: ["Trial", "Date", "Formula", "Batch size", "Prepared by", "Purpose", "Result", "Next action", "Remarks"],
+      rows: trials.slice().reverse().map((t) => [t.batch_no || "", t.trial_date ? fmtDate(t.trial_date) : "", fv(t.formula_id) ? `v${fv(t.formula_id).version_number}` : "", t.batch_size ? `${t.batch_size} ${t.batch_size_unit || ""}` : "", t.prepared_by || "", t.purpose || "", trialState(t).label, t.next_action || "", t.remarks || ""]) }); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
   const clone = async (t) => { const r = await run(supabase.from("npd_trials").insert({ project_id: p.id, formula_id: t.formula_id, batch_no: `${t.batch_no || "Trial"} (copy)`, trial_date: todayISO(), batch_size: t.batch_size, batch_size_unit: t.batch_size_unit, prepared_by: t.prepared_by, checked_by: t.checked_by, purpose: t.purpose, trial_status: "open" }), "Trial cloned: change its number and date"); if (r.ok) npdTrials.reload(); };
   const decide = async (t, key) => { const map = { pass: { trial_status: "closed", decision: "pass" }, change: { trial_status: "closed", decision: "modify_formula" }, reject: { trial_status: "closed", decision: "rejected" }, open: { trial_status: "open", decision: null } }; const r = await run(supabase.from("npd_trials").update(map[key]).eq("id", t.id), "Result recorded"); if (r.ok) npdTrials.reload(); };
   return (
-    <div className="ipanel"><div className="ipanel-head"><div><h3>Trials <span className="section-count">{trials.length}</span></h3></div><div className="npd-btns"><button className="btn-ghost sm" onClick={exportTrials}>⬇ Export Excel</button>{canEdit && <button className="btn-ghost sm" onClick={() => setImporting(true)}>⬆ Import Excel</button>}{canEdit && <button className="btn-primary sm" onClick={() => setAdding(true)}>＋ Add a trial</button>}</div></div>
+    <div className="ipanel"><div className="ipanel-head"><div><h3>Trials <span className="section-count">{trials.length}</span></h3></div><div className="npd-btns"><button className="btn-ghost sm" onClick={exportTrials}>⬇ Export Excel</button><button className="btn-ghost sm" onClick={() => trialsPdf("download")}>⬇ PDF</button><button className="btn-ghost sm" onClick={() => trialsPdf("print")}>🖨 Print</button>{canEdit && <button className="btn-ghost sm" onClick={() => setImporting(true)}>⬆ Import Excel</button>}{canEdit && <button className="btn-primary sm" onClick={() => setAdding(true)}>＋ Add a trial</button>}</div></div>
       {trials.length === 0 ? <Empty>No trials yet.</Empty> : trials.map((t) => { const s = trialState(t); return (
         <div key={t.id} className="npd-trial">
           <div><b>{t.batch_no || "Trial"}</b> <span className="small-muted">{t.trial_date ? fmtDate(t.trial_date) : ""}{t.batch_size ? ` · ${t.batch_size} ${t.batch_size_unit || ""}` : ""}{fv(t.formula_id) ? ` · formula v${fv(t.formula_id).version_number}` : ""}{t.prepared_by ? ` · ${t.prepared_by}` : ""}</span>
