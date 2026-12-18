@@ -30,3 +30,15 @@ test("counts open entries with no master link", () => {
   const es = [{ source: "tp", tpo_party_id: "t1" }, { source: "tp" }, { source: "fr", dispatched_on: "2026-12-01" }, { source: "fr", cancelled_at: "x" }];
   assert.equal(unlinkedCount(es, tp, fr), 1);
 });
+
+import { partyProducts } from "../src/lib/dispatchParty.js";
+test("product suggestions: open orders first, then the agreed range", () => {
+  const prods = [{ id: "p1", brand_name: "Gel", pack_size: "50g", is_active: true }, { id: "p2", brand_name: "Lotion", is_active: true }, { id: "p3", brand_name: "Dead", is_active: false }];
+  const orders = [{ id: "o1", party_id: "t1", product_id: "p1", brand_name: "Gel", order_qty: 100 }, { id: "o2", party_id: "t1", product_id: "p1", brand_name: "Gel" }, { id: "o3", party_id: "t1", product_id: "p2", order_status: "Closed" }, { id: "o4", party_id: "t2", product_id: "p2" }];
+  const com = [{ party_id: "t1", product_id: "p1", is_active: true }, { party_id: "t1", product_id: "p2", is_active: true }, { party_id: "t1", product_id: "p3", is_active: true }, { party_id: "t1", product_id: "p2", is_active: false }];
+  const r = partyProducts("t1", orders, com, prods);
+  assert.deepEqual(r.ordered.map((x) => x.label), ["Gel · 50g"]);
+  assert.deepEqual(r.range.map((x) => x.name), ["Gel", "Lotion"]);
+  assert.equal(r.range[0].ordered, true);
+  assert.deepEqual(partyProducts("", orders, com, prods), { ordered: [], range: [] });
+});

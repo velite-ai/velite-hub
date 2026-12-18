@@ -44,3 +44,26 @@ export function dispatchPrefill(source, base, profile) {
 export const applyPrefill = (form, pre) => { const next = { ...form }; for (const k of Object.keys(pre)) if (!clean(next[k])) next[k] = pre[k]; return next; };
 
 export const unlinkedCount = (entries, tpoParties, frPartners) => entries.filter((e) => !e.cancelled_at && !e.dispatched_on && !linkedParty(e, tpoParties, frPartners)).length;
+
+// products to suggest for a third-party party: first what is on its open orders, then (on request) its whole agreed range
+export function partyProducts(partyId, orders, commercials, products) {
+  if (!partyId) return { ordered: [], range: [] };
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const label = (p) => [p.brand_name, p.pack_size].filter(Boolean).join(" · ");
+  const seen = new Set(); const ordered = [];
+  for (const o of orders) {
+    if (o.party_id !== partyId || o.deleted_at || o.order_status === "Closed") continue;
+    const p = o.product_id ? byId.get(o.product_id) : null;
+    const name = clean(o.brand_name) || (p ? p.brand_name : ""); if (!name) continue;
+    const key = o.product_id || name.toLowerCase(); if (seen.has(key)) continue; seen.add(key);
+    ordered.push({ key, name, label: p ? label(p) : name, orderId: o.id, qty: o.order_qty ?? null });
+  }
+  const range = []; const rs = new Set();
+  for (const c of commercials) {
+    if (c.party_id !== partyId || !c.is_active || rs.has(c.product_id)) continue;
+    const p = byId.get(c.product_id); if (!p || p.is_active === false) continue; rs.add(c.product_id);
+    range.push({ key: p.id, name: p.brand_name, label: label(p), ordered: seen.has(p.id) });
+  }
+  range.sort((a, b) => a.name.localeCompare(b.name));
+  return { ordered, range };
+}

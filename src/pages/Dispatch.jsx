@@ -1,4 +1,4 @@
-import { partyOptions, linkedParty, matchByName, dispatchPrefill, applyPrefill, unlinkedCount } from "../lib/dispatchParty.js";
+import { partyProducts, partyOptions, linkedParty, matchByName, dispatchPrefill, applyPrefill, unlinkedCount } from "../lib/dispatchParty.js";
 import { norm } from "../lib/partyMaster.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
@@ -122,7 +122,8 @@ export default function Dispatch() {
 }
 
 function EntryForm({ entry: e, day, frOrders, entries, names, onNewCarrier, onClose, onSaved, onCancel }) {
-  const { tpoOrders, tpoParties, frPartners, partyProfiles } = useData();
+  const { tpoOrders, tpoParties, frPartners, partyProfiles, tpoProducts, tpoCommercials } = useData();
+  const [fullRange, setFullRange] = useState(false);
   const [f, setF] = useState({ tpo_party_id: e?.tpo_party_id || "", fr_partner_code: e?.fr_partner_code || "", source: e?.source || "tp", party_name: e?.party_name || "", ref_no: e?.ref_no || "", product: e?.product || "", cases: e?.cases ?? "", amount: e?.amount ?? "", received: e?.received ?? "", pi_shared: !!e?.pi_shared, instruction: e?.instruction || "", transporter: e?.transporter || "", note: e?.note || "", tick: e ? !!e.plan_date : true, fr_order_id: e?.fr_order_id || "", tpo_order_id: e?.tpo_order_id || "" });
   const [busy, setBusy] = useState(false); const set = (k) => (ev) => setF((x) => ({ ...x, [k]: ev.target.type === "checkbox" ? ev.target.checked : ev.target.value }));
   const used = new Set(entries.filter((x) => x.fr_order_id && !x.cancelled_at && x.id !== e?.id).map((x) => x.fr_order_id));
@@ -137,6 +138,8 @@ function EntryForm({ entry: e, day, frOrders, entries, names, onNewCarrier, onCl
   const pickTp = (id) => setF((x) => { const o = tpoOrders.rows.find((r) => r.id === id); if (!o) return { ...x, tpo_order_id: "" }; return { ...x, tpo_order_id: o.id, party_name: o.company_name || x.party_name, product: x.product || o.brand_name || "" }; });
   const pickFr = (id) => { const o = open.find((x) => x.id === id); if (!o) { setF((x) => ({ ...x, fr_order_id: "" })); return; }
     setF((x) => applyPrefill({ ...x, fr_partner_code: frPartners.rows.some((p) => p.code === o.party_code) ? o.party_code : "", tpo_party_id: "", fr_order_id: o.id, party_name: o.party_name || x.party_name, ref_no: o.invoice_no || o.proforma_no || o.id, amount: o.net_payable ?? "", received: o.payment_amount ?? "", pi_shared: ["Proforma Sent", "Proforma Accepted", "Payment Received", "Processing"].includes(o.status), cases: o.cases || x.cases, transporter: o.transporter || x.transporter }, (() => { const p = frPartners.rows.find((q) => q.code === o.party_code); return p ? dispatchPrefill("fr", p, partyProfiles.rows.find((r) => r.fr_partner_code === p.code)) : {}; })())); };
+  const prod = useMemo(() => partyProducts(f.source === "tp" ? f.tpo_party_id : "", tpoOrders.rows, tpoCommercials.rows, tpoProducts.rows), [f.source, f.tpo_party_id, tpoOrders.rows, tpoCommercials.rows, tpoProducts.rows]);
+  const chooseProduct = (name, orderId) => setF((x) => ({ ...x, product: name, tpo_order_id: x.tpo_order_id || orderId || "" }));
   const picked = open.find((o) => o.id === f.fr_order_id);
   const save = async () => {
     const cases = Math.round(num(f.cases) || 0);
@@ -160,7 +163,12 @@ function EntryForm({ entry: e, day, frOrders, entries, names, onNewCarrier, onCl
         <Field label="Party name"><span className="dp-clearwrap"><input className="form-inp" list="dp-parties" value={f.party_name} onChange={(ev) => typeParty(ev.target.value)} onFocus={(ev) => { ev.target.select(); ev.target.dataset.fresh = "1"; }} onMouseUp={(ev) => { if (ev.target.dataset.fresh) { ev.preventDefault(); delete ev.target.dataset.fresh; } }} placeholder="Type or choose a party" />{f.party_name && <button type="button" className="dp-clear" title="Clear the party" aria-label="Clear the party" onClick={() => setParty("")}>✕</button>}</span><datalist id="dp-parties">{opts.map((o) => <option key={o.key} value={o.name}>{o.sub}</option>)}{known.filter((n) => !opts.some((o) => o.name === n)).map((n) => <option key={n} value={n} />)}</datalist>{f.party_name.trim() && (master ? <div className="small-muted" style={{ color: "#15803d" }}>✓ Linked to the Party master{[master.city, master.location].filter(Boolean)[0] ? ` · ${[master.city, master.location].filter(Boolean)[0]}` : ""}. <button type="button" className="btn-ghost" style={{ padding: "0 6px" }} onClick={() => linkTo(master, true)}>Fill dispatch details from master</button></div> : <div className="small-muted" style={{ color: "#b45309" }}>Not in the Party master: type the full name as in the master to link it.</div>)}</Field>
         <Field label="Invoice / proforma no."><input className="form-inp" value={f.ref_no} onChange={set("ref_no")} /></Field>
         <Field label="Boxes (cases)"><input className="form-inp" inputMode="numeric" value={f.cases} onChange={set("cases")} /></Field>
-        <Field label="Product (optional)"><input className="form-inp" value={f.product} onChange={set("product")} /></Field>
+        <Field label="Product (optional)"><input className="form-inp" value={f.product} onChange={set("product")} />
+          {(prod.ordered.length > 0 || prod.range.length > 0) && <div className="small-muted" style={{ marginTop: 4 }}>
+            {prod.ordered.length > 0 ? <>On this party's open orders: {prod.ordered.map((o) => <button key={o.key} type="button" className="btn-ghost" style={{ padding: "1px 8px", margin: "2px 4px 2px 0", border: "1px solid #cbd5e1", borderRadius: 12 }} onClick={() => chooseProduct(o.name, o.orderId)}>{o.label}{o.qty ? ` (${o.qty})` : ""}</button>)}</> : "No open order for this party."}
+            {prod.range.length > 0 && <div><button type="button" className="btn-ghost" style={{ padding: "0 6px" }} onClick={() => setFullRange((v) => !v)}>{fullRange ? "Hide full product range" : `Show full product range (${prod.range.length})`}</button>
+              {fullRange && <div>{prod.range.map((o) => <button key={o.key} type="button" className="btn-ghost" style={{ padding: "1px 8px", margin: "2px 4px 2px 0", border: "1px solid #e2e8f0", borderRadius: 12 }} onClick={() => chooseProduct(o.name, "")}>{o.label}{o.ordered ? " ●" : ""}</button>)}</div>}</div>}
+          </div>}</Field>
         <Field label="Bill value ₹"><input className="form-inp" inputMode="decimal" value={f.amount} onChange={set("amount")} /></Field>
         <Field label="Payment received ₹"><input className="form-inp" inputMode="decimal" value={f.received} onChange={set("received")} /></Field>
         <Field label="How to send" hint="e.g. BY HAND, TCI EXPRESS, client will pick up"><input className="form-inp" value={f.instruction} onChange={set("instruction")} /></Field>
