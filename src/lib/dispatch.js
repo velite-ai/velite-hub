@@ -53,3 +53,23 @@ export const sortRows = (rows) => rows.slice().sort((a, b) => String(a.party_nam
 // Console statuses (franchisee app) that mean "the party has accepted the proforma and goods may be planned"
 export const FR_READY_STATUS = ["Proforma Accepted", "Payment Received", "Processing"];
 export const frStatusNote = (s) => (FR_READY_STATUS.includes(s) ? "" : s ? `Console status: ${s}` : "");
+
+// Details that come with a dispatch (transporter, LR no., LR date, vehicle, e-way bill).
+// A franchisee bill linked to a console order is dispatched in the console; the board only follows it.
+export const isConsoleLinked = (e) => e.source === "fr" && !!e.fr_order_id;
+const key = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+export const isByHand = (name) => /^(by hand|hand delivery|self|client will pick up|pick ?up)/.test(key(name));
+// dispatched with a carrier but no LR / builty number written yet (not for "by hand")
+export const needsLr = (e) => !!e.dispatched_on && !!key(e.transporter) && !isByHand(e.transporter) && !key(e.lr_no);
+
+// One list of carriers: a typed name is matched to the list (case and spacing ignored; "VRL" finds "VRL LOGISTICS" when only one starts that way).
+// kind: "none" (empty), "match" (use name), "ambiguous" (several start that way), "new" (not in the list: add it, in capitals like the rest)
+export function matchTransporter(input, names) {
+  const k = key(input); if (!k) return { kind: "none" };
+  const list = (names || []).map((n) => ({ n, k: key(n) }));
+  const exact = list.find((x) => x.k === k); if (exact) return { kind: "match", name: exact.n };
+  const starts = list.filter((x) => x.k.startsWith(`${k} `));
+  if (starts.length === 1) return { kind: "match", name: starts[0].n };
+  if (starts.length > 1) return { kind: "ambiguous", options: starts.map((x) => x.n) };
+  return { kind: "new", name: String(input).trim().replace(/\s+/g, " ").toUpperCase() };
+}

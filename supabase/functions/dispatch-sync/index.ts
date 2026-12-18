@@ -31,13 +31,40 @@ Deno.serve(async (req) => {
     const rows = d.orders.filter((o: any) => s(o.id)).map((o: any) => ({
       id: String(o.id), party_code: s(o.party_code), party_name: s(o.party_name), city: s(o.city), state: s(o.state), placed_on: s(o.placed_on), status: s(o.status), channel: s(o.channel),
       total_pieces: n(o.total_pieces), net_payable: n(o.net_payable), payment_amount: n(o.payment_amount), proforma_no: s(o.proforma_no), invoice_no: s(o.invoice_no), builty_no: s(o.builty_no),
-      transporter: s(o.transporter), cases: n(o.cases), dispatched_at: s(o.dispatched_at), synced_at: now,
+      transporter: s(o.transporter), cases: n(o.cases), dispatched_at: s(o.dispatched_at),
+      builty_date: s(o.builty_date), vehicle_no: s(o.vehicle_no), eway_no: s(o.eway_no), synced_at: now,
     }));
     const admin = createClient(url, svc);
     for (let i = 0; i < rows.length; i += 500) {
       const up = await admin.from("fr_orders").upsert(rows.slice(i, i + 500), { onConflict: "id" });
       if (up.error) return reply(500, { error: up.error.message });
     }
-    return reply(200, { ok: true, orders: rows.length, asOf: d.asOf || now });
+
+    // the carriers the console has used: one row per name (case and spacing ignored), the commonest spelling kept
+    let carriers = 0;
+    try {
+      const tr = await fetch(`${base}/v1/integrations/hub-transporters`, { headers: { "x-velite-key": key } });
+      if (tr.ok) {
+        const td = await tr.json(); const by = new Map<string, any>();
+        for (const t of Array.isArray(td.transporters) ? td.transporters : []) {
+          const name = s(t.name); if (!name) continue;
+          const k = name.toLowerCase().replace(/\s+/g, " "); const cur = by.get(k);
+          const cnt = Number(t.orders) || 0, last = s(t.last_used);
+          if (!cur) by.set(k, { name: name.replace(/\s+/g, " "), orders: cnt, last_used: last, best: cnt });
+          else { cur.orders += cnt; if (last && (!cur.last_used || last > cur.last_used)) cur.last_used = last; if (cnt > cur.best) { cur.best = cnt; cur.name = name.replace(/\s+/g, " "); } }
+        }
+        const list = [...by.values()].map((t) => ({ name: t.name, source: "console", orders: t.orders, last_used: t.last_used }));
+        for (let i = 0; i < list.length; i += 500) {
+          const up = await admin.from("dispatch_transporters").upsert(list.slice(i, i + 500), { onConflict: "name_key" });
+          if (up.error) return reply(500, { error: up.error.message });
+        }
+        carriers = list.length;
+      }
+    } catch (_) { /* the carrier list is a convenience: orders are already saved */ }
+
+    // bills on the board that the console has dispatched: copy transporter, LR, vehicle, e-way bill
+    const ap = await admin.rpc("dispatch_apply_console");
+    if (ap.error) return reply(500, { error: ap.error.message });
+    return reply(200, { ok: true, orders: rows.length, transporters: carriers, dispatched: ap.data?.dispatched ?? 0, updated: ap.data?.updated ?? 0, asOf: d.asOf || now });
   } catch (e) { return reply(500, { error: String((e as Error)?.message || e) }); }
 });
