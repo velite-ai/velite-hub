@@ -79,7 +79,8 @@ export function DataProvider({ me, children }) {
   const canTpo = isOwner || !!me.tpo_access;               // Third-party orders: owners and people ticked in Admin
   const tpoViews = me.tpo_views || [];                      // read-only views of the Third-Party module for named people (Admin): "needs" = Raw material needed, "packing" = Packing Materials
   const canTpoView = !canTpo && tpoViews.length > 0;
-  const tpoParties = useTable("tpo_parties", { enabled: canTpo, order: "name", ascending: true });
+  const canParty = canTpo || !!me.party_master_access;      // Party master: Third-Party Orders people, and people ticked "Party master" in Admin
+  const tpoParties = useTable("tpo_parties", { enabled: canParty, order: "name", ascending: true });
   const tpoProducts = useTable("tpo_products", { enabled: canTpo, order: "brand_name", ascending: true });
   const tpoCommercials = useTable("tpo_commercials", { enabled: canTpo, order: "created_at" });
   const tpoApprovals = useTable("tpo_approvals", { enabled: canTpo, order: "approval_number", ascending: true });
@@ -90,11 +91,11 @@ export function DataProvider({ me, children }) {
   const dispatchEntries = useTable("dispatch_entries", { enabled: canTpo, order: "created_at", ascending: false });
   const frOrders = useTable("fr_orders", { enabled: canTpo, order: "placed_on", ascending: false });
   const dispatchTransporters = useTable("dispatch_transporters", { enabled: canTpo, order: "name", ascending: true });
-  const frPartners = useTable("fr_partners", { enabled: canTpo, order: "name", ascending: true });
-  const appParties = useTable("app_parties", { enabled: canTpo, order: "name", ascending: true });
-  const partyProfiles = useTable("party_profiles", { enabled: canTpo, order: "created_at", ascending: true });
+  const frPartners = useTable(canTpo ? "fr_partners" : "fr_partners_lite", { enabled: canParty, order: "name", ascending: true });
+  const appParties = useTable("app_parties", { enabled: canParty, order: "name", ascending: true });
+  const partyProfiles = useTable("party_profiles", { enabled: canParty, order: "created_at", ascending: true });
   const dispatchEntryOrders = useTable("dispatch_entry_orders", { enabled: canTpo, order: "created_at", ascending: true });
-  const partyAddresses = useTable("party_addresses", { enabled: canTpo, order: "created_at", ascending: true });
+  const partyAddresses = useTable("party_addresses", { enabled: canParty, order: "created_at", ascending: true });
   const tpoOrders = useTable(canTpo ? "tpo_orders" : "tpo_orders_lite", { enabled: canTpo || canTpoView, order: "actual_order_date", ascending: false });
   const tpoPacking = useTable(canTpo ? "tpo_packing" : "tpo_packing_lite", { enabled: canTpo || canTpoView, order: canTpo ? "created_at" : "id", ascending: true });
   const canQuotes = isOwner || !!me.quotes_access || !!me.quotes_admin;           // Quotes: owners and people ticked in Admin
@@ -129,7 +130,7 @@ export function DataProvider({ me, children }) {
   const cmpDocs = useTable("hub_cmp_docs", { enabled: isStaff, order: "created_at", ascending: true });
   const chkHeads = useTable("hub_chk_heads", { enabled: isStaff, order: "dept", ascending: true });
 
-  const value = { qcLog, canQuotes, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, dispatchEntries, frOrders, dispatchTransporters, frPartners, partyProfiles, partyAddresses, dispatchEntryOrders, appParties, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
+  const value = { qcLog, canQuotes, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canParty, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, dispatchEntries, frOrders, dispatchTransporters, frPartners, partyProfiles, partyAddresses, dispatchEntryOrders, appParties, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
     iprNotices, iprThird, iprDocs, iprMatters, iprOptions,
     cmpItems, cmpLib, cmpFirms, cmpAssign, cmpLic, chkPoints, chkAnswers, chkHeads, cmpDocs, notifs };
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;

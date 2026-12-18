@@ -103,8 +103,8 @@ function AddParty({ onClose, onAdded, existing }) {
 }
 
 function Detail({ kind, row, onClose, reload }) {
-  const { me, appParties, partyProfiles } = useData();
-  const fields = fieldsFor(kind); const [sub, setSub] = useState(null); const [links, setLinks] = useState([]); const [acc, setAcc] = useState(new Set()); const [send, setSend] = useState(false);
+  const { me, appParties, partyProfiles, canTpo } = useData();
+  const fields = fieldsFor(kind).filter((x) => canTpo || x.group !== "commercial"); const [sub, setSub] = useState(null); const [links, setLinks] = useState([]); const [acc, setAcc] = useState(new Set()); const [send, setSend] = useState(false);
   const [f, setF] = useState(row.values); const [busy, setBusy] = useState(false); const [note, setNote] = useState(""); const [log, setLog] = useState([]);
   const valuesKey = JSON.stringify(row.values);
   useEffect(() => { setF(row.values); }, [valuesKey]); // eslint-disable-line

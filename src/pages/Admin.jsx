@@ -68,6 +68,10 @@ function Users() {
     const r = await run(supabase.rpc("hub_admin_set_tpo", { p_user: p.id, p_on: !p.tpo_access }), "Third-party orders access updated");
     if (r.ok) profiles.reload();
   };
+  const setPartyMaster = async (p) => {
+    const r = await run(supabase.rpc("hub_admin_set_party", { p_user: p.id, p_on: !p.party_master_access }), "Party master access updated");
+    if (r.ok) profiles.reload();
+  };
   const setTpoViews = async (p, key) => {
     const cur = p.tpo_views || []; const next = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
     const r = await run(supabase.rpc("hub_admin_set_tpo_views", { p_user: p.id, p_views: next }), "View-only access updated");
@@ -170,6 +174,7 @@ function Users() {
                   </>}</td>
                   <td>{owner ? all : <>
                     {cb(!!p.tpo_access, () => setTpo(p), "Full", "Parties, agreed rates, approvals and orders.")}
+                    {!p.tpo_access && cb(!!p.party_master_access, () => setPartyMaster(p), "Party master", "Only the Party master tab: party details, the party form and BOM / CRM links. No orders, rates, dispatch or franchisee credit terms.")}
                     {!p.tpo_access && [["needs", "View raw"], ["packing", "View pack"]].map(([k, l]) => (
                       <span key={k}>{cb((p.tpo_views || []).includes(k), () => setTpoViews(p, k), l, "Look and download only. No rates or prices, nothing can be changed.")}</span>))}
                   </>}</td>
