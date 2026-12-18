@@ -13,6 +13,7 @@ import ThirdParty, { TpoViewer } from "./pages/ThirdParty";
 import Quotes from "./pages/Quotes";
 import Npd from "./pages/Npd";
 import Dispatch from "./pages/Dispatch";
+import Master from "./pages/Master";
 import Tasks from "./pages/Tasks";
 import Compass from "./pages/Compass";
 import Trademarks from "./pages/Trademarks";
@@ -124,6 +125,7 @@ const TABS = [
   { k: "export", label: "🚢 Export", expTab: true },
   { k: "tpo", label: "🤝 Third-Party Orders", tpoTab: true },
   { k: "dispatch", label: "🚚 Dispatch · Beta", tpoTab: true },
+  { k: "master", label: "🗂 Party master · Beta", tpoTab: true },
   { k: "quotes", label: "📑 Quotes", quotesTab: true },
   { k: "tpoview", label: "📋 Material planning", tpoViewTab: true },
   { k: "npd", label: "🧪 NPD", npdTab: true },
@@ -175,7 +177,7 @@ function Shell({ onSignOut, reloadMe }) {
           ))}
         </div>
       </div>
-      <div className={`page${(tab === "npd" || tab === "tpo" || tab === "quotes" || tab === "dispatch") ? " page-wide" : ""}`}>
+      <div className={`page${(tab === "npd" || tab === "tpo" || tab === "quotes" || tab === "dispatch" || tab === "master") ? " page-wide" : ""}`}>
         {tab === "myday" && <MyDay go={go} />}
         {tab === "materials" && matLists.length > 0 && <Materials />}
         {tab === "qc" && canQc && <QcRelease go={go} />}
@@ -185,6 +187,7 @@ function Shell({ onSignOut, reloadMe }) {
         {tab === "export" && canExport && <Export />}
         {tab === "tpo" && canTpo && <ThirdParty />}
         {tab === "dispatch" && canTpo && <Dispatch />}
+        {tab === "master" && canTpo && <Master />}
         {tab === "quotes" && canQuotes && <Quotes />}
         {tab === "tpoview" && canTpoView && <TpoViewer />}
         {tab === "npd" && canNpd && <Npd />}
