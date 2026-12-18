@@ -125,3 +125,30 @@ export function partiesCsv(kind, rows) {
   const lines = rows.map((r) => [...fs.map((f) => r.values[f.key]), completeness(kind, r.values).pct, STATUS[r.status], r.profile?.validated_by_name || "", r.profile?.validated_at ? String(r.profile.validated_at).slice(0, 10) : ""].map(cell).join(","));
   return "\ufeff" + [head.map(cell).join(","), ...lines].join("\r\n");
 }
+
+// ---- the party form (stage B) ----
+const NOT_ASKED = new Set(["code", "is_active", "since", "notes", "bom_client_ref", "crm_client_ref"]);
+// the fields a party is asked for: everything except commercial terms and our own links and notes
+export const formSpec = (kind) => fieldsFor(kind).filter((f) => f.group !== "commercial" && !NOT_ASKED.has(f.key))
+  .map((f) => ({ key: f.key, label: f.label, group: f.group, type: f.type, required: !!f.required, ...(f.options ? { options: f.options } : {}) }));
+export const formPrefill = (kind, values) => Object.fromEntries(formSpec(kind).map((f) => [f.key, values[f.key] == null ? "" : String(values[f.key])]));
+
+// what the party changed or added, against what is in the master now
+export function reviewRows(kind, values, answers) {
+  const rows = [];
+  for (const f of fieldsFor(kind)) {
+    if (!(f.key in (answers || {}))) continue;
+    const cur = String(values[f.key] ?? "").trim(), ans = String(answers[f.key] ?? "").trim();
+    if (cur === ans || (!ans && !cur)) continue;
+    if (!ans) continue; // a blank answer never wipes what we have
+    rows.push({ key: f.key, label: f.label, group: f.group, current: cur, answer: ans, readOnly: isReadOnly(f, kind) });
+  }
+  return rows;
+}
+// the values after accepting the chosen keys
+export const withAccepted = (values, rows, accepted) => { const v = { ...values }; for (const r of rows) if (accepted.has(r.key) && !r.readOnly) v[r.key] = r.answer; return v; };
+
+export function shareText(name, url, days = 14) {
+  const body = `Dear ${name},\n\nPlease fill in your party details for Velite using this private link. It takes about 5 minutes and no login is needed:\n${url}\n\nThe link works once and is valid for ${days} days.\n\nThank you,\nVelite`;
+  return { whatsapp: body, emailSubject: "Velite: please confirm your party details", emailBody: body };
+}

@@ -14,6 +14,7 @@ import Quotes from "./pages/Quotes";
 import Npd from "./pages/Npd";
 import Dispatch from "./pages/Dispatch";
 import Master from "./pages/Master";
+import PartyForm from "./pages/PartyForm";
 import Tasks from "./pages/Tasks";
 import Compass from "./pages/Compass";
 import Trademarks from "./pages/Trademarks";
@@ -24,7 +25,15 @@ import HelpCenter from "./components/HelpCenter";
 import Avatar, { Who } from "./components/Avatar";
 import logo from "./assets/velite-logo.png";
 
+// the party's private form link has no login: it is shown before anything else
 export default function App() {
+  const [hash, setHash] = useState(window.location.hash);
+  useEffect(() => { const f = () => setHash(window.location.hash); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
+  const m = hash.match(/^#\/?party-form\/([A-Za-z0-9_-]{20,80})$/);
+  return m ? <PartyForm code={m[1]} /> : <Main />;
+}
+
+function Main() {
   const [session, setSession] = useState(undefined); // undefined = still checking
   const [profile, setProfile] = useState(undefined);
 
