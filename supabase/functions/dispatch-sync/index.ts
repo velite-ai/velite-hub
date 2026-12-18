@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
         const list = [...by.values()].map((t) => ({ name: t.name, source: "console", orders: t.orders, last_used: t.last_used }));
         for (let i = 0; i < list.length; i += 500) {
           const up = await admin.from("dispatch_transporters").upsert(list.slice(i, i + 500), { onConflict: "name_key" });
-          if (up.error) return reply(500, { error: up.error.message });
+          if (up.error) throw new Error(up.error.message);
         }
         carriers = list.length;
       }
