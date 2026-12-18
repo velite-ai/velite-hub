@@ -39,3 +39,27 @@ test("csv has BOM, defuses formulas, quotes commas", () => {
   const c = partiesCsv("third_party", [{ values: v, status: "validated", profile: { validated_by_name: "S", validated_at: "2026-12-18T10:00:00Z" } }]);
   assert.ok(c.startsWith("\ufeff")); assert.ok(c.includes("'=cmd")); assert.ok(c.includes('"A, B"')); assert.ok(c.includes("2026-12-18"));
 });
+
+import { formSpec, formPrefill, reviewRows, withAccepted, shareText } from "../src/lib/partyMaster.js";
+test("the form never asks for commercial terms or internal links", () => {
+  const keys = formSpec("franchisee").map((f) => f.key);
+  for (const k of ["tier", "credit_limit", "special_discount_pct", "credit_days", "divisions", "code", "bom_client_ref", "notes", "is_active"]) assert.ok(!keys.includes(k), k);
+  for (const k of ["name", "gstin", "pan", "billing_address", "usual_transporters"]) assert.ok(keys.includes(k), k);
+  assert.ok(formSpec("third_party").every((f) => f.label && f.group));
+});
+test("prefill carries what we have as text", () => {
+  const p = formPrefill("third_party", view("third_party", { name: "ABC", phone: "9876543210" }, {}));
+  assert.equal(p.name, "ABC"); assert.equal(p.phone, "9876543210"); assert.equal(p.pan, "");
+});
+test("review shows only real changes, never blanks, and flags console-owned fields", () => {
+  const cur = view("franchisee", { name: "APPLE", gstin: "G1", city: "Ambala" }, { pan: "" });
+  const rows = reviewRows("franchisee", cur, { name: "APPLE", gstin: "G2", city: "", pan: "ABCDE1234F", email: "a@b.in" });
+  assert.deepEqual(rows.map((r) => r.key).sort(), ["email", "gstin", "pan"]);
+  assert.equal(rows.find((r) => r.key === "gstin").readOnly, true); assert.equal(rows.find((r) => r.key === "pan").readOnly, false);
+  const after = withAccepted(cur, rows, new Set(["pan", "gstin"]));
+  assert.equal(after.pan, "ABCDE1234F"); assert.equal(after.gstin, "G1"); assert.equal(after.email, "");
+});
+test("share text carries the link and the validity", () => {
+  const t = shareText("ABC Pharma", "https://hub.velite.in/#/party-form/xyz", 14);
+  assert.ok(t.whatsapp.includes("https://hub.velite.in/#/party-form/xyz")); assert.ok(t.whatsapp.includes("14 days")); assert.ok(t.emailSubject);
+});

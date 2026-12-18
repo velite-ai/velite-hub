@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Empty, Field, Modal } from "../components/ui";
 import { fmtDate } from "../lib/dates";
-import { GROUPS, STATUS, fieldsFor, isReadOnly, view, splitSave, checks, completeness, partiesCsv, norm } from "../lib/partyMaster";
+import { GROUPS, STATUS, fieldsFor, isReadOnly, view, splitSave, checks, completeness, partiesCsv, norm, formSpec, formPrefill, reviewRows, withAccepted, shareText } from "../lib/partyMaster";
 
 // Party master (Beta): one complete record per franchisee and third-party party, with a validation status for the team.
 const KINDS = [["franchisee", "Franchisee"], ["third_party", "Third-Party"]];
@@ -83,9 +83,11 @@ function AddParty({ onClose, onAdded, existing }) {
 }
 
 function Detail({ kind, row, onClose, reload }) {
-  const fields = fieldsFor(kind);
+  const { me } = useData();
+  const fields = fieldsFor(kind); const [sub, setSub] = useState(null); const [links, setLinks] = useState([]); const [acc, setAcc] = useState(new Set()); const [send, setSend] = useState(false);
   const [f, setF] = useState(row.values); const [busy, setBusy] = useState(false); const [note, setNote] = useState(""); const [log, setLog] = useState([]);
-  useEffect(() => { setF(row.values); }, [row.profile?.updated_at, row.base?.updated_at]); // eslint-disable-line
+  const valuesKey = JSON.stringify(row.values);
+  useEffect(() => { setF(row.values); }, [valuesKey]); // eslint-disable-line
   const dirty = useMemo(() => { const s = splitSave(kind, row.values, f); return Object.keys(s.base).length + Object.keys(s.profile).length > 0; }, [kind, row.values, f]);
   const problems = useMemo(() => checks(f), [f]); const comp = completeness(kind, f);
   const loadLog = async () => { const col = kind === "franchisee" ? "fr_partner_code" : "tpo_party_id"; const r = await supabase.from("party_log").select("*").eq(col, row.key).order("at", { ascending: false }).limit(30); setLog(r.data || []); };
@@ -97,15 +99,35 @@ function Detail({ kind, row, onClose, reload }) {
     const r = await supabase.from("party_profiles").insert({ kind, ...(kind === "franchisee" ? { fr_partner_code: row.key } : { tpo_party_id: row.key }), ...extra }).select("id").single();
     if (r.error) throw r.error; return r.data.id;
   };
+  const write = async ({ base, profile }) => {
+    if (Object.keys(base).length) { const r = await supabase.from("tpo_parties").update(base).eq("id", row.key); if (r.error) throw r.error; }
+    if (Object.keys(profile).length) { if (row.profile) { const r = await supabase.from("party_profiles").update(profile).eq("id", row.profile.id); if (r.error) throw r.error; } else await ensureProfile(profile); }
+  };
   const save = async () => {
     if (Object.keys(problems).length && !confirm("Some entries look wrong (shown in red). Save anyway?")) return;
     setBusy(true);
+    try { await write(splitSave(kind, row.values, f)); toast("Saved"); reload(); }
+    catch (e) { toast(e.code === "23505" ? "That name is already in the list." : e.message || "Could not save", "err"); }
+    setBusy(false);
+  };
+  // the party's answers: accept field by field
+  const pcol = kind === "franchisee" ? "fr_partner_code" : "tpo_party_id";
+  const loadForm = async () => {
+    const a = await supabase.from("party_submissions").select("*").eq(pcol, row.key).eq("status", "pending").order("submitted_at", { ascending: false }).limit(1);
+    const b = await supabase.from("party_form_links").select("id,status,expires_at,created_at,created_by_name,opened_at,submitted_at").eq(pcol, row.key).order("created_at", { ascending: false }).limit(5);
+    setSub(a.data?.[0] || null); setLinks(b.data || []);
+  };
+  useEffect(() => { loadForm(); }, [row.key, row.profile?.validation_status, send]); // eslint-disable-line
+  const rrows = useMemo(() => sub ? reviewRows(kind, row.values, sub.answers) : [], [sub, kind, row.values]);
+  useEffect(() => { setAcc(new Set(rrows.filter((r) => !r.readOnly).map((r) => r.key))); }, [sub?.id]); // eslint-disable-line
+  const finishReview = async (apply) => {
+    setBusy(true);
     try {
-      const { base, profile } = splitSave(kind, row.values, f);
-      if (Object.keys(base).length) { const r = await supabase.from("tpo_parties").update(base).eq("id", row.key); if (r.error) throw r.error; }
-      if (Object.keys(profile).length) { if (row.profile) { const r = await supabase.from("party_profiles").update(profile).eq("id", row.profile.id); if (r.error) throw r.error; } else await ensureProfile(profile); }
-      toast("Saved"); reload();
-    } catch (e) { toast(e.code === "23505" ? "That name is already in the list." : e.message || "Could not save", "err"); }
+      if (apply) await write(splitSave(kind, row.values, withAccepted(row.values, rrows, acc)));
+      const decisions = { accepted: rrows.filter((r) => apply && acc.has(r.key) && !r.readOnly).map((r) => r.key), rejected: rrows.filter((r) => !r.readOnly && !(apply && acc.has(r.key))).map((r) => r.key), for_console: rrows.filter((r) => r.readOnly).map((r) => r.key) };
+      const u = await supabase.from("party_submissions").update({ status: "reviewed", reviewed_by_name: me?.full_name || null, reviewed_at: new Date().toISOString(), decisions }).eq("id", sub.id);
+      if (u.error) throw u.error; toast(apply ? "Accepted answers saved" : "Answers set aside"); setSub(null); reload();
+    } catch (e) { toast(e.message || "Could not save", "err"); }
     setBusy(false);
   };
   const setStatus = async (status) => {
@@ -119,7 +141,11 @@ function Detail({ kind, row, onClose, reload }) {
   const ACT = { validated: "Validated", edited: "Edited", base_edited: "Changed in the party list", console_changed: "Changed in the console", status_needs_review: "Sent back for review", status_not_validated: "Reset", status_submitted: "Submitted by the party" };
 
   return (
-    <Modal wide title={f.name || "Party"} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy || !dirty}>{busy ? "Saving…" : "Save"}</button></>}>
+    <>
+    <Modal wide title={f.name || "Party"} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-ghost" onClick={() => setSend(true)} disabled={dirty}>✉ Send form to party</button><button className="btn-primary" onClick={save} disabled={busy || !dirty}>{busy ? "Saving…" : "Save"}</button></>}>
+      {sub && <div className="pm-review"><h4>The party has sent their details</h4><div className="small-muted">Sent {new Date(sub.submitted_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}. Tick what you accept. Nothing is changed until you press Apply.</div>
+        {rrows.length === 0 ? <div style={{ margin: "8px 0" }}>Nothing differs from what we already have.</div> : <table className="tbl"><thead><tr><th></th><th>Field</th><th>We have</th><th>Party says</th></tr></thead><tbody>{rrows.map((r) => <tr key={r.key}><td>{r.readOnly ? "" : <input type="checkbox" checked={acc.has(r.key)} onChange={(e) => setAcc((x) => { const n = new Set(x); e.target.checked ? n.add(r.key) : n.delete(r.key); return n; })} />}</td><td>{r.label}</td><td>{r.current || <span className="small-muted">empty</span>}</td><td><b>{r.answer}</b>{r.readOnly && <small className="pm-tag"> console value: correct it in the console</small>}</td></tr>)}</tbody></table>}
+        <div className="pm-acts"><button className="btn-primary sm" disabled={busy || dirty || !rrows.some((r) => !r.readOnly && acc.has(r.key))} onClick={() => finishReview(true)}>Apply accepted</button><button className="btn-ghost sm" disabled={busy || dirty} onClick={() => finishReview(false)}>{rrows.length ? "Set aside" : "Done"}</button>{dirty && <span className="small-muted">Save or undo your edits first.</span>}</div></div>}
       <div className="pm-head"><span className={`pm-st ${CHIP[row.status]}`}>{STATUS[row.status]}</span>
         {row.profile?.validated_at && <span className="small-muted"> by {row.profile.validated_by_name} on {fmtDate(String(row.profile.validated_at).slice(0, 10))}</span>}
         <span className="fx-sp" /><span className="small-muted">{comp.pct}% complete</span></div>
@@ -141,6 +167,39 @@ function Detail({ kind, row, onClose, reload }) {
           {!canValidate && row.status !== "validated" && <span className="small-muted">{why}</span>}</div>
         {log.length > 0 && <div className="pm-log">{log.map((l) => <div key={l.id}><b>{ACT[l.action] || l.action}</b>{l.action === "edited" && l.detail?.fields ? `: ${l.detail.fields.join(", ")}` : ""}{l.detail?.note ? ` — ${l.detail.note}` : ""} <span className="small-muted">· {l.by_name} · {new Date(l.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</span></div>)}</div>}
       </div>
+    </Modal>
+    {send && <SendForm kind={kind} row={row} links={links} onClose={() => { setSend(false); loadForm(); }} />}
+    </>
+  );
+}
+
+function SendForm({ kind, row, links, onClose }) {
+  const [url, setUrl] = useState(""); const [busy, setBusy] = useState(false); const [days] = useState(14);
+  const open = links.find((l) => l.status === "open" && new Date(l.expires_at) > new Date());
+  const make = async () => {
+    setBusy(true);
+    const r = await supabase.rpc("party_form_create", { p_kind: kind, p_key: String(row.key), p_name: row.values.name, p_spec: formSpec(kind), p_prefill: formPrefill(kind, row.values), p_days: days });
+    setBusy(false); if (r.error) { toast(r.error.message, "err"); return; }
+    setUrl(`${window.location.origin}/#/party-form/${r.data}`);
+  };
+  const cancel = async (id) => { const r = await supabase.from("party_form_links").update({ status: "cancelled" }).eq("id", id); if (r.error) toast(r.error.message, "err"); else { toast("Link cancelled"); onClose(); } };
+  const copy = async (t) => { try { await navigator.clipboard.writeText(t); toast("Copied"); } catch { toast("Could not copy. Select the text and copy it.", "err"); } };
+  const t = url ? shareText(row.values.name, url, days) : null;
+  return (
+    <Modal title="Send the form to the party" onClose={onClose} actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
+      {!url && <>
+        <p>This makes a private link for <b>{row.values.name}</b>, valid {days} days and usable once. The party fills in their details; nothing reaches the master until you accept it. Velite does not send anything: you copy the message into WhatsApp or email yourself.</p>
+        {open && <p className="small-muted">A link is already out (made {new Date(open.created_at).toLocaleDateString("en-IN")}{open.opened_at ? ", opened by the party" : ", not opened yet"}). Making a new one cancels it. The old link cannot be shown again.</p>}
+        <button className="btn-primary" onClick={make} disabled={busy}>{busy ? "Making…" : open ? "Make a new link" : "Make the link"}</button></>}
+      {t && <>
+        <p className="small-muted">Copy the message now. This link is not shown again.</p>
+        <Field label="WhatsApp message"><textarea className="form-inp" rows={9} readOnly value={t.whatsapp} onFocus={(e) => e.target.select()} /></Field>
+        <button className="btn-primary sm" onClick={() => copy(t.whatsapp)}>Copy WhatsApp message</button>{" "}
+        <button className="btn-ghost sm" onClick={() => copy(url)}>Copy link only</button>{" "}
+        <button className="btn-ghost sm" onClick={() => copy(t.emailSubject + "\n\n" + t.emailBody)}>Copy as email</button></>}
+      {links.length > 0 && <div className="pm-group"><h4>Earlier links</h4>{links.map((l) => <div key={l.id} className="small-muted" style={{ display: "flex", gap: 8, alignItems: "center", margin: "3px 0" }}>
+        {new Date(l.created_at).toLocaleDateString("en-IN")} · {l.created_by_name} · {l.status === "open" && new Date(l.expires_at) < new Date() ? "expired" : l.status === "submitted" ? "answered " + new Date(l.submitted_at).toLocaleDateString("en-IN") : l.status}
+        {l.status === "open" && new Date(l.expires_at) > new Date() && <button className="btn-ghost sm" onClick={() => cancel(l.id)}>Cancel link</button>}</div>)}</div>}
     </Modal>
   );
 }
