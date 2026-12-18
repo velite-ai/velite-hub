@@ -48,3 +48,18 @@ export function mismatches(values, rec) {
   return out;
 }
 export const findRecords = (rows, q, limit = 8) => { const s = String(q ?? "").trim().toLowerCase(); if (s.length < 2) return []; return rows.filter((r) => [r.name, r.gstin, r.city, r.phone].join(" ").toLowerCase().includes(s)).slice(0, limit); };
+
+// Safe to link in one go: the match is by GSTIN or by name AND city, it is the only such candidate for the record,
+// the party has no link of this kind yet, and no other record wants the same party. Anything doubtful is left for a person.
+export function exactMatches(recs, parties, linkedPartyKeys = new Set()) {
+  const picked = [];
+  for (const rec of recs) {
+    const c = suggestParties(rec, parties, 3);
+    const top = c[0];
+    if (!top || top.score < 90 || (c[1] && c[1].score >= 90)) continue;
+    if (linkedPartyKeys.has(`${top.party.kind}:${top.party.key}`)) continue;
+    picked.push({ rec, party: top.party, why: top.why });
+  }
+  const count = new Map(); for (const p of picked) { const k = `${p.party.kind}:${p.party.key}`; count.set(k, (count.get(k) || 0) + 1); }
+  return picked.filter((p) => count.get(`${p.party.kind}:${p.party.key}`) === 1);
+}
