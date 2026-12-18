@@ -1,5 +1,5 @@
 // NPD: any table as an A4 PDF, downloaded or sent to the printer. (The PDF font has no rupee sign; NPD lists carry no amounts.)
-export async function npdPdf({ title, subtitle, head, rows, fileName, landscape = true, totalRow, columnStyles, extra, mode = "download", footer = "Velite NPD" }) {
+export async function npdPdf({ title, subtitle, head, rows, fileName, landscape = true, totalRow, columnStyles, extra, mode = "download", footer = "Velite NPD", fontSize, minRowHeight, grid }) {
   const [{ jsPDF }, at] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
   const autoTable = at.default || at.autoTable;
   const doc = new jsPDF({ orientation: landscape ? "landscape" : "portrait", unit: "pt", format: "a4" });
@@ -10,7 +10,7 @@ export async function npdPdf({ title, subtitle, head, rows, fileName, landscape 
   const startY = 48 + sub.length * 11;
   autoTable(doc, {
     head: [head], body: totalRow ? [...rows, totalRow] : rows, startY, margin: { left: 28, right: 28, bottom: 32 },
-    styles: { font: "helvetica", fontSize: landscape ? 7.5 : 9, cellPadding: 3, overflow: "linebreak", valign: "top" },
+    styles: { font: "helvetica", fontSize: fontSize || (landscape ? 7.5 : 9), cellPadding: fontSize ? 5 : 3, overflow: "linebreak", valign: fontSize ? "middle" : "top", ...(minRowHeight ? { minCellHeight: minRowHeight } : {}), ...(grid ? { lineWidth: 0.4, lineColor: [203, 213, 225] } : {}) },
     headStyles: { fillColor: [13, 148, 136], textColor: 255, fontStyle: "bold" },
     alternateRowStyles: { fillColor: [245, 248, 250] }, columnStyles: columnStyles || {},
     didParseCell: (d) => { if (totalRow && d.section === "body" && d.row.index === rows.length) d.cell.styles.fontStyle = "bold"; },
