@@ -1,25 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import { DataProvider, Toasts, useData, toast } from "./lib/data";
 import Login, { PendingScreen } from "./pages/Login";
 import MyDay, { myAlerts, cmpAlerts } from "./pages/MyDay";
-import Materials from "./pages/Materials";
-import QcRelease from "./pages/QcRelease";
-import BatchDetail from "./pages/BatchDetail";
-import DailyReport from "./pages/DailyReport";
-import Regulatory from "./pages/Regulatory";
-import Export from "./pages/Export";
-import ThirdParty, { TpoViewer } from "./pages/ThirdParty";
-import Quotes from "./pages/Quotes";
-import Npd from "./pages/Npd";
-import Dispatch from "./pages/Dispatch";
-import Master from "./pages/Master";
+const Materials = lazy(() => import("./pages/Materials"));
+const QcRelease = lazy(() => import("./pages/QcRelease"));
+const BatchDetail = lazy(() => import("./pages/BatchDetail"));
+const DailyReport = lazy(() => import("./pages/DailyReport"));
+const Regulatory = lazy(() => import("./pages/Regulatory"));
+const Export = lazy(() => import("./pages/Export"));
+const ThirdParty = lazy(() => import("./pages/ThirdParty"));
+const TpoViewer = lazy(() => import("./pages/ThirdParty").then((m) => ({ default: m.TpoViewer })));
+const Quotes = lazy(() => import("./pages/Quotes"));
+const Npd = lazy(() => import("./pages/Npd"));
+const Dispatch = lazy(() => import("./pages/Dispatch"));
+const Master = lazy(() => import("./pages/Master"));
 import PartyForm from "./pages/PartyForm";
-import Tasks from "./pages/Tasks";
-import Compass from "./pages/Compass";
-import Trademarks from "./pages/Trademarks";
-import Compliance from "./pages/Compliance";
-import Admin, { AccountModal } from "./pages/Admin";
+const Tasks = lazy(() => import("./pages/Tasks"));
+const Compass = lazy(() => import("./pages/Compass"));
+const Trademarks = lazy(() => import("./pages/Trademarks"));
+const Compliance = lazy(() => import("./pages/Compliance"));
+const Admin = lazy(() => import("./pages/Admin"));
+const AccountModal = lazy(() => import("./pages/Admin").then((m) => ({ default: m.AccountModal })));
 import { timeAgo } from "./lib/dates";
 import HelpCenter from "./components/HelpCenter";
 import Avatar, { Who } from "./components/Avatar";
@@ -186,6 +188,7 @@ function Shell({ onSignOut, reloadMe }) {
           ))}
         </div>
       </div>
+      <Suspense fallback={<div className="loading">Loading…</div>}>
       <div className={`page${(tab === "npd" || tab === "tpo" || tab === "quotes" || tab === "dispatch" || tab === "master") ? " page-wide" : ""}`}>
         {tab === "myday" && <MyDay go={go} />}
         {tab === "materials" && matLists.length > 0 && <Materials />}
@@ -206,8 +209,9 @@ function Shell({ onSignOut, reloadMe }) {
         {tab === "compass" && isOwner && <Compass />}
         {tab === "admin" && isOwner && <Admin />}
       </div>
+      </Suspense>
       <HelpCenter tab={tab} tabs={tabs} go={go} />
-      {acct && <AccountModal me={me} onClose={() => setAcct(false)} onSaved={() => { reloadMe(); profiles.reload(); }} />}
+      {acct && <Suspense fallback={null}><AccountModal me={me} onClose={() => setAcct(false)} onSaved={() => { reloadMe(); profiles.reload(); }} /></Suspense>}
     </>
   );
 }
