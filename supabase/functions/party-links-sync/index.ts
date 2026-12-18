@@ -14,7 +14,7 @@ Deno.serve(async (req) => {
     const asUser = createClient(url, anon, { global: { headers: { Authorization: auth } } });
     const who = await asUser.auth.getUser();
     if (who.error || !who.data.user) return reply(401, { error: "Please sign in again." });
-    const ok = await asUser.rpc("hub_can_tpo");
+    const ok = await asUser.rpc("hub_can_party");
     if (ok.error || ok.data !== true) return reply(403, { error: "No access to the Party master." });
 
     const admin = createClient(url, svc); const now = new Date().toISOString();
