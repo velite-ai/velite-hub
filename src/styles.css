@@ -1687,3 +1687,6 @@ img{max-width:100%;}
 .dp-w { display: inline-block; border: 1px solid; border-radius: 999px; font-size: 11px; padding: 1px 7px; margin: 0 4px 3px 0; white-space: nowrap; }
 .dp-act { white-space: nowrap; text-align: right; } .dp-act .fx-mini { margin-left: 4px; }
 .dp-checks { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; font-size: 14px; }
+
+.dp-clearwrap { position: relative; display: block; } .dp-clearwrap .form-inp { padding-right: 32px; }
+.dp-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); border: 0; background: #e2e8f0; color: #334155; border-radius: 50%; width: 22px; height: 22px; font-size: 12px; line-height: 22px; padding: 0; cursor: pointer; } .dp-clear:hover { background: #cbd5e1; }

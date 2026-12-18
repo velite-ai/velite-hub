@@ -114,7 +114,9 @@ function EntryForm({ entry: e, day, frOrders, entries, onClose, onSaved, onCance
   const used = new Set(entries.filter((x) => x.fr_order_id && !x.cancelled_at && x.id !== e?.id).map((x) => x.fr_order_id));
   const open = frOrders.filter((o) => !o.dispatched_at && !used.has(o.id) && !["Rejected", "Cancelled", "Delivered"].includes(o.status));
   const known = useMemo(() => [...new Set([...entries.map((x) => x.party_name), ...tpoOrders.rows.map((o) => o.company_name)].filter(Boolean))].sort(), [entries, tpoOrders.rows]);
-  const tpOpen = tpoOrders.rows.filter((o) => !o.deleted_at && o.order_status !== "Closed" && (!f.party_name.trim() || String(o.company_name || "").toLowerCase().includes(f.party_name.trim().toLowerCase().slice(0, 12))));
+  const tpOpen = tpoOrders.rows.filter((o) => !o.deleted_at && o.order_status !== "Closed" && (o.id === f.tpo_order_id || !f.party_name.trim() || String(o.company_name || "").toLowerCase().includes(f.party_name.trim().toLowerCase())));
+  const setParty = (v) => setF((x) => { const lk = tpoOrders.rows.find((o) => o.id === x.tpo_order_id); const keep = !lk || String(lk.company_name || "").trim().toLowerCase() === v.trim().toLowerCase(); return { ...x, party_name: v, tpo_order_id: keep ? x.tpo_order_id : "" }; });
+  const pickTp = (id) => setF((x) => { const o = tpoOrders.rows.find((r) => r.id === id); if (!o) return { ...x, tpo_order_id: "" }; return { ...x, tpo_order_id: o.id, party_name: o.company_name || x.party_name, product: x.product || o.brand_name || "" }; });
   const pickFr = (id) => { const o = open.find((x) => x.id === id); if (!o) { setF((x) => ({ ...x, fr_order_id: "" })); return; }
     setF((x) => ({ ...x, fr_order_id: o.id, party_name: o.party_name || x.party_name, ref_no: o.invoice_no || o.proforma_no || o.id, amount: o.net_payable ?? "", received: o.payment_amount ?? "", pi_shared: ["Proforma Sent", "Proforma Accepted", "Payment Received", "Processing"].includes(o.status), cases: o.cases || x.cases, transporter: o.transporter || x.transporter })); };
   const picked = open.find((o) => o.id === f.fr_order_id);
@@ -136,7 +138,7 @@ function EntryForm({ entry: e, day, frOrders, entries, onClose, onSaved, onCance
         : <div className="rg-note">No franchisee orders have been loaded yet. Press ↻ Franchisee orders on the board, or type the bill here.</div>)}
       {picked && frStatusNote(picked.status) && <div className="rg-note amber">{frStatusNote(picked.status)}: the party may not have accepted the proforma yet.</div>}
       <div className="form-grid">
-        <Field label="Party name"><input className="form-inp" list="dp-parties" value={f.party_name} onChange={set("party_name")} /><datalist id="dp-parties">{known.map((n) => <option key={n} value={n} />)}</datalist></Field>
+        <Field label="Party name"><span className="dp-clearwrap"><input className="form-inp" list="dp-parties" value={f.party_name} onChange={(ev) => setParty(ev.target.value)} onFocus={(ev) => { ev.target.select(); ev.target.dataset.fresh = "1"; }} onMouseUp={(ev) => { if (ev.target.dataset.fresh) { ev.preventDefault(); delete ev.target.dataset.fresh; } }} placeholder="Type or choose a party" />{f.party_name && <button type="button" className="dp-clear" title="Clear the party" aria-label="Clear the party" onClick={() => setParty("")}>✕</button>}</span><datalist id="dp-parties">{known.map((n) => <option key={n} value={n} />)}</datalist></Field>
         <Field label="Invoice / proforma no."><input className="form-inp" value={f.ref_no} onChange={set("ref_no")} /></Field>
         <Field label="Boxes (cases)"><input className="form-inp" inputMode="numeric" value={f.cases} onChange={set("cases")} /></Field>
         <Field label="Product (optional)"><input className="form-inp" value={f.product} onChange={set("product")} /></Field>
@@ -145,7 +147,7 @@ function EntryForm({ entry: e, day, frOrders, entries, onClose, onSaved, onCance
         <Field label="How to send" hint="e.g. BY HAND, TCI EXPRESS, client will pick up"><input className="form-inp" value={f.instruction} onChange={set("instruction")} /></Field>
         <Field label="Transporter / courier (if known)"><input className="form-inp" value={f.transporter} onChange={set("transporter")} /></Field>
       </div>
-      {f.source === "tp" && <Field label="Linked third-party order (optional)"><select className="form-inp" value={f.tpo_order_id} onChange={set("tpo_order_id")}><option value="">— none —</option>{tpOpen.slice(0, 60).map((o) => <option key={o.id} value={o.id}>{o.company_name} · {o.brand_name} · {o.order_qty}</option>)}</select></Field>}
+      {f.source === "tp" && <Field label="Linked third-party order (optional)"><select className="form-inp" value={f.tpo_order_id} onChange={(ev) => pickTp(ev.target.value)}><option value="">— none —</option>{tpOpen.slice(0, 60).map((o) => <option key={o.id} value={o.id}>{o.company_name} · {o.brand_name} · {o.order_qty}</option>)}</select></Field>}
       <div className="dp-checks"><label><input type="checkbox" checked={f.pi_shared} onChange={set("pi_shared")} /> Proforma shared with the party</label><label><input type="checkbox" checked={f.tick} onChange={set("tick")} disabled={!!e?.dispatched_on} /> Party approved: tick for dispatch {e?.plan_date ? "(already ticked)" : "on the day shown"}</label></div>
       <Field label="Note (optional)"><input className="form-inp" value={f.note} onChange={set("note")} /></Field>
     </Modal>
