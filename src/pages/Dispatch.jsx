@@ -37,7 +37,7 @@ export default function Dispatch() {
   const plan = (rows, d) => rows.length && patch(rows.map((e) => e.id), { plan_date: d }, `${rows.length} bill${rows.length > 1 ? "s" : ""} ticked for ${fmtDate(d)}`);
   const sheetRows = (rows) => rows.map((e) => [SRC[e.source], e.party_name, e.ref_no || "", e.product || "", e.cases, e.instruction || e.transporter || ""]);
   const sheet = async (mode) => { const rows = sortRows(live.filter((e) => isGoing(e, day))); try { await npdPdf({ mode, footer: "Velite Hub · Dispatch", title: `Dispatch sheet: ${fmtDate(day)} (${dayName(day)})`, subtitle: `${stats.all.going} boxes · ${stats.all.bills} bills · ${stats.all.parties} parties · franchisee ${stats.fr.going} boxes, third-party ${stats.tp.going} boxes`, fileName: `dispatch-${day}.pdf`,
-    head: ["Type", "Party", "Invoice / PI", "Product", "Boxes", "How to send", "Dispatched"], rows: sortRows(rows).map((e) => [...sheetRows([e])[0], e.dispatched_on ? "Yes" : "[   ]"]), totalRow: ["", "Total", `${rows.length} bills`, "", stats.all.going, "", ""], columnStyles: { 4: { halign: "right" } } }); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
+    head: ["Type", "Party", "Invoice / PI", "Product", "Boxes", "How to send", "Dispatched"], rows: sortRows(rows).map((e) => [...sheetRows([e])[0], e.dispatched_on ? "Yes" : "[   ]"]), totalRow: ["", "Total", `${rows.length} bill${rows.length === 1 ? "" : "s"}`, "", stats.all.going, "", ""], columnStyles: { 4: { halign: "right" } } }); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
   const csv = () => downloadCsv(`dispatch-${day}.csv`, [["Date", "Type", "Party", "Invoice / PI", "Product", "Boxes", "Value", "Received", "How to send", "Transporter", "LR no.", "Dispatched on"], ...sortRows(live.filter((e) => isGoing(e, day))).map((e) => [day, SRC[e.source], e.party_name, e.ref_no, e.product, e.cases, e.amount, e.received, e.instruction, e.transporter, e.lr_no, e.dispatched_on])]);
   const histCsv = () => downloadCsv("dispatch-history.csv", [["Day", "Boxes", "Bills", "Parties", "Franchisee boxes", "Franchisee bills", "Third-party boxes", "Third-party bills"], ...hist.map((h) => [h.day, h.boxes, h.bills, h.parties, h.fr, h.frBills, h.tp, h.tpBills])]);
 
@@ -59,7 +59,7 @@ export default function Dispatch() {
 
   return (
     <div className="fx dp">
-      <div className="dp-beta"><b>BETA</b> This board is being tried by Head Office before it goes to the team. Tell Sanjiv what is missing or wrong. Franchisee orders from the console appear in <i>Add boxes</i> once the console link is switched on.</div>
+      <div className="dp-beta"><b>BETA</b> This board is being tried by Head Office before it goes to the team. Tell Sanjiv what is missing or wrong. Franchisee orders come from the console: press <i>↻ Franchisee orders</i>, then pick the order in <i>Add boxes</i>.</div>
       <div className="fx-bar">
         <div><h3 style={{ margin: 0 }}>Dispatch</h3><div className="small-muted">Boxes and bills going out · franchisee and third-party together</div></div>
         <span className="fx-sp" />
@@ -84,7 +84,7 @@ export default function Dispatch() {
           {chosen(going).length > 0 && <><span className="small-muted">{chosen(going).length} selected</span><button className="btn-primary sm" onClick={() => setDispatching(chosen(going))}>Mark dispatched</button><button className="btn-ghost sm" onClick={() => patch(chosen(going).map((e) => e.id), { plan_date: null }, "Taken off the day")}>Untick</button></>}</div>
           {going.length === 0 ? <Empty>Nothing ticked for dispatch. Tick bills in the “Ready, not ticked” tab once the party has approved the proforma.</Empty> :
             <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{going.map((e) => <Row key={e.id} e={e} check actions={<>{edit(e)}<button className="fx-mini" onClick={() => setDispatching([e])}>Dispatched</button></>} />)}</tbody>
-              <tfoot><tr><td /><td><b>Total</b></td><td /><td>{going.length} bills</td><td className="r"><b>{tot(going)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>
+              <tfoot><tr><td /><td><b>Total</b></td><td /><td>{going.length} bill{going.length === 1 ? "" : "s"}</td><td className="r"><b>{tot(going)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>
         <div className="fx-card"><div className="fx-card-h"><h3>Dispatched ({tot(gone)} boxes · {gone.length} bill{gone.length === 1 ? "" : "s"})</h3></div>
           {gone.length === 0 ? <Empty>Nothing dispatched yet.</Empty> :
             <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{gone.map((e) => <Row key={e.id} e={e} actions={<button className="fx-mini" onClick={() => { if (window.confirm("Put this bill back to “still to dispatch”?")) patch([e.id], { dispatched_on: null, transporter: e.transporter, lr_no: null }, "Put back"); }}>Undo</button>} />)}</tbody></table></div>}</div>
@@ -94,7 +94,7 @@ export default function Dispatch() {
         {chosen(ready).length > 0 && <><span className="small-muted">{chosen(ready).length} selected</span><button className="btn-primary sm" onClick={() => plan(chosen(ready), day)}>Tick for {isToday ? "today" : fmtDate(day)}</button>{day === today && <button className="btn-ghost sm" onClick={() => plan(chosen(ready), addDays(today, 1))}>Tick for tomorrow</button>}</>}</div>
         {ready.length === 0 ? <Empty>No other boxes are waiting.</Empty> :
           <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{ready.map((e) => <Row key={e.id} e={e} check actions={<>{edit(e)}<button className="fx-mini" onClick={() => plan([e], day)}>Tick</button></>} />)}</tbody>
-            <tfoot><tr><td /><td><b>Total</b></td><td /><td>{ready.length} bills</td><td className="r"><b>{tot(ready)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>}
+            <tfoot><tr><td /><td><b>Total</b></td><td /><td>{ready.length} bill{ready.length === 1 ? "" : "s"}</td><td className="r"><b>{tot(ready)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>}
 
       {tab === "history" && <div className="fx-card"><div className="fx-card-h"><h3>Last 60 days: what went out</h3><span className="fx-sp" /><button className="btn-ghost sm" onClick={histCsv}>📗 Excel</button></div>
         {hist.length === 0 ? <Empty>Nothing has been dispatched on this board yet.</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Day</th><th className="r">Boxes</th><th className="r">Bills</th><th className="r">Parties</th><th className="r">Franchisee boxes</th><th className="r">Third-party boxes</th><th /></tr></thead>
@@ -133,7 +133,7 @@ function EntryForm({ entry: e, day, frOrders, entries, onClose, onSaved, onCance
       <div className="fx-tabs" style={{ marginTop: 0 }}>{[["tp", "Third-party"], ["fr", "Franchisee"]].map(([k, l]) => <button key={k} className={f.source === k ? "on" : ""} onClick={() => setF((x) => ({ ...x, source: k }))}>{l}</button>)}</div>
       {f.source === "fr" && !e && (open.length > 0
         ? <Field label="From the console (franchisee app)" hint="Fills party, invoice and value from the order; you still type the number of boxes."><select className="form-inp" value={f.fr_order_id} onChange={(ev) => pickFr(ev.target.value)}><option value="">— choose an order, or type below —</option>{open.map((o) => <option key={o.id} value={o.id}>{o.party_name} · {o.id} · {o.status}</option>)}</select></Field>
-        : <div className="rg-note">The console link is not switched on yet, so type the franchisee bill here.</div>)}
+        : <div className="rg-note">No franchisee orders have been loaded yet. Press ↻ Franchisee orders on the board, or type the bill here.</div>)}
       {picked && frStatusNote(picked.status) && <div className="rg-note amber">{frStatusNote(picked.status)}: the party may not have accepted the proforma yet.</div>}
       <div className="form-grid">
         <Field label="Party name"><input className="form-inp" list="dp-parties" value={f.party_name} onChange={set("party_name")} /><datalist id="dp-parties">{known.map((n) => <option key={n} value={n} />)}</datalist></Field>
