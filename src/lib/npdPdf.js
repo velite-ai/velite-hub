@@ -1,5 +1,5 @@
 // NPD: any table as an A4 PDF, downloaded or sent to the printer. (The PDF font has no rupee sign; NPD lists carry no amounts.)
-export async function npdPdf({ title, subtitle, head, rows, fileName, landscape = true, totalRow, columnStyles, extra, mode = "download" }) {
+export async function npdPdf({ title, subtitle, head, rows, fileName, landscape = true, totalRow, columnStyles, extra, mode = "download", footer = "Velite NPD" }) {
   const [{ jsPDF }, at] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
   const autoTable = at.default || at.autoTable;
   const doc = new jsPDF({ orientation: landscape ? "landscape" : "portrait", unit: "pt", format: "a4" });
@@ -14,7 +14,7 @@ export async function npdPdf({ title, subtitle, head, rows, fileName, landscape 
     headStyles: { fillColor: [13, 148, 136], textColor: 255, fontStyle: "bold" },
     alternateRowStyles: { fillColor: [245, 248, 250] }, columnStyles: columnStyles || {},
     didParseCell: (d) => { if (totalRow && d.section === "body" && d.row.index === rows.length) d.cell.styles.fontStyle = "bold"; },
-    didDrawPage: () => { doc.setFontSize(7.5); doc.setTextColor(120); doc.text("Velite NPD", 28, H - 14); doc.text(`Page ${doc.internal.getNumberOfPages()}`, W - 28, H - 14, { align: "right" }); doc.setTextColor(0); },
+    didDrawPage: () => { doc.setFontSize(7.5); doc.setTextColor(120); doc.text(footer, 28, H - 14); doc.text(`Page ${doc.internal.getNumberOfPages()}`, W - 28, H - 14, { align: "right" }); doc.setTextColor(0); },
   });
   if (extra) extra(doc, autoTable);
   if (mode === "download") { doc.save(fileName); return; }

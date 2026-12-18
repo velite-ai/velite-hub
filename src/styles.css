@@ -1674,3 +1674,16 @@ img{max-width:100%;}
 .fx-quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 .fx-notes3 { grid-template-columns: 1fr; }
 .fx-evn { grid-template-columns: repeat(3, 1fr); } .fx-evn textarea { height: 64px; min-height: 0; resize: vertical; font-size: 13px; } @media (max-width: 900px) { .fx-evn { grid-template-columns: 1fr; } }
+/* Dispatch board (Beta) */
+.dp-beta { background: #fff7e6; border: 1px solid #f5d28a; color: #92400e; border-radius: 10px; padding: 8px 12px; font-size: 13px; margin-bottom: 10px; } .dp-beta b { background: #f59e0b; color: #fff; border-radius: 6px; padding: 1px 7px; margin-right: 6px; font-size: 11px; letter-spacing: .5px; }
+.dp-date { display: flex; gap: 4px; align-items: center; } .dp-date input { width: 150px; }
+.dp-day { font-weight: 700; margin: 6px 0 8px; color: #334155; }
+.dp-kpis { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 10px; margin-bottom: 12px; } @media (max-width: 900px) { .dp-kpis { grid-template-columns: 1fr 1fr; } }
+.dp-k { background: #fff; border: 1px solid var(--fxb, #e5e7eb); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; } .dp-k small { color: #64748b; font-size: 12px; font-weight: 600; } .dp-k b { font-size: 34px; line-height: 1.1; color: #0f172a; } .dp-k span { font-size: 13px; color: #334155; } .dp-k i { font-style: normal; font-size: 12px; color: #64748b; }
+.dp-k.main { background: #0d9488; border-color: #0d9488; } .dp-k.main small, .dp-k.main span, .dp-k.main i, .dp-k.main b { color: #fff; }
+.dp-filter { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; } .dp-filter .form-inp { max-width: 280px; }
+.dp-t td.r, .dp-t th.r, .tbl td.r, .tbl th.r { text-align: right; } .dp-t tfoot td { border-top: 2px solid #e5e7eb; font-weight: 600; } .dp-done td { background: #f0fdf4; }
+.dp-src { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; } .dp-src.fr { background: #ede9fe; color: #5b21b6; } .dp-src.tp { background: #dbeafe; color: #1e40af; }
+.dp-w { display: inline-block; border: 1px solid; border-radius: 999px; font-size: 11px; padding: 1px 7px; margin: 0 4px 3px 0; white-space: nowrap; }
+.dp-act { white-space: nowrap; text-align: right; } .dp-act .fx-mini { margin-left: 4px; }
+.dp-checks { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; font-size: 14px; }
