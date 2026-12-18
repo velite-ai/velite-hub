@@ -30,6 +30,8 @@ export default function Dispatch() {
   const ready = sortRows(live.filter((e) => isBalance(e, day) && match(e)));
   const hist = useMemo(() => history(entries, addDays(today, -60), today), [entries, today]);
   const isToday = day === today;
+  const [syncing, setSyncing] = useState(false);
+  const syncConsole = async () => { setSyncing(true); try { const r = await supabase.functions.invoke("dispatch-sync", { body: {} }); let msg = r.error?.message; try { const j = await r.error?.context?.json?.(); if (j?.error) msg = j.error; } catch { /* keep message */ } if (msg || r.data?.error) toast(msg || r.data.error, "err"); else { toast(`${r.data.orders} franchisee orders read from the console`); frOrders.reload(); } } catch (e) { toast(String(e?.message || e), "err"); } setSyncing(false); };
   const chosen = (rows) => rows.filter((e) => sel[e.id]);
   const patch = async (ids, change, ok) => { const r = await run(supabase.from("dispatch_entries").update(change).in("id", ids), ok); if (r.ok) { dispatchEntries.reload(); setSel({}); } return r; };
   const plan = (rows, d) => rows.length && patch(rows.map((e) => e.id), { plan_date: d }, `${rows.length} bill${rows.length > 1 ? "s" : ""} ticked for ${fmtDate(d)}`);
@@ -62,6 +64,7 @@ export default function Dispatch() {
         <div><h3 style={{ margin: 0 }}>Dispatch</h3><div className="small-muted">Boxes and bills going out · franchisee and third-party together</div></div>
         <span className="fx-sp" />
         <div className="dp-date"><button className="fx-mini" onClick={() => setDay(addDays(day, -1))}>◀</button><input type="date" className="form-inp" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /><button className="fx-mini" onClick={() => setDay(addDays(day, 1))}>▶</button>{!isToday && <button className="fx-mini" onClick={() => setDay(today)}>Today</button>}</div>
+        <button className="btn-ghost sm" onClick={syncConsole} disabled={syncing} title="Reads the franchisee orders from the console">{syncing ? "Reading…" : "↻ Franchisee orders"}</button>
         <button className="btn-primary sm" onClick={() => setForm({})}>＋ Add boxes</button>
       </div>
       <div className="dp-day">{dayName(day)}, {fmtDate(day)}{isToday ? " · Today" : ""}</div>
