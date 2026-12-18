@@ -18,6 +18,7 @@ import TpSendToParty from "../components/TpSendToParty";
 import TpStages from "../components/TpStages";
 import TpMaterialBlock from "../components/TpMaterialBlock";
 import TpCloseOrder, { SuppliesList } from "../components/TpCloseOrder";
+import { Consignments } from "./Dispatch";
 import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
 import TpFormulaAccess from "../components/TpFormulaAccess";
@@ -673,6 +674,7 @@ function OrderForm({ row, onClose }) {
       {f.tm_registered === "No" && f.tm_affidavit_received === "No" && f.tm_party_informed === "No" && A("Reason (why the party was not informed)", "tm_reason")}
       {A("Remarks", "remarks")}
       {!isNew && <SuppliesList orderId={row.id} />}
+      {!isNew && <Consignments order={row} />}
       <h4 className="tp-h">Dispatch</h4>
       <div className="form-grid">{T("Expected dispatch date", "expected_dispatch_date", { type: "date" })}<Field label="Remarks on dispatch"><input className="form-inp" value={f.dispatch_remarks} onChange={set("dispatch_remarks")} /></Field></div>
       <div className="small-muted" style={{ margin: "6px 0" }}>When the goods leave: fill these three before the order can be closed.</div>

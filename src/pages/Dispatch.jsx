@@ -1,5 +1,6 @@
+import { orderProgress, progressText, addressOptions } from "../lib/dispatchConsign.js";
 import { partyProducts, partyOptions, linkedParty, matchByName, dispatchPrefill, applyPrefill, unlinkedCount } from "../lib/dispatchParty.js";
-import { norm } from "../lib/partyMaster.js";
+import { norm, view } from "../lib/partyMaster.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
@@ -26,6 +27,8 @@ export default function Dispatch() {
   const [form, setForm] = useState(null); const [dispatching, setDispatching] = useState(null); const [cancelling, setCancelling] = useState(null); const [sel, setSel] = useState({});
   const [q, setQ] = useState(""); const [src, setSrc] = useState("all");
   const stats = useMemo(() => dayStats(entries, day), [entries, day]);
+  const { tpoOrders } = useData();
+  const prog = useMemo(() => { const m = {}; for (const e of entries) if (e.tpo_order_id && !m[e.tpo_order_id]) m[e.tpo_order_id] = orderProgress(tpoOrders.rows.find((o) => o.id === e.tpo_order_id), entries); return m; }, [entries, tpoOrders.rows]);
   const match = (e) => (src === "all" || e.source === src) && (!q.trim() || `${e.party_name} ${e.ref_no || ""} ${e.product || ""}`.toLowerCase().includes(q.trim().toLowerCase()));
   const live = entries.filter((e) => !e.cancelled_at);
   const going = sortRows(live.filter((e) => isGoing(e, day) && !e.dispatched_on && match(e)));
@@ -47,19 +50,19 @@ export default function Dispatch() {
   const how = (e) => [...new Set([e.instruction, e.transporter].map((x) => (x || "").trim()).filter(Boolean))].join(" · ");
   const sheet = async (mode) => { const rows = sortRows(live.filter((e) => isGoing(e, day))); try { await npdPdf({ mode, footer: "Velite Hub · Dispatch", title: `Dispatch sheet: ${fmtDate(day)} (${dayName(day)})`, subtitle: `${stats.all.going} boxes · ${stats.all.bills} bill${stats.all.bills === 1 ? "" : "s"} · ${stats.all.parties} part${stats.all.parties === 1 ? "y" : "ies"} · franchisee ${stats.fr.going} boxes, third-party ${stats.tp.going} boxes`, fileName: `dispatch-${day}.pdf`, fontSize: 10, minRowHeight: 30, grid: true,
     head: ["#", "Type", "Party", "Invoice / PI", "Product", "Boxes", "How to send", "LR no.", "Sent", "Remarks", "Signature"],
-    rows: rows.map((e, i) => [i + 1, SRC[e.source], e.party_name, e.ref_no || "", e.product || "", e.cases, how(e), e.lr_no || "", e.dispatched_on ? "Yes" : "[   ]", "", ""]),
+    rows: rows.map((e, i) => [i + 1, SRC[e.source], e.ship_to ? `${e.party_name} (ship to: ${e.ship_to})` : e.party_name, e.ref_no || "", e.product || "", e.cases, how(e), e.lr_no || "", e.dispatched_on ? "Yes" : "[   ]", "", ""]),
     totalRow: ["", "", "Total", `${rows.length} bill${rows.length === 1 ? "" : "s"}`, "", stats.all.going, "", "", "", "", ""],
     columnStyles: { 0: { cellWidth: 22 }, 1: { cellWidth: 68 }, 2: { cellWidth: 126 }, 3: { cellWidth: 78 }, 4: { cellWidth: 62 }, 5: { cellWidth: 44, halign: "center" }, 6: { cellWidth: 68 }, 7: { cellWidth: 92 }, 8: { cellWidth: 38, halign: "center" }, 9: { cellWidth: 94 }, 10: { cellWidth: 94 } } }); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
-  const csv = () => downloadCsv(`dispatch-${day}.csv`, [["Date", "Type", "Party", "Invoice / PI", "Product", "Boxes", "Value", "Received", "How to send", "Transporter", "LR no.", "LR date", "Vehicle", "E-way bill", "Dispatched on"], ...sortRows(live.filter((e) => isGoing(e, day))).map((e) => [day, SRC[e.source], e.party_name, e.ref_no, e.product, e.cases, e.amount, e.received, e.instruction, e.transporter, e.lr_no, e.lr_date, e.vehicle_no, e.eway_no, e.dispatched_on])]);
+  const csv = () => downloadCsv(`dispatch-${day}.csv`, [["Date", "Type", "Party", "Invoice / PI", "Product", "Boxes", "Value", "Received", "How to send", "Transporter", "LR no.", "LR date", "Vehicle", "E-way bill", "Dispatched on", "Ship to", "Pieces", "Payment note"], ...sortRows(live.filter((e) => isGoing(e, day))).map((e) => [day, SRC[e.source], e.party_name, e.ref_no, e.product, e.cases, e.amount, e.received, e.instruction, e.transporter, e.lr_no, e.lr_date, e.vehicle_no, e.eway_no, e.dispatched_on, e.ship_to, e.units, e.payment_note])]);
   const histCsv = () => downloadCsv("dispatch-history.csv", [["Day", "Boxes", "Bills", "Parties", "Franchisee boxes", "Franchisee bills", "Third-party boxes", "Third-party bills"], ...hist.map((h) => [h.day, h.boxes, h.bills, h.parties, h.fr, h.frBills, h.tp, h.tpBills])]);
 
   const Row = ({ e, check, actions }) => { const w = warnings(e); return (
     <tr className={e.dispatched_on ? "dp-done" : ""}>
       <td style={{ width: 26 }}>{check && <input type="checkbox" checked={!!sel[e.id]} onChange={(x) => setSel((s) => ({ ...s, [e.id]: x.target.checked }))} />}</td>
-      <td><b>{e.party_name}</b>{!linkedParty(e, tpoParties.rows, frPartners.rows) && <span className="small-muted" title="Not linked to the Party master: open the bill and choose the party from the list" style={{ color: "#b45309", marginLeft: 6 }}>unlinked</span>}<div className="small-muted">{e.product || ""}</div></td>
+      <td><b>{e.party_name}</b>{!linkedParty(e, tpoParties.rows, frPartners.rows) && <span className="small-muted" title="Not linked to the Party master: open the bill and choose the party from the list" style={{ color: "#b45309", marginLeft: 6 }}>unlinked</span>}<div className="small-muted">{e.product || ""}</div>{e.ship_to && <div className="small-muted" title="Ship to">📍 {e.ship_to}</div>}{e.tpo_order_id && prog[e.tpo_order_id]?.count > 1 && <div className="small-muted" style={{ color: "#7c3aed" }} title="This order goes out in several consignments">Part of an order: {progressText(prog[e.tpo_order_id])}</div>}</td>
       <td><span className={`dp-src ${e.source}`}>{SRC[e.source]}</span></td>
       <td className="mono">{e.ref_no || "—"}</td>
-      <td className="r"><b>{e.cases}</b></td>
+      <td className="r"><b>{e.cases}</b>{e.units ? <div className="small-muted">{e.units} pcs</div> : null}</td>
       <td className="r">{inr(e.amount)}{Number(e.amount) > 0 && <div className="small-muted">{Number(e.received) > 0 ? `got ${inr(e.received)}` : "nothing received"}</div>}</td>
       <td>{e.instruction || e.transporter || <span className="small-muted">—</span>}{e.instruction && e.transporter && <div className="small-muted">{e.transporter}</div>}{e.lr_no && <div className="small-muted">LR {e.lr_no}{e.lr_date ? ` · ${fmtDate(e.lr_date)}` : ""}</div>}{(e.vehicle_no || e.eway_no) && <div className="small-muted">{[e.vehicle_no && `Vehicle ${e.vehicle_no}`, e.eway_no && `E-way ${e.eway_no}`].filter(Boolean).join(" · ")}</div>}</td>
       <td>{e.dispatched_on && needsLr(e) && <span className="dp-w" style={{ color: "#b45309", borderColor: "#b45309" }}>LR not entered</span>}{e.dispatched_on && isConsoleLinked(e) && <span className="dp-w" style={{ color: "#2563eb", borderColor: "#2563eb" }}>From console</span>}{!e.dispatched_on && w.map((x) => <span key={x.key} className="dp-w" style={{ color: WARN_COL[x.key], borderColor: WARN_COL[x.key] }}>{x.text}</span>)}{isCarried(e, day) && !e.dispatched_on && <span className="dp-w" style={{ color: "#7c3aed", borderColor: "#7c3aed" }}>Ticked {fmtDate(e.plan_date)}</span>}</td>
@@ -114,17 +117,18 @@ export default function Dispatch() {
         {hist.length === 0 ? <Empty>Nothing has been dispatched on this board yet.</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Day</th><th className="r">Boxes</th><th className="r">Bills</th><th className="r">Parties</th><th className="r">Franchisee boxes</th><th className="r">Third-party boxes</th><th /></tr></thead>
           <tbody>{hist.map((h) => <tr key={h.day}><td><b>{fmtDate(h.day)}</b> <span className="small-muted">{dayName(h.day)}</span></td><td className="r"><b>{h.boxes}</b></td><td className="r">{h.bills}</td><td className="r">{h.parties}</td><td className="r">{h.fr} <span className="small-muted">({h.frBills})</span></td><td className="r">{h.tp} <span className="small-muted">({h.tpBills})</span></td><td><button className="fx-mini" onClick={() => { setDay(h.day); setTab("today"); }}>Open day</button></td></tr>)}</tbody></table></div>}</div>}
 
-      {form && <EntryForm entry={form.id ? form : null} day={day} frOrders={frOrders.rows} entries={entries} me={me} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={form.id ? () => { setCancelling(form); setForm(null); } : null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); }} />}
+      {form && <EntryForm entry={form.id ? form : null} seed={form.seed} day={day} frOrders={frOrders.rows} entries={entries} me={me} names={names} onNewCarrier={() => dispatchTransporters.reload()} onAnother={form.id && form.tpo_order_id ? () => setForm({ seed: form }) : null} onCancel={form.id ? () => { setCancelling(form); setForm(null); } : null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); }} />}
       {dispatching && <DispatchForm rows={dispatching} names={names} onNewCarrier={() => dispatchTransporters.reload()} onClose={() => setDispatching(null)} onSaved={() => { setDispatching(null); setSel({}); dispatchEntries.reload(); }} />}
       {cancelling && <CancelForm entry={cancelling} onClose={() => setCancelling(null)} onSaved={() => { setCancelling(null); dispatchEntries.reload(); }} />}
     </div>
   );
 }
 
-function EntryForm({ entry: e, day, frOrders, entries, names, onNewCarrier, onClose, onSaved, onCancel }) {
-  const { tpoOrders, tpoParties, frPartners, partyProfiles, tpoProducts, tpoCommercials } = useData();
+export function EntryForm({ entry: e, seed, day, frOrders, entries, names, onNewCarrier, onClose, onSaved, onCancel, onAnother }) {
+  const { tpoOrders, tpoParties, frPartners, partyProfiles, tpoProducts, tpoCommercials, partyAddresses } = useData();
   const [fullRange, setFullRange] = useState(false);
-  const [f, setF] = useState({ tpo_party_id: e?.tpo_party_id || "", fr_partner_code: e?.fr_partner_code || "", source: e?.source || "tp", party_name: e?.party_name || "", ref_no: e?.ref_no || "", product: e?.product || "", cases: e?.cases ?? "", amount: e?.amount ?? "", received: e?.received ?? "", pi_shared: !!e?.pi_shared, instruction: e?.instruction || "", transporter: e?.transporter || "", note: e?.note || "", tick: e ? !!e.plan_date : true, fr_order_id: e?.fr_order_id || "", tpo_order_id: e?.tpo_order_id || "" });
+  const [f, setF] = useState({ units: e?.units ?? "", ship_to: e?.ship_to || "", ship_label: e?.ship_to_label || "", payment_note: e?.payment_note || "", tpo_party_id: (e || seed)?.tpo_party_id || "", fr_partner_code: (e || seed)?.fr_partner_code || "", source: (e || seed)?.source || "tp", party_name: (e || seed)?.party_name || "", ref_no: e?.ref_no || "", product: (e || seed)?.product || "", cases: e?.cases ?? "", amount: e?.amount ?? "", received: e?.received ?? "", pi_shared: !!e?.pi_shared, instruction: e?.instruction || "", transporter: e?.transporter || "", note: e?.note || "", tick: e ? !!e.plan_date : true, fr_order_id: e?.fr_order_id || "", tpo_order_id: (e || seed)?.tpo_order_id || "" });
+  const [newAddr, setNewAddr] = useState(null);
   const [busy, setBusy] = useState(false); const set = (k) => (ev) => setF((x) => ({ ...x, [k]: ev.target.type === "checkbox" ? ev.target.checked : ev.target.value }));
   const used = new Set(entries.filter((x) => x.fr_order_id && !x.cancelled_at && x.id !== e?.id).map((x) => x.fr_order_id));
   const open = frOrders.filter((o) => !o.dispatched_at && !used.has(o.id) && !["Rejected", "Cancelled", "Delivered"].includes(o.status));
@@ -140,20 +144,34 @@ function EntryForm({ entry: e, day, frOrders, entries, names, onNewCarrier, onCl
     setF((x) => applyPrefill({ ...x, fr_partner_code: frPartners.rows.some((p) => p.code === o.party_code) ? o.party_code : "", tpo_party_id: "", fr_order_id: o.id, party_name: o.party_name || x.party_name, ref_no: o.invoice_no || o.proforma_no || o.id, amount: o.net_payable ?? "", received: o.payment_amount ?? "", pi_shared: ["Proforma Sent", "Proforma Accepted", "Payment Received", "Processing"].includes(o.status), cases: o.cases || x.cases, transporter: o.transporter || x.transporter }, (() => { const p = frPartners.rows.find((q) => q.code === o.party_code); return p ? dispatchPrefill("fr", p, partyProfiles.rows.find((r) => r.fr_partner_code === p.code)) : {}; })())); };
   const prod = useMemo(() => partyProducts(f.source === "tp" ? f.tpo_party_id : "", tpoOrders.rows, tpoCommercials.rows, tpoProducts.rows), [f.source, f.tpo_party_id, tpoOrders.rows, tpoCommercials.rows, tpoProducts.rows]);
   const chooseProduct = (name, orderId) => setF((x) => ({ ...x, product: name, tpo_order_id: x.tpo_order_id || orderId || "" }));
+  const ordRow = f.source === "tp" ? tpoOrders.rows.find((o) => o.id === f.tpo_order_id) : null;
+  const [tb, setTb] = useState(null); const boxesTotal = tb ?? (ordRow?.total_boxes ?? "");
+  const prog = useMemo(() => ordRow ? orderProgress(ordRow, entries.filter((x) => x.id !== e?.id)) : null, [ordRow, entries, e?.id]);
+  const addrOpts = useMemo(() => { const kind = f.source === "fr" ? "franchisee" : "third_party"; const base = master; if (!base) return []; const pr = partyProfiles.rows.find((r) => (f.source === "fr" ? r.fr_partner_code === base.code : r.tpo_party_id === base.id)); const main = view(kind, base, pr).delivery_address; const saved = partyAddresses.rows.filter((a) => (f.source === "fr" ? a.fr_partner_code === base.code : a.tpo_party_id === base.id)); return addressOptions(main, saved); }, [master, f.source, partyProfiles.rows, partyAddresses.rows]);
+  useEffect(() => { if (!e && !f.ship_to && addrOpts.length && addrOpts[0].key === "main") setF((x) => x.ship_to ? x : { ...x, ship_to: addrOpts[0].address, ship_label: addrOpts[0].label }); }, [addrOpts]); // eslint-disable-line
+  const shipKey = newAddr ? "__new" : (addrOpts.find((a) => a.address === f.ship_to)?.key || (f.ship_to ? "__keep" : ""));
+  const pickShip = (k) => { if (k === "__new") { setNewAddr({ label: "", address: "" }); return; } setNewAddr(null); if (k === "__keep") return; const a = addrOpts.find((x) => x.key === k); setF((x) => ({ ...x, ship_to: a ? a.address : "", ship_label: a ? a.label : "" })); };
   const picked = open.find((o) => o.id === f.fr_order_id);
   const save = async () => {
     const cases = Math.round(num(f.cases) || 0);
     if (!f.party_name.trim()) { toast("Enter the party name.", "err"); return; }
     if (cases < 1) { toast("Enter the number of boxes (1 or more).", "err"); return; }
+    const units = f.units === "" ? null : num(f.units);
+    if (units != null && !(units > 0)) { toast("Pieces must be more than 0, or leave it empty.", "err"); return; }
+    let shipTo = f.ship_to.trim(), shipLabel = f.ship_label.trim();
+    if (newAddr) { if (!newAddr.address.trim() || !newAddr.label.trim()) { toast("Give the new address a short name and the full address.", "err"); return; } shipTo = newAddr.address.trim(); shipLabel = newAddr.label.trim(); }
     setBusy(true);
+    if (newAddr && master) { const ins = await supabase.from("party_addresses").insert({ tpo_party_id: f.source === "tp" ? master.id : null, fr_partner_code: f.source === "fr" ? master.code : null, label: shipLabel, address: shipTo }); if (ins.error) { setBusy(false); toast(ins.error.message, "err"); return; } partyAddresses.reload(); }
+    const tbNum = boxesTotal === "" ? null : Math.round(num(boxesTotal));
+    if (ordRow && tbNum !== (ordRow.total_boxes ?? null) && tbNum != null && tbNum > 0) { const u = await supabase.from("tpo_orders").update({ total_boxes: tbNum }).eq("id", ordRow.id); if (u.error) { setBusy(false); toast(u.error.message, "err"); return; } tpoOrders.reload(); }
     const tr = await resolveCarrier(f.transporter, names, onNewCarrier); if (!tr.ok) { setBusy(false); return; }
-    const row = { source: f.source, party_name: f.party_name.trim(), ref_no: txt(f.ref_no), product: txt(f.product), cases, amount: num(f.amount), received: num(f.received), pi_shared: f.pi_shared, instruction: txt(f.instruction), transporter: tr.name, note: txt(f.note), fr_order_id: f.source === "fr" ? txt(f.fr_order_id) : null, tpo_order_id: f.source === "tp" ? txt(f.tpo_order_id) : null, tpo_party_id: f.source === "tp" ? txt(f.tpo_party_id) : null, fr_partner_code: f.source === "fr" ? txt(f.fr_partner_code) : null };
+    const row = { source: f.source, party_name: f.party_name.trim(), ref_no: txt(f.ref_no), product: txt(f.product), cases, amount: num(f.amount), received: num(f.received), pi_shared: f.pi_shared, instruction: txt(f.instruction), transporter: tr.name, note: txt(f.note), fr_order_id: f.source === "fr" ? txt(f.fr_order_id) : null, tpo_order_id: f.source === "tp" ? txt(f.tpo_order_id) : null, tpo_party_id: f.source === "tp" ? txt(f.tpo_party_id) : null, fr_partner_code: f.source === "fr" ? txt(f.fr_partner_code) : null, units, ship_to: txt(shipTo), ship_to_label: txt(shipLabel), payment_note: txt(f.payment_note) };
     if (!e) row.plan_date = f.tick ? day : null; else if (!e.dispatched_on) row.plan_date = f.tick ? (e.plan_date || day) : null;
     const r = e ? await supabase.from("dispatch_entries").update(row).eq("id", e.id) : await supabase.from("dispatch_entries").insert(row);
     setBusy(false); if (r.error) { toast(r.error.message, "err"); return; } toast(e ? "Saved" : "Boxes added"); onSaved();
   };
   return (
-    <Modal wide title={e ? "Edit bill" : "Add boxes ready for dispatch"} onClose={onClose} actions={<>{onCancel && <button className="btn-ghost" style={{ marginRight: "auto", color: "#b91c1c" }} onClick={onCancel}>Cancel this bill…</button>}<button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
+    <Modal wide title={e ? "Edit bill" : "Add boxes ready for dispatch"} onClose={onClose} actions={<>{onCancel && <button className="btn-ghost" style={{ marginRight: "auto", color: "#b91c1c" }} onClick={onCancel}>Cancel this bill…</button>}{onAnother && <button className="btn-ghost" onClick={onAnother}>＋ Another consignment of this order</button>}<button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
       <div className="fx-tabs" style={{ marginTop: 0 }}>{[["tp", "Third-party"], ["fr", "Franchisee"]].map(([k, l]) => <button key={k} className={f.source === k ? "on" : ""} onClick={() => setF((x) => x.source === k ? x : ({ ...x, source: k, tpo_party_id: "", fr_partner_code: "" }))}>{l}</button>)}</div>
       {f.source === "fr" && !e && (open.length > 0
         ? <Field label="From the console (franchisee app)" hint="Fills party, invoice and value from the order; you still type the number of boxes."><select className="form-inp" value={f.fr_order_id} onChange={(ev) => pickFr(ev.target.value)}><option value="">— choose an order, or type below —</option>{open.map((o) => <option key={o.id} value={o.id}>{o.party_name} · {o.id} · {o.status}</option>)}</select></Field>
@@ -173,7 +191,24 @@ function EntryForm({ entry: e, day, frOrders, entries, names, onNewCarrier, onCl
         <Field label="Payment received ₹"><input className="form-inp" inputMode="decimal" value={f.received} onChange={set("received")} /></Field>
         <Field label="How to send" hint="e.g. BY HAND, TCI EXPRESS, client will pick up"><input className="form-inp" value={f.instruction} onChange={set("instruction")} /></Field>
         <Field label="Transporter / courier (if known)"><input className="form-inp" list="dp-carriers" value={f.transporter} onChange={set("transporter")} placeholder="Choose or type" /><CarrierList names={names} /></Field>
+        {f.source === "tp" && <Field label="Pieces in this consignment" hint={ordRow ? `In the order's own unit${prog?.unit ? ` (${prog.unit})` : ""}. Leave empty to count boxes only.` : "Optional. Fill when the order is split."}><input className="form-inp" inputMode="decimal" value={f.units} onChange={set("units")} /></Field>}
+        <Field label="Payment released against (optional)" hint="e.g. advance of ₹50,000"><input className="form-inp" value={f.payment_note} onChange={set("payment_note")} /></Field>
       </div>
+      {ordRow && prog && <div className="rg-note" style={{ margin: "6px 0" }}><b>This order, in consignments:</b> {prog.ordered > 0 ? `${prog.ordered}${prog.unit ? " " + prog.unit : " pcs"} ordered` : "quantity not on the order"}{prog.totalBoxes > 0 ? ` · ${prog.totalBoxes} boxes in all` : ""}. {prog.count ? progressText(prog) + "." : "Nothing booked yet."}
+        {prog.balanceUnits != null && prog.ordered > 0 && <> Balance before this one: <b>{prog.balanceUnits}</b>{prog.unit ? " " + prog.unit : " pcs"}.</>}
+        {prog.over && <span style={{ color: "#b91c1c" }}> More than the order has been booked.</span>}
+        <div className="small-muted" style={{ marginTop: 4 }}>The order closes by itself when everything has been dispatched{prog.closesWhen === "boxes" ? " (counted in boxes)" : " (counted in pieces)"}.
+          {" "}Total boxes of the order: <input className="form-inp" style={{ width: 90, display: "inline-block", padding: "2px 6px" }} inputMode="numeric" value={boxesTotal} onChange={(ev) => setTb(ev.target.value.replace(/[^0-9]/g, ""))} placeholder="enter once" /></div></div>}
+      <Field label="Ship to (delivery address of this consignment)" hint={master ? "Choose from the Party master, or add a new address; it is saved for next time." : "Choose the party from the list to pick its saved addresses."}>
+        <select className="form-inp" value={shipKey} onChange={(ev) => pickShip(ev.target.value)}>
+          <option value="">— not set —</option>
+          {f.ship_to && shipKey === "__keep" && <option value="__keep">{f.ship_label ? `${f.ship_label}: ` : ""}{f.ship_to.slice(0, 80)}</option>}
+          {addrOpts.map((a) => <option key={a.key} value={a.key}>{a.label}: {a.address.slice(0, 80)}</option>)}
+          <option value="__new">＋ Add a new address…</option>
+        </select>
+        {newAddr && <div className="form-grid" style={{ marginTop: 6 }}><input className="form-inp" placeholder="Short name, e.g. Indore warehouse" value={newAddr.label} onChange={(ev) => setNewAddr((x) => ({ ...x, label: ev.target.value }))} /><input className="form-inp" placeholder="Full address with PIN" value={newAddr.address} onChange={(ev) => setNewAddr((x) => ({ ...x, address: ev.target.value }))} /></div>}
+        {newAddr && !master && <div className="small-muted" style={{ color: "#b45309" }}>The party is not in the Party master, so this address is used for this consignment only.</div>}
+      </Field>
       {f.source === "tp" && <Field label="Linked third-party order (optional)"><select className="form-inp" value={f.tpo_order_id} onChange={(ev) => pickTp(ev.target.value)}><option value="">— none —</option>{tpOpen.slice(0, 60).map((o) => <option key={o.id} value={o.id}>{o.company_name} · {o.brand_name} · {o.order_qty}</option>)}</select></Field>}
       <div className="dp-checks"><label><input type="checkbox" checked={f.pi_shared} onChange={set("pi_shared")} /> Proforma shared with the party</label><label><input type="checkbox" checked={f.tick} onChange={set("tick")} disabled={!!e?.dispatched_on} /> Party approved: tick for dispatch {e?.plan_date ? "(already ticked)" : "on the day shown"}</label></div>
       <Field label="Note (optional)"><input className="form-inp" value={f.note} onChange={set("note")} /></Field>
@@ -223,4 +258,23 @@ function CancelForm({ entry: e, onClose, onSaved }) {
       <Field label="Why?"><input className="form-inp" value={why} onChange={(x) => setWhy(x.target.value)} autoFocus /></Field>
     </Modal>
   );
+}
+
+
+// the consignments of one third-party order, shown in the order's form; new ones start from here too
+export function Consignments({ order }) {
+  const { dispatchEntries, frOrders, dispatchTransporters, tpoOrders } = useData();
+  const names = useMemo(() => dispatchTransporters.rows.filter((r) => r.active !== false).map((r) => r.name), [dispatchTransporters.rows]);
+  const live = tpoOrders.rows.find((o) => o.id === order.id) || order;
+  const p = useMemo(() => orderProgress(live, dispatchEntries.rows), [live, dispatchEntries.rows]);
+  const [form, setForm] = useState(null);
+  const seed = { source: "tp", party_name: live.company_name || "", tpo_party_id: live.party_id || "", tpo_order_id: live.id, product: live.brand_name || "" };
+  const rows = [...p.consignments].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  return (<>
+    <h4 className="tp-h">Consignments (dispatch board)</h4>
+    <div className="small-muted" style={{ marginBottom: 6 }}>{p.count ? `${progressText(p) || `${p.count} consignment${p.count === 1 ? "" : "s"}`}.` : "Nothing is booked for dispatch yet."} The order closes by itself when everything has been dispatched.</div>
+    {rows.map((e, i) => <div key={e.id} style={{ fontSize: 13, padding: "3px 0" }}>{e.dispatched_on ? "🚚" : "📦"} <b>#{i + 1}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : e.plan_date ? `ticked for ${fmtDate(e.plan_date)}` : "ready, not ticked"} · {e.cases} box{e.cases === 1 ? "" : "es"}{e.units ? ` · ${e.units} ${p.unit || "pcs"}` : ""}{e.instruction || e.transporter ? ` · ${[e.instruction, e.transporter].filter(Boolean).join(" / ")}` : ""}{e.lr_no ? ` · LR ${e.lr_no}` : ""}{e.ship_to ? ` · to ${e.ship_to}` : ""}{e.payment_note ? ` · ${e.payment_note}` : ""}</div>)}
+    <button type="button" className="btn-ghost sm" style={{ marginTop: 6 }} onClick={() => setForm({})}>＋ Add a consignment</button>
+    {form && <EntryForm entry={null} seed={seed} day={istDate()} frOrders={frOrders.rows} entries={dispatchEntries.rows} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
+  </>);
 }
