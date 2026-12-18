@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtDate } from "../lib/dates";
 import { Empty, Field, Modal } from "../components/ui";
 import { downloadCsv } from "../lib/csv";
 import { npdPdf } from "../lib/npdPdf";
-import { SRC, istDate, addDays, isGoing, isCarried, isBalance, dayStats, warnings, history, sortRows, frStatusNote } from "../lib/dispatch";
+import { SRC, istDate, addDays, isGoing, isCarried, isBalance, dayStats, warnings, history, sortRows, frStatusNote, isConsoleLinked, needsLr, matchTransporter } from "../lib/dispatch";
 
 // Dispatch board (Beta): the boxes and bills going out today, franchisee and third-party together.
 // One row = one invoice. Ticking a row for a day = the sheet's "Today Dispatch" tick; it stays ticked until the row is dispatched.
@@ -16,7 +16,8 @@ const dayName = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { 
 const WARN_COL = { pi: "#b45309", pay: "#b91c1c", how: "#6b7280" };
 
 export default function Dispatch() {
-  const { dispatchEntries, frOrders, me } = useData();
+  const { dispatchEntries, frOrders, dispatchTransporters, me } = useData();
+  const names = useMemo(() => dispatchTransporters.rows.filter((r) => r.active !== false).map((r) => r.name), [dispatchTransporters.rows]);
   const entries = dispatchEntries.rows;
   const today = istDate();
   const [day, setDay] = useState(today); const [tab, setTab] = useState("today");
@@ -30,8 +31,14 @@ export default function Dispatch() {
   const ready = sortRows(live.filter((e) => isBalance(e, day) && match(e)));
   const hist = useMemo(() => history(entries, addDays(today, -60), today), [entries, today]);
   const isToday = day === today;
-  const [syncing, setSyncing] = useState(false);
-  const syncConsole = async () => { setSyncing(true); try { const r = await supabase.functions.invoke("dispatch-sync", { body: {} }); let msg = r.error?.message; try { const j = await r.error?.context?.json?.(); if (j?.error) msg = j.error; } catch { /* keep message */ } if (msg || r.data?.error) toast(msg || r.data.error, "err"); else { toast(`${r.data.orders} franchisee orders read from the console`); frOrders.reload(); } } catch (e) { toast(String(e?.message || e), "err"); } setSyncing(false); };
+  const [syncing, setSyncing] = useState(false); const [lastSync, setLastSync] = useState(null);
+  const syncConsole = async (silent) => { setSyncing(true); try { const r = await supabase.functions.invoke("dispatch-sync", { body: {} }); let msg = r.error?.message; try { const j = await r.error?.context?.json?.(); if (j?.error) msg = j.error; } catch { /* keep message */ }
+    if (msg || r.data?.error) { if (!silent) toast(msg || r.data.error, "err"); }
+    else { const d = r.data || {}; setLastSync(new Date()); if (!silent) toast(`${d.orders} franchisee orders read from the console${d.dispatched ? ` · ${d.dispatched} bill${d.dispatched === 1 ? "" : "s"} dispatched there` : ""}`); frOrders.reload(); dispatchTransporters.reload(); if ((d.dispatched || 0) + (d.updated || 0) > 0) dispatchEntries.reload(); }
+  } catch (e) { if (!silent) toast(String(e?.message || e), "err"); } setSyncing(false); };
+  // the board reads the console by itself: when it opens and every 5 minutes while the tab is in view
+  const syncRef = useRef(syncConsole); syncRef.current = syncConsole;
+  useEffect(() => { syncRef.current(true); const t = setInterval(() => { if (document.visibilityState === "visible") syncRef.current(true); }, 300000); return () => clearInterval(t); }, []);
   const chosen = (rows) => rows.filter((e) => sel[e.id]);
   const patch = async (ids, change, ok) => { const r = await run(supabase.from("dispatch_entries").update(change).in("id", ids), ok); if (r.ok) { dispatchEntries.reload(); setSel({}); } return r; };
   const plan = (rows, d) => rows.length && patch(rows.map((e) => e.id), { plan_date: d }, `${rows.length} bill${rows.length > 1 ? "s" : ""} ticked for ${fmtDate(d)}`);
@@ -41,7 +48,7 @@ export default function Dispatch() {
     rows: rows.map((e, i) => [i + 1, SRC[e.source], e.party_name, e.ref_no || "", e.product || "", e.cases, how(e), e.lr_no || "", e.dispatched_on ? "Yes" : "[   ]", "", ""]),
     totalRow: ["", "", "Total", `${rows.length} bill${rows.length === 1 ? "" : "s"}`, "", stats.all.going, "", "", "", "", ""],
     columnStyles: { 0: { cellWidth: 22 }, 1: { cellWidth: 68 }, 2: { cellWidth: 126 }, 3: { cellWidth: 78 }, 4: { cellWidth: 62 }, 5: { cellWidth: 44, halign: "center" }, 6: { cellWidth: 68 }, 7: { cellWidth: 92 }, 8: { cellWidth: 38, halign: "center" }, 9: { cellWidth: 94 }, 10: { cellWidth: 94 } } }); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
-  const csv = () => downloadCsv(`dispatch-${day}.csv`, [["Date", "Type", "Party", "Invoice / PI", "Product", "Boxes", "Value", "Received", "How to send", "Transporter", "LR no.", "Dispatched on"], ...sortRows(live.filter((e) => isGoing(e, day))).map((e) => [day, SRC[e.source], e.party_name, e.ref_no, e.product, e.cases, e.amount, e.received, e.instruction, e.transporter, e.lr_no, e.dispatched_on])]);
+  const csv = () => downloadCsv(`dispatch-${day}.csv`, [["Date", "Type", "Party", "Invoice / PI", "Product", "Boxes", "Value", "Received", "How to send", "Transporter", "LR no.", "LR date", "Vehicle", "E-way bill", "Dispatched on"], ...sortRows(live.filter((e) => isGoing(e, day))).map((e) => [day, SRC[e.source], e.party_name, e.ref_no, e.product, e.cases, e.amount, e.received, e.instruction, e.transporter, e.lr_no, e.lr_date, e.vehicle_no, e.eway_no, e.dispatched_on])]);
   const histCsv = () => downloadCsv("dispatch-history.csv", [["Day", "Boxes", "Bills", "Parties", "Franchisee boxes", "Franchisee bills", "Third-party boxes", "Third-party bills"], ...hist.map((h) => [h.day, h.boxes, h.bills, h.parties, h.fr, h.frBills, h.tp, h.tpBills])]);
 
   const Row = ({ e, check, actions }) => { const w = warnings(e); return (
@@ -52,8 +59,8 @@ export default function Dispatch() {
       <td className="mono">{e.ref_no || "—"}</td>
       <td className="r"><b>{e.cases}</b></td>
       <td className="r">{inr(e.amount)}{Number(e.amount) > 0 && <div className="small-muted">{Number(e.received) > 0 ? `got ${inr(e.received)}` : "nothing received"}</div>}</td>
-      <td>{e.instruction || e.transporter || <span className="small-muted">—</span>}{e.lr_no && <div className="small-muted">LR {e.lr_no}</div>}</td>
-      <td>{!e.dispatched_on && w.map((x) => <span key={x.key} className="dp-w" style={{ color: WARN_COL[x.key], borderColor: WARN_COL[x.key] }}>{x.text}</span>)}{isCarried(e, day) && !e.dispatched_on && <span className="dp-w" style={{ color: "#7c3aed", borderColor: "#7c3aed" }}>Ticked {fmtDate(e.plan_date)}</span>}</td>
+      <td>{e.instruction || e.transporter || <span className="small-muted">—</span>}{e.instruction && e.transporter && <div className="small-muted">{e.transporter}</div>}{e.lr_no && <div className="small-muted">LR {e.lr_no}{e.lr_date ? ` · ${fmtDate(e.lr_date)}` : ""}</div>}{(e.vehicle_no || e.eway_no) && <div className="small-muted">{[e.vehicle_no && `Vehicle ${e.vehicle_no}`, e.eway_no && `E-way ${e.eway_no}`].filter(Boolean).join(" · ")}</div>}</td>
+      <td>{e.dispatched_on && needsLr(e) && <span className="dp-w" style={{ color: "#b45309", borderColor: "#b45309" }}>LR not entered</span>}{e.dispatched_on && isConsoleLinked(e) && <span className="dp-w" style={{ color: "#2563eb", borderColor: "#2563eb" }}>From console</span>}{!e.dispatched_on && w.map((x) => <span key={x.key} className="dp-w" style={{ color: WARN_COL[x.key], borderColor: WARN_COL[x.key] }}>{x.text}</span>)}{isCarried(e, day) && !e.dispatched_on && <span className="dp-w" style={{ color: "#7c3aed", borderColor: "#7c3aed" }}>Ticked {fmtDate(e.plan_date)}</span>}</td>
       <td className="dp-act">{actions}</td>
     </tr>); };
   const head = (c) => <thead><tr><th /><th>Party / product</th><th>Type</th><th>Invoice / PI</th><th className="r">Boxes</th><th className="r">Value</th><th>How to send</th><th>Check</th><th>{c}</th></tr></thead>;
@@ -62,12 +69,13 @@ export default function Dispatch() {
 
   return (
     <div className="fx dp">
-      <div className="dp-beta"><b>BETA</b> This board is being tried by Head Office before it goes to the team. Tell Sanjiv what is missing or wrong. Franchisee orders come from the console: press <i>↻ Franchisee orders</i>, then pick the order in <i>Add boxes</i>.</div>
+      <div className="dp-beta"><b>BETA</b> This board is being tried by Head Office before it goes to the team. Tell Sanjiv what is missing or wrong. Franchisee orders and their dispatch details (transporter, LR, vehicle, e-way bill) come from the console by themselves; pick the order in <i>Add boxes</i>. Third-party dispatch details are typed here.</div>
       <div className="fx-bar">
         <div><h3 style={{ margin: 0 }}>Dispatch</h3><div className="small-muted">Boxes and bills going out · franchisee and third-party together</div></div>
         <span className="fx-sp" />
         <div className="dp-date"><button className="fx-mini" onClick={() => setDay(addDays(day, -1))}>◀</button><input type="date" className="form-inp" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /><button className="fx-mini" onClick={() => setDay(addDays(day, 1))}>▶</button>{!isToday && <button className="fx-mini" onClick={() => setDay(today)}>Today</button>}</div>
-        <button className="btn-ghost sm" onClick={syncConsole} disabled={syncing} title="Reads the franchisee orders from the console">{syncing ? "Reading…" : "↻ Franchisee orders"}</button>
+        {lastSync && <span className="small-muted" title="The board reads the console by itself every 5 minutes">Console read {lastSync.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false })}</span>}
+        <button className="btn-ghost sm" onClick={() => syncConsole(false)} disabled={syncing} title="Reads the franchisee orders and their dispatch details from the console">{syncing ? "Reading…" : "↻ Franchisee orders"}</button>
         <button className="btn-primary sm" onClick={() => setForm({})}>＋ Add boxes</button>
       </div>
       <div className="dp-day">{dayName(day)}, {fmtDate(day)}{isToday ? " · Today" : ""}</div>
@@ -84,13 +92,13 @@ export default function Dispatch() {
 
       {tab === "today" && <>
         <div className="fx-card"><div className="fx-card-h"><h3>To dispatch ({tot(going)} boxes · {going.length} bill{going.length === 1 ? "" : "s"})</h3><span className="fx-sp" />
-          {chosen(going).length > 0 && <><span className="small-muted">{chosen(going).length} selected</span><button className="btn-primary sm" onClick={() => setDispatching(chosen(going))}>Mark dispatched</button><button className="btn-ghost sm" onClick={() => patch(chosen(going).map((e) => e.id), { plan_date: null }, "Taken off the day")}>Untick</button></>}</div>
+          {chosen(going).length > 0 && <><span className="small-muted">{chosen(going).length} selected</span>{chosen(going).some(isConsoleLinked) && <span className="small-muted">{chosen(going).filter(isConsoleLinked).length} wait for the console</span>}{chosen(going).some((e) => !isConsoleLinked(e)) && <button className="btn-primary sm" onClick={() => setDispatching(chosen(going).filter((e) => !isConsoleLinked(e)))}>Mark dispatched</button>}<button className="btn-ghost sm" onClick={() => patch(chosen(going).map((e) => e.id), { plan_date: null }, "Taken off the day")}>Untick</button></>}</div>
           {going.length === 0 ? <Empty>Nothing ticked for dispatch. Tick bills in the “Ready, not ticked” tab once the party has approved the proforma.</Empty> :
-            <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{going.map((e) => <Row key={e.id} e={e} check actions={<>{edit(e)}<button className="fx-mini" onClick={() => setDispatching([e])}>Dispatched</button></>} />)}</tbody>
+            <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{going.map((e) => <Row key={e.id} e={e} check actions={<>{edit(e)}{isConsoleLinked(e) ? <span className="small-muted" title="Franchisee dispatch is entered in the console; it appears here by itself">waits for console</span> : <button className="fx-mini" onClick={() => setDispatching([e])}>Dispatched</button>}</>} />)}</tbody>
               <tfoot><tr><td /><td><b>Total</b></td><td /><td>{going.length} bill{going.length === 1 ? "" : "s"}</td><td className="r"><b>{tot(going)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>
         <div className="fx-card"><div className="fx-card-h"><h3>Dispatched ({tot(gone)} boxes · {gone.length} bill{gone.length === 1 ? "" : "s"})</h3></div>
           {gone.length === 0 ? <Empty>Nothing dispatched yet.</Empty> :
-            <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{gone.map((e) => <Row key={e.id} e={e} actions={<button className="fx-mini" onClick={() => { if (window.confirm("Put this bill back to “still to dispatch”?")) patch([e.id], { dispatched_on: null, transporter: e.transporter, lr_no: null }, "Put back"); }}>Undo</button>} />)}</tbody></table></div>}</div>
+            <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{gone.map((e) => <Row key={e.id} e={e} actions={isConsoleLinked(e) ? <span className="small-muted">from the console</span> : <><button className="fx-mini" onClick={() => setDispatching([e])}>Details</button><button className="fx-mini" onClick={() => { if (window.confirm("Put this bill back to “still to dispatch”?")) patch([e.id], { dispatched_on: null, lr_no: null, lr_date: null, vehicle_no: null, eway_no: null }, "Put back"); }}>Undo</button></>} />)}</tbody></table></div>}</div>
       </>}
 
       {tab === "ready" && <div className="fx-card"><div className="fx-card-h"><h3>Ready, not ticked ({tot(ready)} boxes · {ready.length} bill{ready.length === 1 ? "" : "s"})</h3><span className="fx-sp" />
@@ -103,14 +111,14 @@ export default function Dispatch() {
         {hist.length === 0 ? <Empty>Nothing has been dispatched on this board yet.</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Day</th><th className="r">Boxes</th><th className="r">Bills</th><th className="r">Parties</th><th className="r">Franchisee boxes</th><th className="r">Third-party boxes</th><th /></tr></thead>
           <tbody>{hist.map((h) => <tr key={h.day}><td><b>{fmtDate(h.day)}</b> <span className="small-muted">{dayName(h.day)}</span></td><td className="r"><b>{h.boxes}</b></td><td className="r">{h.bills}</td><td className="r">{h.parties}</td><td className="r">{h.fr} <span className="small-muted">({h.frBills})</span></td><td className="r">{h.tp} <span className="small-muted">({h.tpBills})</span></td><td><button className="fx-mini" onClick={() => { setDay(h.day); setTab("today"); }}>Open day</button></td></tr>)}</tbody></table></div>}</div>}
 
-      {form && <EntryForm entry={form.id ? form : null} day={day} frOrders={frOrders.rows} entries={entries} me={me} onCancel={form.id ? () => { setCancelling(form); setForm(null); } : null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); }} />}
-      {dispatching && <DispatchForm rows={dispatching} onClose={() => setDispatching(null)} onSaved={() => { setDispatching(null); setSel({}); dispatchEntries.reload(); }} />}
+      {form && <EntryForm entry={form.id ? form : null} day={day} frOrders={frOrders.rows} entries={entries} me={me} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={form.id ? () => { setCancelling(form); setForm(null); } : null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); }} />}
+      {dispatching && <DispatchForm rows={dispatching} names={names} onNewCarrier={() => dispatchTransporters.reload()} onClose={() => setDispatching(null)} onSaved={() => { setDispatching(null); setSel({}); dispatchEntries.reload(); }} />}
       {cancelling && <CancelForm entry={cancelling} onClose={() => setCancelling(null)} onSaved={() => { setCancelling(null); dispatchEntries.reload(); }} />}
     </div>
   );
 }
 
-function EntryForm({ entry: e, day, frOrders, entries, onClose, onSaved, onCancel }) {
+function EntryForm({ entry: e, day, frOrders, entries, names, onNewCarrier, onClose, onSaved, onCancel }) {
   const { tpoOrders } = useData();
   const [f, setF] = useState({ source: e?.source || "tp", party_name: e?.party_name || "", ref_no: e?.ref_no || "", product: e?.product || "", cases: e?.cases ?? "", amount: e?.amount ?? "", received: e?.received ?? "", pi_shared: !!e?.pi_shared, instruction: e?.instruction || "", transporter: e?.transporter || "", note: e?.note || "", tick: e ? !!e.plan_date : true, fr_order_id: e?.fr_order_id || "", tpo_order_id: e?.tpo_order_id || "" });
   const [busy, setBusy] = useState(false); const set = (k) => (ev) => setF((x) => ({ ...x, [k]: ev.target.type === "checkbox" ? ev.target.checked : ev.target.value }));
@@ -128,7 +136,8 @@ function EntryForm({ entry: e, day, frOrders, entries, onClose, onSaved, onCance
     if (!f.party_name.trim()) { toast("Enter the party name.", "err"); return; }
     if (cases < 1) { toast("Enter the number of boxes (1 or more).", "err"); return; }
     setBusy(true);
-    const row = { source: f.source, party_name: f.party_name.trim(), ref_no: txt(f.ref_no), product: txt(f.product), cases, amount: num(f.amount), received: num(f.received), pi_shared: f.pi_shared, instruction: txt(f.instruction), transporter: txt(f.transporter), note: txt(f.note), fr_order_id: f.source === "fr" ? txt(f.fr_order_id) : null, tpo_order_id: f.source === "tp" ? txt(f.tpo_order_id) : null };
+    const tr = await resolveCarrier(f.transporter, names, onNewCarrier); if (!tr.ok) { setBusy(false); return; }
+    const row = { source: f.source, party_name: f.party_name.trim(), ref_no: txt(f.ref_no), product: txt(f.product), cases, amount: num(f.amount), received: num(f.received), pi_shared: f.pi_shared, instruction: txt(f.instruction), transporter: tr.name, note: txt(f.note), fr_order_id: f.source === "fr" ? txt(f.fr_order_id) : null, tpo_order_id: f.source === "tp" ? txt(f.tpo_order_id) : null };
     if (!e) row.plan_date = f.tick ? day : null; else if (!e.dispatched_on) row.plan_date = f.tick ? (e.plan_date || day) : null;
     const r = e ? await supabase.from("dispatch_entries").update(row).eq("id", e.id) : await supabase.from("dispatch_entries").insert(row);
     setBusy(false); if (r.error) { toast(r.error.message, "err"); return; } toast(e ? "Saved" : "Boxes added"); onSaved();
@@ -148,7 +157,7 @@ function EntryForm({ entry: e, day, frOrders, entries, onClose, onSaved, onCance
         <Field label="Bill value ₹"><input className="form-inp" inputMode="decimal" value={f.amount} onChange={set("amount")} /></Field>
         <Field label="Payment received ₹"><input className="form-inp" inputMode="decimal" value={f.received} onChange={set("received")} /></Field>
         <Field label="How to send" hint="e.g. BY HAND, TCI EXPRESS, client will pick up"><input className="form-inp" value={f.instruction} onChange={set("instruction")} /></Field>
-        <Field label="Transporter / courier (if known)"><input className="form-inp" value={f.transporter} onChange={set("transporter")} /></Field>
+        <Field label="Transporter / courier (if known)"><input className="form-inp" list="dp-carriers" value={f.transporter} onChange={set("transporter")} placeholder="Choose or type" /><CarrierList names={names} /></Field>
       </div>
       {f.source === "tp" && <Field label="Linked third-party order (optional)"><select className="form-inp" value={f.tpo_order_id} onChange={(ev) => pickTp(ev.target.value)}><option value="">— none —</option>{tpOpen.slice(0, 60).map((o) => <option key={o.id} value={o.id}>{o.company_name} · {o.brand_name} · {o.order_qty}</option>)}</select></Field>}
       <div className="dp-checks"><label><input type="checkbox" checked={f.pi_shared} onChange={set("pi_shared")} /> Proforma shared with the party</label><label><input type="checkbox" checked={f.tick} onChange={set("tick")} disabled={!!e?.dispatched_on} /> Party approved: tick for dispatch {e?.plan_date ? "(already ticked)" : "on the day shown"}</label></div>
@@ -157,18 +166,35 @@ function EntryForm({ entry: e, day, frOrders, entries, onClose, onSaved, onCance
   );
 }
 
-function DispatchForm({ rows, onClose, onSaved }) {
-  const [on, setOn] = useState(istDate()); const [tr, setTr] = useState(rows.length === 1 ? rows[0].transporter || "" : ""); const [lr, setLr] = useState(""); const [busy, setBusy] = useState(false);
+// one list of carriers: match what was typed to the list, add it when it is new (capitals, like the rest), refuse an unclear short name
+async function resolveCarrier(input, names, onNew) {
+  const m = matchTransporter(input, names);
+  if (m.kind === "none") return { ok: true, name: null };
+  if (m.kind === "ambiguous") { toast(`Which carrier? ${m.options.join(" / ")}. Choose one from the list.`, "err"); return { ok: false }; }
+  if (m.kind === "new") { await supabase.from("dispatch_transporters").insert({ name: m.name, source: "hub" }); toast(`“${m.name}” added to the transporter list`); onNew?.(); }
+  return { ok: true, name: m.name };
+}
+const CarrierList = ({ names }) => <datalist id="dp-carriers">{names.map((n) => <option key={n} value={n} />)}</datalist>;
+
+function DispatchForm({ rows, names, onNewCarrier, onClose, onSaved }) {
+  const one = rows.length === 1 ? rows[0] : null; const again = !!one?.dispatched_on;
+  const [on, setOn] = useState(one?.dispatched_on || istDate()); const [tr, setTr] = useState(one?.transporter || (rows.every((e) => e.transporter === rows[0].transporter) ? rows[0].transporter || "" : ""));
+  const [lr, setLr] = useState(one?.lr_no || ""); const [lrDate, setLrDate] = useState(one?.lr_date || ""); const [veh, setVeh] = useState(one?.vehicle_no || ""); const [ew, setEw] = useState(one?.eway_no || ""); const [busy, setBusy] = useState(false);
   const boxes = rows.reduce((s, e) => s + (Number(e.cases) || 0), 0);
-  const save = async () => { setBusy(true); const change = { dispatched_on: on, ...(tr.trim() ? { transporter: tr.trim() } : {}), ...(rows.length === 1 && lr.trim() ? { lr_no: lr.trim() } : {}) };
-    const r = await run(supabase.from("dispatch_entries").update(change).in("id", rows.map((e) => e.id)), `${rows.length} bill${rows.length > 1 ? "s" : ""} marked dispatched`); setBusy(false); if (r.ok) onSaved(); };
+  const save = async () => { setBusy(true);
+    const c = await resolveCarrier(tr, names, onNewCarrier); if (!c.ok) { setBusy(false); return; }
+    const change = { dispatched_on: on, ...(c.name ? { transporter: c.name } : {}), ...(one ? { lr_no: txt(lr), lr_date: txt(lrDate), vehicle_no: txt(veh), eway_no: txt(ew) } : {}) };
+    const r = await run(supabase.from("dispatch_entries").update(change).in("id", rows.map((e) => e.id)), again ? "Dispatch details saved" : `${rows.length} bill${rows.length > 1 ? "s" : ""} marked dispatched`); setBusy(false); if (r.ok) onSaved(); };
   return (
-    <Modal title={`Mark dispatched: ${rows.length} bill${rows.length > 1 ? "s" : ""} · ${boxes} boxes`} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Mark dispatched"}</button></>}>
+    <Modal title={again ? `Dispatch details: ${one.party_name} · ${boxes} boxes` : `Mark dispatched: ${rows.length} bill${rows.length > 1 ? "s" : ""} · ${boxes} boxes`} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : again ? "Save details" : "Mark dispatched"}</button></>}>
       <div className="small-muted" style={{ marginBottom: 8 }}>{rows.map((e) => e.party_name).slice(0, 6).join(" · ")}{rows.length > 6 ? ` … +${rows.length - 6}` : ""}</div>
       <div className="form-grid"><Field label="Dispatched on"><input type="date" className="form-inp" value={on} onChange={(e) => setOn(e.target.value)} /></Field>
-        <Field label="Transporter / courier (optional)"><input className="form-inp" value={tr} onChange={(e) => setTr(e.target.value)} /></Field>
-        {rows.length === 1 && <Field label="LR / builty no. (optional)"><input className="form-inp" value={lr} onChange={(e) => setLr(e.target.value)} /></Field>}</div>
-      <div className="small-muted">Builty files and customer messages are still sent from Third-Party Orders / the console in this Beta.</div>
+        <Field label="Transporter / courier" hint="Choose from the list, or type a new one"><input className="form-inp" list="dp-carriers" value={tr} onChange={(e) => setTr(e.target.value)} placeholder="Choose or type" /><CarrierList names={names} /></Field>
+        {one && <><Field label="LR / builty no."><input className="form-inp" value={lr} onChange={(e) => setLr(e.target.value)} /></Field>
+          <Field label="LR / builty date"><input type="date" className="form-inp" value={lrDate} onChange={(e) => setLrDate(e.target.value)} /></Field>
+          <Field label="Vehicle no."><input className="form-inp" value={veh} onChange={(e) => setVeh(e.target.value)} /></Field>
+          <Field label="E-way bill no."><input className="form-inp" value={ew} onChange={(e) => setEw(e.target.value)} /></Field></>}</div>
+      <div className="small-muted">{one ? "The LR can be added later: open Details on the dispatched bill when the builty arrives." : "LR, vehicle and e-way bill are typed one bill at a time."} Builty files and customer messages are still sent from Third-Party Orders / the console in this Beta.</div>
     </Modal>
   );
 }

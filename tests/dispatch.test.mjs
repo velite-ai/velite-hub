@@ -1,5 +1,5 @@
 import test from "node:test"; import assert from "node:assert/strict";
-import { dayStats, warnings, history, istDate, addDays, isGoing, isBalance } from "../src/lib/dispatch.js";
+import { dayStats, warnings, history, istDate, addDays, isGoing, isBalance, isConsoleLinked, needsLr, matchTransporter } from "../src/lib/dispatch.js";
 const D = "2026-12-18";
 const E = (o) => ({ source: "tp", party_name: "A", cases: 1, plan_date: null, dispatched_on: null, cancelled_at: null, ...o });
 test("going, gone, to go and balance", () => {
@@ -29,3 +29,23 @@ test("history groups dispatched rows by day", () => {
   const h = history(rows, "2026-12-01", D); assert.equal(h.length, 2); assert.equal(h[0].boxes, 10); assert.equal(h[0].bills, 2); assert.equal(h[0].fr, 6);
 });
 test("India date", () => { assert.equal(istDate(new Date("2026-12-17T20:00:00Z")), "2026-12-18"); assert.equal(addDays("2026-12-31", 1), "2027-01-01"); });
+
+test("carrier names are matched to one list", () => {
+  const L = ["VRL LOGISTICS", "TRACKON SURFACE COURIER", "TRACKON AIR COURIER", "BY HAND"];
+  assert.deepEqual(matchTransporter("  vrl   logistics ", L), { kind: "match", name: "VRL LOGISTICS" });
+  assert.deepEqual(matchTransporter("VRL", L), { kind: "match", name: "VRL LOGISTICS" });
+  assert.equal(matchTransporter("trackon", L).kind, "ambiguous");
+  assert.deepEqual(matchTransporter("tci express", L), { kind: "new", name: "TCI EXPRESS" });
+  assert.equal(matchTransporter("   ", L).kind, "none");
+  assert.deepEqual(matchTransporter("by hand", L), { kind: "match", name: "BY HAND" });
+});
+test("console-linked bills and a missing LR", () => {
+  assert.equal(isConsoleLinked({ source: "fr", fr_order_id: "VO-1" }), true);
+  assert.equal(isConsoleLinked({ source: "fr", fr_order_id: null }), false);
+  assert.equal(isConsoleLinked({ source: "tp", fr_order_id: "x" }), false);
+  assert.equal(needsLr({ dispatched_on: D, transporter: "TCI", lr_no: null }), true);
+  assert.equal(needsLr({ dispatched_on: D, transporter: "TCI", lr_no: "123" }), false);
+  assert.equal(needsLr({ dispatched_on: D, transporter: "BY HAND", lr_no: null }), false);
+  assert.equal(needsLr({ dispatched_on: D, transporter: null, lr_no: null }), false);
+  assert.equal(needsLr({ dispatched_on: null, transporter: "TCI", lr_no: null }), false);
+});
