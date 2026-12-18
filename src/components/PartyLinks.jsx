@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
-import { APPS, appInfo, suggestRecords, suggestParties, mismatches, findRecords } from "../lib/partyLinks";
+import { APPS, appInfo, suggestRecords, suggestParties, mismatches, findRecords, exactMatches } from "../lib/partyLinks";
 
 const setLink = async (kind, key, col, ref) => {
   const r = await supabase.rpc("party_link_set", { p_kind: kind, p_key: String(key), p_col: col, p_ref: ref || null });
@@ -48,6 +48,15 @@ export function AppLinksTab({ parties, profiles, appParties, onSync, syncing, re
   const recs = useMemo(() => appParties.filter((r) => r.app === app), [appParties, app]);
   const taken = useMemo(() => new Set(profiles.map((p) => p[a.col]).filter(Boolean)), [profiles, a]);
   const unlinked = useMemo(() => recs.filter((r) => !taken.has(r.ref)).map((r) => ({ r, sug: suggestParties(r, parties, 1)[0] || null })), [recs, taken, parties]);
+  const linkedKeys = useMemo(() => new Set(profiles.filter((p) => p[a.col]).map((p) => `${p.kind}:${p.kind === "franchisee" ? p.fr_partner_code : p.tpo_party_id}`)), [profiles, a]);
+  const exact = useMemo(() => exactMatches(unlinked.map((x) => x.r), parties, linkedKeys), [unlinked, parties, linkedKeys]);
+  const [prog, setProg] = useState(null);
+  const bulk = async () => {
+    if (!exact.length || !confirm(`Link ${exact.length} ${a.label} record${exact.length === 1 ? "" : "s"} to the master parties shown as "Same GSTIN" or "Same name and city"? Each link can be undone from the party's screen.`)) return;
+    let ok = 0, bad = 0; setProg("0 / " + exact.length);
+    for (const m of exact) { const done = await setLink(m.party.kind, m.party.key, a.col, m.rec.ref); done ? ok++ : bad++; setProg(`${ok + bad} / ${exact.length}`); }
+    setProg(null); toast(`${ok} linked${bad ? `, ${bad} could not be linked` : ""}`, bad ? "err" : undefined); reload();
+  };
   const s = q.trim().toLowerCase();
   const list = unlinked.filter((x) => (only === "all" || (only === "sug" ? x.sug : !x.sug)) && (!s || [x.r.name, x.r.gstin, x.r.city].join(" ").toLowerCase().includes(s)));
   const link = async (x) => { setBusy(true); const ok = await setLink(x.sug.party.kind, x.sug.party.key, a.col, x.r.ref); setBusy(false); if (ok) { toast("Linked"); reload(); } };
@@ -57,7 +66,7 @@ export function AppLinksTab({ parties, profiles, appParties, onSync, syncing, re
         <span className="fx-sp" /><span className="small-muted">{recs.length - unlinked.length} linked · {unlinked.length} not linked</span></div>
       <div className="dp-filter"><input className="form-inp" placeholder="Search name, GSTIN or city" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="inp inp-filter" value={only} onChange={(e) => setOnly(e.target.value)}><option value="all">All not linked</option><option value="sug">With a suggestion</option><option value="none">No suggestion</option></select>
-        <span className="fx-sp" /><button className="btn-ghost sm" onClick={onSync} disabled={syncing}>{syncing ? "Reading…" : "↻ Read apps"}</button></div>
+        <span className="fx-sp" />{exact.length > 0 && <button className="btn-primary sm" onClick={bulk} disabled={!!prog || busy}>{prog ? `Linking ${prog}` : `Link ${exact.length} exact match${exact.length === 1 ? "" : "es"}`}</button>}<button className="btn-ghost sm" onClick={onSync} disabled={syncing}>{syncing ? "Reading…" : "↻ Read apps"}</button></div>
       <div className="small-muted" style={{ marginBottom: 6 }}>Suggestions come from the same GSTIN or the same name. Check each one before you press Link. Nothing is linked on its own.</div>
       {list.length === 0 ? <div className="empty">{recs.length === 0 ? "Nothing read from this app yet. Press “Read apps”." : "Nothing to show."}</div> : (
         <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>{a.label}</th><th>City</th><th>GSTIN</th><th>Best match in the master</th><th></th></tr></thead>

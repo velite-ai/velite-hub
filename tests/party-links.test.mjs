@@ -35,3 +35,26 @@ test("search needs two characters", () => {
   const rows = [{ name: "ABC", city: "X" }, { name: "Alpha", city: "Y" }];
   assert.deepEqual(findRecords(rows, "a"), []); assert.equal(findRecords(rows, "alp").length, 1);
 });
+
+import { exactMatches } from "../src/lib/partyLinks.js";
+test("bulk: only exact, unambiguous, unlinked matches", () => {
+  const parties = [
+    { kind: "third_party", key: "a", values: { name: "ABC PHARMA", city: "Ludhiana", gstin: "" } },
+    { kind: "third_party", key: "b", values: { name: "Twin Traders", city: "Pune" } },
+    { kind: "third_party", key: "b2", values: { name: "TWIN TRADERS", city: "Pune" } },
+    { kind: "third_party", key: "c", values: { name: "Solo Agency", city: "" } },
+    { kind: "third_party", key: "d", values: { name: "Dup Target", city: "Agra" } },
+    { kind: "franchisee", key: "F1", values: { name: "Zed Medical", gstin: "03ABCDE1234F1Z5" } },
+  ];
+  const recs = [
+    { ref: "1", name: "ABC Pharma Pvt Ltd", city: "LUDHIANA" },       // same name and city: yes
+    { ref: "2", name: "Twin Traders", city: "Pune" },                 // two equal parties: no
+    { ref: "3", name: "Solo Agency" },                                // same name only: no
+    { ref: "4", name: "Anything", gstin: "03ABCDE1234F1Z5" },         // same GSTIN: yes
+    { ref: "5", name: "Dup Target", city: "Agra" },                   // two records for one party: no
+    { ref: "6", name: "DUP TARGET", city: "agra" },
+  ];
+  const m = exactMatches(recs, parties);
+  assert.deepEqual(m.map((x) => x.rec.ref + ">" + x.party.key).sort(), ["1>a", "4>F1"]);
+  assert.deepEqual(exactMatches(recs, parties, new Set(["third_party:a"])).map((x) => x.rec.ref), ["4"]);
+});
