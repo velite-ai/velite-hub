@@ -134,7 +134,7 @@ const TABS = [
   { k: "export", label: "🚢 Export", expTab: true },
   { k: "tpo", label: "🤝 Third-Party Orders", tpoTab: true },
   { k: "dispatch", label: "🚚 Dispatch · Beta", tpoTab: true },
-  { k: "master", label: "🗂 Party master · Beta", tpoTab: true },
+  { k: "master", label: "🗂 Party master · Beta", partyTab: true },
   { k: "quotes", label: "📑 Quotes", quotesTab: true },
   { k: "tpoview", label: "📋 Material planning", tpoViewTab: true },
   { k: "npd", label: "🧪 NPD", npdTab: true },
@@ -153,9 +153,9 @@ function useHashTab(allowed) {
 }
 
 function Shell({ onSignOut, reloadMe }) {
-  const { me, isOwner, isStaff, matLists, canQc, canBatch, canReg, canIpr, canExport, canQuotes, canTpo, canTpoView, canNpd, tasks, profiles, cmpItems } = useData();
+  const { me, isOwner, isStaff, matLists, canQc, canBatch, canReg, canIpr, canExport, canQuotes, canTpo, canParty, canTpoView, canNpd, tasks, profiles, cmpItems } = useData();
   const hasMyCmp = cmpItems.rows.some((i) => !i.deleted_at && (i.owner_id === me.id || i.checker_id === me.id)); // employees see Compliance only when items are assigned to them
-  const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport) && (!t.tpoTab || canTpo) && (!t.quotesTab || canQuotes) && (!t.tpoViewTab || canTpoView) && (!t.npdTab || canNpd));
+  const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport) && (!t.tpoTab || canTpo) && (!t.partyTab || canParty) && (!t.quotesTab || canQuotes) && (!t.tpoViewTab || canTpoView) && (!t.npdTab || canNpd));
   const [tab, go] = useHashTab(tabs.map((t) => t.k));
   const [acct, setAcct] = useState(false);
   const tabsRef = useRef(null);
@@ -196,7 +196,7 @@ function Shell({ onSignOut, reloadMe }) {
         {tab === "export" && canExport && <Export />}
         {tab === "tpo" && canTpo && <ThirdParty />}
         {tab === "dispatch" && canTpo && <Dispatch />}
-        {tab === "master" && canTpo && <Master />}
+        {tab === "master" && canParty && <Master />}
         {tab === "quotes" && canQuotes && <Quotes />}
         {tab === "tpoview" && canTpoView && <TpoViewer />}
         {tab === "npd" && canNpd && <Npd />}
