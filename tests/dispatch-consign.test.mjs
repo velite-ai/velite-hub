@@ -23,3 +23,14 @@ test("ship-to options: master address first, no duplicates", () => {
   assert.deepEqual(o.map((x) => x.key), ["main", "b"]);
   assert.deepEqual(addressOptions("", []), []);
 });
+
+import { orderParts, itemsText, linesUnits } from "../src/lib/dispatchConsign.js";
+test("one bill with several orders: each order sees only its own line", () => {
+  const entries = [{ id: "b1", cases: 5, dispatched_on: "2026-12-01", tpo_order_id: "o1" }, { id: "b2", cases: 1, tpo_order_id: "o2" }];
+  const lines = [{ entry_id: "b1", order_id: "o1", cases: 3, units: 60 }, { entry_id: "b1", order_id: "o2", cases: 2, units: 30 }];
+  const a = orderProgress({ id: "o1", qty: 100 }, entries, lines), b = orderProgress({ id: "o2", qty: 50 }, entries, lines);
+  assert.equal(a.sentUnits, 60); assert.equal(a.sentBoxes, 3);
+  assert.equal(b.sentUnits, 30); assert.equal(b.waitBoxes, 1); assert.equal(orderParts("o2", entries, lines).length, 2);
+  assert.deepEqual(itemsText(entries[0], lines, [{ id: "o1", brand_name: "Gel" }, { id: "o2", brand_name: "Lotion" }]), ["Gel: 3 boxes · 60 pcs", "Lotion: 2 boxes · 30 pcs"]);
+  assert.equal(linesUnits(entries[0], lines), 90);
+});
