@@ -3,14 +3,15 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Empty, Field, Modal } from "../components/ui";
 import { fmtDate } from "../lib/dates";
+import { LinkedApps, AppLinksTab } from "../components/PartyLinks";
 import { GROUPS, STATUS, fieldsFor, isReadOnly, view, splitSave, checks, completeness, partiesCsv, norm, formSpec, formPrefill, reviewRows, withAccepted, shareText } from "../lib/partyMaster";
 
 // Party master (Beta): one complete record per franchisee and third-party party, with a validation status for the team.
-const KINDS = [["franchisee", "Franchisee"], ["third_party", "Third-Party"]];
+const KINDS = [["franchisee", "Franchisee"], ["third_party", "Third-Party"], ["links", "App links"]];
 const CHIP = { not_validated: "pm-s0", submitted: "pm-s1", needs_review: "pm-s2", validated: "pm-s3" };
 
 export default function Master() {
-  const { frPartners, tpoParties, partyProfiles, isOwner } = useData();
+  const { frPartners, tpoParties, partyProfiles, appParties, isOwner } = useData();
   const [kind, setKind] = useState("third_party");
   const [q, setQ] = useState(""); const [st, setSt] = useState("all");
   const [open, setOpen] = useState(null); const [adding, setAdding] = useState(false); const [syncing, setSyncing] = useState(false);
@@ -22,11 +23,25 @@ export default function Master() {
     catch { if (!silent) toast("Could not read the console partners just now.", "err"); }
     setSyncing(false);
   };
+  const [syncingApps, setSyncingApps] = useState(false); const appsSynced = useRef(false);
+  const syncApps = async (silent) => {
+    setSyncingApps(true);
+    try { const r = await supabase.functions.invoke("party-links-sync", { body: {} });
+      if (r.error) { let m = r.error.message; try { const j = await r.error.context?.json?.(); if (j?.error) m = j.error; } catch { /* keep */ } if (!silent) toast(m || "Could not read the apps just now.", "err"); }
+      else { appParties.reload?.(); const d = r.data || {}; if (d.problems?.length) toast(d.problems.join(" "), "err"); else if (!silent) toast(`Read ${d.bom_clients ?? 0} BOM clients, ${d.crm_clients ?? 0} CRM clients, ${d.crm_parties ?? 0} CRM ledger parties`); } }
+    catch { if (!silent) toast("Could not read the apps just now.", "err"); }
+    setSyncingApps(false);
+  };
+  useEffect(() => { if (kind === "links" && !appsSynced.current) { appsSynced.current = true; syncApps(true); } }, [kind]); // eslint-disable-line
+  const allParties = useMemo(() => [
+    ...frPartners.rows.map((b) => ({ kind: "franchisee", key: b.code, values: view("franchisee", b, null) })),
+    ...tpoParties.rows.map((b) => ({ kind: "third_party", key: b.id, values: view("third_party", b, null) })),
+  ], [frPartners.rows, tpoParties.rows]);
   useEffect(() => { if (kind === "franchisee" && !synced.current) { synced.current = true; syncConsole(true); } }, [kind]); // eslint-disable-line
 
   const byKey = useMemo(() => { const m = new Map(); for (const p of partyProfiles.rows) m.set(p.kind === "franchisee" ? "f:" + p.fr_partner_code : "t:" + p.tpo_party_id, p); return m; }, [partyProfiles.rows]);
   const all = useMemo(() => {
-    const base = kind === "franchisee" ? frPartners.rows : tpoParties.rows;
+    const base = kind === "franchisee" ? frPartners.rows : kind === "links" ? [] : tpoParties.rows;
     return base.map((b) => {
       const key = kind === "franchisee" ? b.code : b.id; const profile = byKey.get((kind === "franchisee" ? "f:" : "t:") + key);
       const values = view(kind, b, profile); return { key, base: b, profile, values, status: profile?.validation_status || "not_validated", comp: completeness(kind, values), off: b.is_active === false };
@@ -39,6 +54,11 @@ export default function Master() {
   const csv = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([partiesCsv(kind, list.map((r) => ({ values: r.values, status: r.status, profile: r.profile })))], { type: "text/csv" })); a.download = `party-master-${kind}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); };
   const cur = open ? all.find((r) => r.key === open) : null;
 
+  if (kind === "links") return (
+    <div className="pm">
+      <div className="fx-tabs">{KINDS.map(([k, l]) => <button key={k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setOpen(null); setSt("all"); }}>{l}</button>)}</div>
+      <AppLinksTab parties={allParties} profiles={partyProfiles.rows} appParties={appParties.rows} onSync={() => syncApps(false)} syncing={syncingApps} reload={() => partyProfiles.reload?.()} />
+    </div>);
   return (
     <div className="pm">
       <div className="fx-tabs">{KINDS.map(([k, l]) => <button key={k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setOpen(null); setSt("all"); }}>{l}</button>)}</div>
@@ -83,7 +103,7 @@ function AddParty({ onClose, onAdded, existing }) {
 }
 
 function Detail({ kind, row, onClose, reload }) {
-  const { me } = useData();
+  const { me, appParties, partyProfiles } = useData();
   const fields = fieldsFor(kind); const [sub, setSub] = useState(null); const [links, setLinks] = useState([]); const [acc, setAcc] = useState(new Set()); const [send, setSend] = useState(false);
   const [f, setF] = useState(row.values); const [busy, setBusy] = useState(false); const [note, setNote] = useState(""); const [log, setLog] = useState([]);
   const valuesKey = JSON.stringify(row.values);
@@ -151,7 +171,7 @@ function Detail({ kind, row, onClose, reload }) {
         <span className="fx-sp" /><span className="small-muted">{comp.pct}% complete</span></div>
       {GROUPS.map(([g, label]) => { const gf = fields.filter((x) => x.group === g); if (!gf.length) return null; return (
         <div key={g} className="pm-group"><h4>{label}</h4>
-          <div className="form-grid">{gf.map((x) => {
+          <div className="form-grid">{gf.filter((x) => x.key !== "bom_client_ref" && x.key !== "crm_client_ref").map((x) => {
             const ro = isReadOnly(x, kind); const p = problems[x.key]; const miss = x.required && String(f[x.key] ?? "").trim() === "";
             return <Field key={x.key} label={<>{x.label}{x.required ? " *" : ""}{ro ? <small className="pm-tag"> from console</small> : null}</>} wide={x.type === "area"}>
               {x.type === "bool" ? <label className="chk"><input type="checkbox" checked={!!f[x.key]} disabled={ro} onChange={set(x.key)} /> Yes</label>
@@ -160,6 +180,7 @@ function Detail({ kind, row, onClose, reload }) {
                 : <input className={`form-inp${p ? " pm-bad" : ""}${miss ? " pm-miss" : ""}`} type={x.type === "date" ? "date" : "text"} value={f[x.key] ?? ""} readOnly={ro} disabled={ro} onChange={set(x.key)} />}
               {p && <div className="pm-err">{p}</div>}
             </Field>; })}</div></div>); })}
+      <LinkedApps kind={kind} row={row} appParties={appParties.rows} profiles={partyProfiles.rows} reload={reload} />
       <div className="pm-group"><h4>Validation</h4>
         <input className="form-inp" placeholder="Note (optional), e.g. checked GST certificate" value={note} onChange={(e) => setNote(e.target.value)} />
         <div className="pm-acts"><button className="btn-primary sm" disabled={busy || !canValidate} onClick={() => setStatus("validated")}>✔ Mark validated</button>
