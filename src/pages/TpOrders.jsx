@@ -333,7 +333,7 @@ function OrderQuoteBox({ row, f, busy, onRequest }) {
     <b>Quote</b>
     {live.length ? <span style={{ fontSize: 13 }}>{live.map((r) => <span key={r.request_id} style={{ marginRight: 10 }}>{r.quote_no || "Waiting for approval"} · {({ requested: "waiting for the owners", approved: "approved, to share", sent: "shared", accepted: "accepted", lost: "lost", expired: "expired" })[r.status] || r.status} <button type="button" className="btn-ghost sm" onClick={() => open(r.request_id)}>Open</button></span>)}</span>
       : why ? <span className="small-muted">{why}</span>
-      : <><button type="button" className="btn-primary sm" disabled={busy} onClick={onRequest}>Save and request quote</button><span className="small-muted">Saves this order, then opens Repeat quote filled in from it. Nothing goes to the owners until you press send there.</span></>}
+      : <><button type="button" className="btn-primary sm" disabled={busy} onClick={onRequest}>Save and prepare quote</button><span className="small-muted">Saves this order and opens the quote form filled in from it. The request is created only when you press “Apply for approval” there.</span></>}
   </div>;
 }
 
