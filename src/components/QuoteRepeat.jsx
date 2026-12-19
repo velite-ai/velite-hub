@@ -17,7 +17,7 @@ const slipStock = (t) => { const m = String(t || "").match(/^\s*(?:labels?\s*)?[
 // BOM first: the products and rates come live from the BOM formulas of the brands linked to the party. The party master gives only the party's details;
 // anything corrected here is written back to the master (contact fields only) and logged, so the master improves with use.
 export function RepeatQuote({ d, onDone, prefill }) {
-  const empty = () => ({ product_name: "", approval_no: "", formula: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null, order: null });
+  const empty = () => ({ product_name: "", approval_no: "", formula: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null, order: null, mode: "", mode_note: "" });
   const [parties, setParties] = useState([]); const [pq, setPq] = useState(""); const [party, setParty] = useState(null); const [card, setCard] = useState(null);
   const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", contact_person: "", city: "", state: "", email: "", phone: "", address: "", remarks: "" });
   const [orders, setOrders] = useState([]); const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false); const [prods, setProds] = useState(null); const [stateNote, setStateNote] = useState("");
@@ -66,17 +66,19 @@ export function RepeatQuote({ d, onDone, prefill }) {
   const pre = useRef({ party: false, order: false });
   useEffect(() => { if (!prefill || pre.current.party || !parties.length) return; pre.current.party = true; const p = parties.find((x) => x.id === prefill.party_id); if (p) { setParty(p); setPq(p.name); } else toast("This party is not in the party master yet, so a repeat quote cannot be made. Use New quote.", "err"); }, [prefill, parties]); // eslint-disable-line
   useEffect(() => { if (!prefill || pre.current.order || !party || prods === null || !orders.length) return; pre.current.order = true; if (orders.some((o) => o.id === prefill.order_id)) pickOrder(0, prefill.order_id); else toast("That order has no price, so nothing was filled in."); }, [prefill, party, prods, orders]); // eslint-disable-line
+  useEffect(() => { const first = d.companies.rows.find((c) => c.is_active)?.id; if (first && !f.company_id) setF((x) => (x.company_id ? x : { ...x, company_id: first })); }, [d.companies.rows]); // eslint-disable-line
   const save = async () => {
     if (!party) return toast("Choose the party.", "err");
-    for (const [i, l] of lines.entries()) { if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err"); if (!l.look) return toast(`Line ${i + 1}: press “Find the BOM rate” first.`, "err"); if (!l.look.source) return toast(`Line ${i + 1}: ${l.look.bom?.message || "no BOM rate"}`, "err"); }
+    if (!f.company_id) return toast("Choose the company the quote is from.", "err");
+    for (const [i, l] of lines.entries()) { if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err"); if (!l.look) return toast(`Line ${i + 1}: press “Find the BOM rate” first.`, "err"); if (!l.look.source && !l.mode) return toast(`Line ${i + 1}: there is no BOM rate. Tick “Send to the owners without a BOM rate” under the line.`, "err"); }
     setBusy(true);
     const head = { company_id: f.company_id || null, party_id: party.id, customer_name: party.name, contact_person: f.contact_person || null, city: f.city || null, state: f.state || null, email: f.email || null, phone: f.phone || null, remarks: f.remarks || null,
       party_update: { contact_person: f.contact_person, city: f.city, state: f.state, email: f.email, phone: f.phone, address: f.address },
       include_printed: false, terms: termsFor(terms, false, terms.filter((t) => t.default_on).map((t) => t.id)) };
-    const res = await rpc("zq_apply_repeat", { p_head: head, p_lines: lines.map((l) => ({ product_name: l.product_name.trim(), approval_no: l.approval_no.trim() || null, pack_size: l.pack_size || null, qty: num(l.qty), description: l.composition || null,
+    const res = await rpc("zq_apply_repeat", { p_head: head, p_lines: lines.map((l) => ({ product_name: l.product_name.trim(), approval_no: l.approval_no.trim() || null, pack_size: l.pack_size || null, qty: num(l.qty), mode: l.look?.source ? null : (l.mode || null), mode_note: l.look?.source ? null : (l.mode_note || null), description: l.composition || null,
       formula_code: l.formula || null, slip: { order: l.order || null, slip_rate: l.slip_rate || null, composition: l.composition || null, bottle: l.bottle || null, label: l.label || null, instruction: l.instruction || null } })) });
     setBusy(false); if (res.error) return;
-    toast("Sent to the owners for approval"); d.reloadAll(); onDone();
+    toast(lines.some((l) => !l.look?.source) ? "Sent to the owners. For a line with no BOM rate they decide: create the BOM or price it by hand." : "Sent to the owners for approval"); d.reloadAll(); onDone();
   };
   const ready = (prods || []).map((x, k) => ({ x, k })).filter((o) => o.x.ready), notReady = (prods || []).filter((x) => !x.ready);
   const inp = (key, label, extra = {}) => <Field label={label}><input className="inp" autoComplete="off" value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} {...extra} /></Field>;
@@ -130,6 +132,11 @@ export function RepeatQuote({ d, onDone, prefill }) {
             {l.approval_no && !l.look.approval?.found && <b style={{ color: "#dc2626" }}> · approval number not in the list</b>}</span>
           : <span style={{ color: "#dc2626", fontSize: 13 }}><b>{l.look.bom?.message || "No BOM rate found."}</b>{(l.look.bom?.hints || []).length > 0 && <span className="small-muted"> In BOM under this approval: {l.look.bom.hints.map((h) => typeof h === "object" ? `${h.name}` : h).join(", ")}</span>}</span>)}
       </div>
+      {l.look && !l.look.source && <div style={{ marginTop: 8, border: "1px solid #fde68a", background: "#fffbeb", borderRadius: 8, padding: "8px 10px" }}>
+        <div style={{ fontSize: 13, marginBottom: 6 }}><b>No BOM rate for this product.</b> You can still send it: the owners decide whether to create the BOM or to price it by hand.</div>
+        <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={l.mode === "owner_decides"} onChange={(e) => setLine(i, { mode: e.target.checked ? "owner_decides" : "" })} /> Send to the owners without a BOM rate</label>
+        {l.mode === "owner_decides" && <input className="inp" style={{ marginTop: 6 }} autoComplete="off" placeholder="Note for the owners (optional): new brand, what is needed…" value={l.mode_note} onChange={(e) => setLine(i, { mode_note: e.target.value })} />}
+      </div>}
     </div>)}
     <button className="btn-ghost" onClick={() => setLines((ls) => [...ls, empty()])}>＋ Add another product</button>
     <Field label="Remarks for the owners (not on the quote)"><textarea className="inp" rows="2" value={f.remarks} onChange={(e) => setF({ ...f, remarks: e.target.value })} /></Field>
@@ -218,7 +225,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
     if (!l.approval_no) warn.push("No approval number on the request."); else if (!ap && !lk?.approval?.found) warn.push(`Approval ${l.approval_no} is not in the approvals master.`); else { ok.push(`Approval ${l.approval_no} found`); if (lk?.approval && lk.approval.active === false) warn.push("This approval is marked inactive."); }
     if (!formula) warn.push("No formula linked: the BOM cost cannot be checked.");
     const age = src.origin === "bom" ? null : days(src.date); if (age != null && age > 90) warn.push(`The rate is ${age} days old (${src.quote_no}).`);
-    if (num(s.slip_rate) > 0 && Math.abs(num(s.slip_rate) - num(l.proposed_price)) > 0.005) warn.push(`Slip rate ₹${money(s.slip_rate)} differs from the approved rate ₹${money(l.proposed_price)}.`);
+    if (l.proposed_price != null && num(s.slip_rate) > 0 && Math.abs(num(s.slip_rate) - num(l.proposed_price)) > 0.005) warn.push(`Slip rate ₹${money(s.slip_rate)} differs from the approved rate ₹${money(l.proposed_price)}.`);
     const usual = lk?.commercial?.primary_pack || null; let packDiff = false;
     if (usual && s.bottle && norm(usual) !== norm(s.bottle) && !norm(usual).includes(norm(s.bottle)) && !norm(s.bottle).includes(norm(usual))) { packDiff = true; warn.push(`Bottle / tube on the slip (${s.bottle}) differs from the usual (${usual}).`); }
     const srcPack = src.pack_size; const packSizeDiff = srcPack && l.pack_size && packKey(srcPack) !== packKey(l.pack_size);
@@ -253,12 +260,15 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
   const allWarn = rows.flatMap((x) => x.warn.map((w) => `Line ${x.l.line_no}: ${w}`));
   const approve = async () => {
     for (const x of rows) { const v = rv[x.l.id]; if (v !== undefined && String(v).trim() !== "" && !(Number(v) > 0)) return toast(`Line ${x.l.line_no}: the revised rate must be a number above zero.`, "err"); }
+    for (const x of rows) { if (x.l.proposed_price == null && !(Number(rv[x.l.id]) > 0)) return toast(`Line ${x.l.line_no}: no BOM rate yet. Type the price by hand, or create the BOM and press “Check BOM again”.`, "err"); }
     const anyChanged = rows.some((x) => changed(x.l)); if (anyChanged && why.trim().length < 3) return toast("Please write the reason for the revised rate.", "err");
     if (allWarn.length && note.trim().length < 3) return toast("There are warnings. Please type a short reason for approving anyway.", "err");
     if (!(await ask({ title: "Approve at the last rate?", body: `${r.customer_name}: ${rows.length} product(s) at ${anyChanged ? "a revised rate" : "the earlier approved rate"}${allWarn.length ? `, with ${allWarn.length} warning(s)` : ""}. The quote gets its number now.`, okText: "Approve" }))) return;
     setBusy(true); const res = await rpc("zq_approve_repeat", { p_request: r.id, p_valid_days: Number(valid) || 15, p_note: note.trim() || null, p_rates: Object.fromEntries(rows.filter((x) => changed(x.l)).map((x) => [x.l.id, Number(rv[x.l.id])])), p_rate_reason: anyChanged ? why.trim() : null, p_remarks: rem.trim() && !onQuote ? rem.trim() : null, p_quote_note: rem.trim() && onQuote ? rem.trim() : null, p_checks: { warnings: allWarn, lines: rows.map((x) => ({ line: x.l.line_no, approval: x.l.approval_no, formula: x.formula, rate: eff(x.l), revisedFrom: changed(x.l) ? num(x.l.proposed_price) : null, from: x.src.quote_no, product: x.l.product_name, cost: x.cost, earlier: x.earlier })) } }); setBusy(false);
     if (res.data) { toast(`Approved as ${res.data}`); d.reloadAll(); }
   };
+  const noRate = lines.filter((l) => l.proposed_price == null).length;
+  const recheck = async () => { setBusy(true); const res = await rpc("zq_recheck_bom", { p_request: r.id }); setBusy(false); if (res.error) return; toast(res.data > 0 ? `BOM rate found for ${res.data} line(s)` : "Still no BOM rate: the BOM is not ready for this product yet."); if (res.data > 0) d.reloadAll(); };
   const giveBack = async () => { const why = window.prompt("Why is this request being returned?"); if (!why || !why.trim()) return; setBusy(true); const res = await rpc("zq_return_repeat", { p_request: r.id, p_reason: why.trim() }); setBusy(false); if (!res.error) { toast("Returned"); d.reloadAll(); } };
   const cell = { border: "1px solid #94a3b8", padding: "6px 8px", verticalAlign: "top", fontSize: 13 };
   return <div style={{ border: "2px solid #0f766e", borderRadius: 10, padding: 10, margin: "8px 0" }}>
@@ -269,7 +279,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
         <tr style={{ background: "#f1f5f9", fontWeight: 600 }}><td style={cell}>Party</td><td style={cell}>Product</td><td style={cell}>Composition / comparative</td><td style={cell}>Pack size</td><td style={cell}>Order qty</td><td style={cell}>Rate</td><td style={cell}>Approval</td></tr>
         <tr><td style={cell}>{r.customer_name}{r.city ? `, ${r.city}` : ""}</td><td style={cell}>{l.product_name}</td><td style={cell}>{s.composition || l.description || "—"}</td>
           <td style={{ ...cell, background: packSizeDiff ? "#fef3c7" : undefined }}>{l.pack_size || "—"}</td><td style={cell}>{Number(l.qty).toLocaleString("en-IN")}</td>
-          <td style={{ ...cell, fontWeight: 700 }}>₹{money(l.proposed_price)}<div style={{ fontWeight: 400, marginTop: 4 }}><label className="small-muted">Revised rate ₹<input className="inp" autoComplete="off" inputMode="decimal" style={{ width: 90, marginLeft: 4 }} placeholder="optional" value={rv[l.id] ?? ""} onChange={(e) => setRv((x) => ({ ...x, [l.id]: e.target.value }))} /></label></div><div className="small-muted" style={{ fontWeight: 400 }}>{src.origin === "bom" ? `BOM sell price · ${src.formula_name || formula}` : `${src.quote_no} · ${dmy(src.date)}`}{src.origin === "zoho" ? " (Zoho)" : ""}</div></td>
+          <td style={{ ...cell, fontWeight: 700 }}>{l.proposed_price == null ? <span style={{ color: "#b45309" }}>No rate yet</span> : <>₹{money(l.proposed_price)}</>}<div style={{ fontWeight: 400, marginTop: 4 }}><label className="small-muted">{l.proposed_price == null ? "Price by hand ₹" : "Revised rate ₹"}<input className="inp" autoComplete="off" inputMode="decimal" style={{ width: 90, marginLeft: 4 }} placeholder={l.proposed_price == null ? "required" : "optional"} value={rv[l.id] ?? ""} onChange={(e) => setRv((x) => ({ ...x, [l.id]: e.target.value }))} /></label></div><div className="small-muted" style={{ fontWeight: 400 }}>{src.origin === "owner_decides" ? "No BOM rate: owner decides" : src.origin === "bom_needed" ? "Owner to create the BOM first" : src.origin === "manual" ? (src.priced_by_hand ? "Priced by hand" : "Owner to price by hand") : src.origin === "bom" ? `BOM sell price · ${src.formula_name || formula}` : `${src.quote_no} · ${dmy(src.date)}`}{src.origin === "zoho" ? " (Zoho)" : ""}</div>{l.proposed_price == null && <div className="small-muted" style={{ fontWeight: 400, color: "#b45309" }}>Your call: type a price by hand, or create the BOM in the BOM app and press “Check BOM again”.{src.note ? ` Preparer: ${src.note}` : ""}</div>}</td>
           <td style={cell}>{l.approval_no || "—"}{ap && <div className="small-muted">{ap.cosmetic}{ap.products ? ` · ${ap.products}` : ""}</div>}</td></tr>
         <tr style={{ background: "#f1f5f9", fontWeight: 600 }}><td style={cell} colSpan={2}>Bottle / tube</td><td style={cell} colSpan={2}>Label / PM status</td><td style={cell} colSpan={3}>Special instructions</td></tr>
         <tr><td style={{ ...cell, background: packDiff ? "#fef3c7" : undefined }} colSpan={2}>On the slip: {s.bottle || "—"}<div className="small-muted">Usual for this party and approval: {usual || "not on file"}</div></td>
@@ -290,7 +300,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
     <Field label="Remarks (optional)"><textarea className="inp" rows={2} value={rem} onChange={(e) => setRem(e.target.value)} placeholder="Added to the quote's remarks under your name" /></Field>
     {rem.trim() && <label style={{ fontSize: 13, display: "block", marginBottom: 6 }}><input type="checkbox" checked={onQuote} onChange={(e) => setOnQuote(e.target.checked)} /> Also show this on the printed quote (as the note) instead of keeping it internal</label>}
     {allWarn.length > 0 && <Field label="Why approve despite the warnings? (kept in the record)"><input className="inp" autoComplete="off" value={note} onChange={(e) => setNote(e.target.value)} /></Field>}
-    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button className="btn-primary" disabled={busy || r.created_by === d.me.id} onClick={approve}>Approve at this rate</button><button className="btn-ghost" disabled={busy} onClick={giveBack}>Return with a reason</button></div>
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button className="btn-primary" disabled={busy || r.created_by === d.me.id} onClick={approve}>Approve at this rate</button>{noRate > 0 && <button className="btn-ghost" disabled={busy} onClick={recheck} title="After the BOM is created in the BOM app">Check BOM again ({noRate} line{noRate === 1 ? "" : "s"} without a rate)</button>}<button className="btn-ghost" disabled={busy} onClick={giveBack}>Return with a reason</button></div>
     {r.created_by === d.me.id && <div className="small-muted">You asked for this, so another approver must approve it.</div>}
   </div>;
 }

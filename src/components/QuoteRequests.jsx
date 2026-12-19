@@ -60,6 +60,17 @@ export function Requests({ d, focus, onFocused }) {
   </>;
 }
 
+// A quote saved without a company (the form sent none) cannot get a proforma invoice: an approver picks the company once.
+function NoCompany({ d, r }) {
+  const [c, setC] = useState(""); const [busy, setBusy] = useState(false);
+  if (!d.isApprover) return <div style={{ border: "1px solid #fcd34d", background: "#fffbeb", borderRadius: 8, padding: "8px 12px", margin: "8px 0", fontSize: 13 }}>⚠ This quote has no company. An approver needs to choose it before a proforma invoice can be made.</div>;
+  const save = async () => { if (!c) return toast("Choose the company.", "err"); setBusy(true); const res = await rpc("zq_set_company", { p_request: r.id, p_company: c }); setBusy(false); if (!res.error) { toast("Company saved"); d.reloadAll(); } };
+  return <div style={{ border: "1px solid #fcd34d", background: "#fffbeb", borderRadius: 8, padding: "8px 12px", margin: "8px 0", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 13 }}>
+    <b>⚠ This quote has no company.</b> The proforma invoice needs one. Quote from:
+    <select className="inp" style={{ width: "auto" }} value={c} onChange={(e) => setC(e.target.value)}><option value="">Choose…</option>{d.companies.rows.filter((x) => x.is_active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+    <button className="btn-primary sm" disabled={busy} onClick={save}>Save</button></div>;
+}
+
 // ---------- one request: pricing (approvers), PDF and sharing ----------
 function Detail({ d, r, lines, onClose }) {
   const [ask, dialog] = useConfirm();
@@ -145,6 +156,7 @@ function Detail({ d, r, lines, onClose }) {
       {d.isApprover && r.kind !== "repeat" && ["approved", "sent"].includes(r.status) && <button className="btn-ghost" disabled={busy} onClick={reopenForPrice}>✏️ Change the price…</button>}
       {["approved", "sent"].includes(r.status) && <><button className="btn-ghost" disabled={busy} onClick={() => status("accepted")}>Party accepted</button><button className="btn-ghost" disabled={busy} onClick={lost}>Lost</button><button className="btn-ghost" disabled={busy} onClick={() => status("expired")}>Expired</button></>}
     </div>}
+    {!r.company_id && r.status !== "requested" && <NoCompany d={d} r={r} />}
     <ProformaBox d={d} r={r} lines={lines} prices={prices} company={company} revised={events.some((e) => e.kind === "repeat_approved" && (Array.isArray(e.detail?.revised) ? e.detail.revised.length : e.detail?.revised && Object.keys(e.detail.revised).length))} />
     {mails.length > 0 && <div style={{ margin: "6px 0" }}>{mails.map((m) => <div key={m.id} className="small-muted" title={m.error || ""}>{m.status === "sent" ? "✔" : "✖"} {dmy(m.sent_at)} · {m.sent_by_name || "—"} · emailed to {m.to_addrs.join(", ")} · {(m.attachments || []).join(", ")}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
     {mailOpen && <MailQuote followup={follow} r={r} company={company} makePdf={() => buildQuotePdf({ req: r, company, lines: pdfLines, note: r.note_text, terms: (r.terms || []).map((t) => t) })} already={mails.some((m) => m.status === "sent" && !(m.attachments || []).some((x) => /-PI-/.test(x)))} onClose={() => setMailOpen(false)} onDone={() => { setMailOpen(false); loadMails(); d.reloadAll(); }} onFail={loadMails} />}
