@@ -60,7 +60,7 @@ export function RepeatQuote({ d, onDone, prefill }) {
       approval_no: bom?.approval_no || o.approval_no || cur.approval_no, product_name: bom?.name || cur.product_name || o.brand_name || "", formula: bom?.code || cur.formula, look: null,
       order: { id: o.id, date: o.order_date, price: Number(o.price), qty: o.qty, brand: o.brand_name, pack: o.pack_size } };
     setLine(i, v);
-    if (bom) { if (!party) return; await lookWith(i, { ...cur, ...v }); } else toast("Order filled in. Choose the matching BOM product above, then press “Find the BOM rate”.");
+    if (party) await lookWith(i, { ...cur, ...v }); if (!bom) toast("Order filled in. This product has no BOM rate yet: you can still send it to the owners (tick the box under the line).");
   };
   // Coming from a Third-Party order: choose its party, then fill line 1 from that order once the party's orders and BOM products have loaded.
   const pre = useRef({ party: false, order: false });
@@ -70,15 +70,23 @@ export function RepeatQuote({ d, onDone, prefill }) {
   const save = async () => {
     if (!party) return toast("Choose the party.", "err");
     if (!f.company_id) return toast("Choose the company the quote is from.", "err");
-    for (const [i, l] of lines.entries()) { if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err"); if (!l.look) return toast(`Line ${i + 1}: press “Find the BOM rate” first.`, "err"); if (!l.look.source && !l.mode) return toast(`Line ${i + 1}: there is no BOM rate. Tick “Send to the owners without a BOM rate” under the line.`, "err"); }
+    // find the BOM rate for any line not looked up yet, so nobody has to remember the button
+    const lks = [];
+    for (const [i, l] of lines.entries()) {
+      if (!l.product_name.trim() || !num(l.qty)) return toast(`Line ${i + 1}: product and quantity are needed.`, "err");
+      let lk = l.look;
+      if (!lk) { const r = await rpc("zq_repeat_lookup", { p_party: party.id, p_product: l.product_name.trim(), p_approval: l.approval_no || null, p_label: slipStock(l.label) != null ? null : (l.label || null), p_pack: l.pack_size || null }); if (!r.data) return; lk = r.data; setLine(i, { look: lk, formula: lk.source?.formula || l.formula, bottle: l.bottle || lk.commercial?.primary_pack || "" }); }
+      lks.push(lk);
+    }
+    for (const [i, l] of lines.entries()) if (!lks[i].source && !l.mode) return toast(`Line ${i + 1}: there is no BOM rate. Tick “Send to the owners without a BOM rate” under the line, then press Apply again.`, "err");
     setBusy(true);
     const head = { company_id: f.company_id || null, party_id: party.id, customer_name: party.name, contact_person: f.contact_person || null, city: f.city || null, state: f.state || null, email: f.email || null, phone: f.phone || null, remarks: f.remarks || null,
       party_update: { contact_person: f.contact_person, city: f.city, state: f.state, email: f.email, phone: f.phone, address: f.address },
       include_printed: false, terms: termsFor(terms, false, terms.filter((t) => t.default_on).map((t) => t.id)) };
-    const res = await rpc("zq_apply_repeat", { p_head: head, p_lines: lines.map((l) => ({ product_name: l.product_name.trim(), approval_no: l.approval_no.trim() || null, pack_size: l.pack_size || null, qty: num(l.qty), mode: l.look?.source ? null : (l.mode || null), mode_note: l.look?.source ? null : (l.mode_note || null), description: l.composition || null,
+    const res = await rpc("zq_apply_repeat", { p_head: head, p_lines: lines.map((l, idx) => ({ product_name: l.product_name.trim(), approval_no: l.approval_no.trim() || null, pack_size: l.pack_size || null, qty: num(l.qty), mode: lks[idx]?.source ? null : (l.mode || null), mode_note: lks[idx]?.source ? null : (l.mode_note || null), description: l.composition || null,
       formula_code: l.formula || null, slip: { order: l.order || null, slip_rate: l.slip_rate || null, composition: l.composition || null, bottle: l.bottle || null, label: l.label || null, instruction: l.instruction || null } })) });
     setBusy(false); if (res.error) return;
-    toast(lines.some((l) => !l.look?.source) ? "Sent to the owners. For a line with no BOM rate they decide: create the BOM or price it by hand." : "Sent to the owners for approval"); d.reloadAll(); onDone();
+    toast(lks.some((k) => !k.source) ? "Sent to the owners. For a line with no BOM rate they decide: create the BOM or price it by hand." : "Sent to the owners for approval"); d.reloadAll(); onDone();
   };
   const ready = (prods || []).map((x, k) => ({ x, k })).filter((o) => o.x.ready), notReady = (prods || []).filter((x) => !x.ready);
   const inp = (key, label, extra = {}) => <Field label={label}><input className="inp" autoComplete="off" value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} {...extra} /></Field>;
