@@ -218,23 +218,33 @@ export function RepeatKept({ d, r }) {
 }
 
 // Other products under the same approval number, with their BOM sell price, so the rate can be compared on the same card
-function SiblingPrices({ approval, list, formula, rate }) {
+export function SiblingPrices({ d, approval, list, formula, rate }) {
   if (!approval) return null;
   if (list == null) return <div className="small-muted" style={{ marginTop: 6 }}>Loading the other products of approval {approval}…</div>;
   const cell = { padding: "3px 8px", borderBottom: "1px solid #e2e8f0" }, r = { ...cell, textAlign: "right" };
+  // packing of each formula (what the BOM lists, at BOM / Purchase rates, per piece): same or different, and its cost
+  const cat = d.catalog || { formulas: [], packing: [] }, pb = Object.fromEntries((cat.packing || []).map((x) => [x.id, x]));
+  const packOf = (code) => {
+    const fm = cat.formulas.find((x) => x.code === code), row = d.costs.find((c) => c.code === code); if (!fm || !row) return null;
+    const pcs = Number(fm.pcs) || 1, plist = (fm.pack || []).map((q) => ({ id: q.id, name: pb[q.id]?.name || q.id, category: pb[q.id]?.category || "", qty_pc: Math.round((q.qty / pcs) * 10000) / 10000 }));
+    const pk = plist.length ? lineCost(row, plist, d.rates, true, d.purchase, 0) : null;
+    return { sig: plist.map((q) => `${q.id}:${q.qty_pc}`).sort().join("|"), names: plist.map((q) => q.name).join(", "), n: plist.length, cost: pk ? pk.parts.unprinted + pk.parts.printed + pk.parts.box : 0 };
+  };
+  const mine = packOf(formula);
   const others = list.filter((x) => x.code !== formula && num(x.sell_price) > 0);
   const prices = others.map((x) => num(x.sell_price));
   return <div style={{ marginTop: 8 }}>
     <b>Other products under approval {approval}</b> <span className="small-muted">· BOM sell price, for comparison</span>
     {!list.length ? <div className="small-muted">No other BOM formula carries this approval number.</div> : <table style={{ borderCollapse: "collapse", width: "100%", marginTop: 3 }}>
-      <thead><tr style={{ background: "#f1f5f9", textAlign: "left" }}><th style={cell}>Product</th><th style={cell}>Brand</th><th style={cell}>Pack</th><th style={r}>BOM sell price</th><th style={r}>vs this rate</th><th style={cell}>Last quoted in the Hub</th></tr></thead>
-      <tbody>{list.map((x) => { const me = x.code === formula, d = num(x.sell_price) > 0 && num(rate) > 0 ? Math.round((num(x.sell_price) / num(rate) - 1) * 1000) / 10 : null;
+      <thead><tr style={{ background: "#f1f5f9", textAlign: "left" }}><th style={cell}>Product</th><th style={cell}>Brand</th><th style={cell}>Pack</th><th style={r}>BOM sell price</th><th style={r}>vs this rate</th><th style={cell}>Packing</th><th style={cell}>Last quoted in the Hub</th></tr></thead>
+      <tbody>{list.map((x) => { const me = x.code === formula, pk = packOf(x.code), dd = num(x.sell_price) > 0 && num(rate) > 0 ? Math.round((num(x.sell_price) / num(rate) - 1) * 1000) / 10 : null;
         return <tr key={x.code} style={me ? { background: "#ecfdf5", fontWeight: 700 } : undefined}>
           <td style={cell}>{x.name}{me ? " ← this line" : ""}</td><td style={cell}>{x.brand || "—"}</td><td style={cell}>{x.pack ? `${x.pack} ml` : "—"}</td>
           <td style={r}>{num(x.sell_price) > 0 ? `₹${money(x.sell_price)}` : "no price"}</td>
-          <td style={r}>{me || d == null ? "—" : `${d > 0 ? "+" : ""}${d}%`}</td>
+          <td style={r}>{me || dd == null ? "—" : `${dd > 0 ? "+" : ""}${dd}%`}</td>
+          <td style={cell} title={pk?.names || ""}>{me ? (pk ? (pk.n ? `₹${money(pk.cost)}` : "none listed") : "—") : !pk || !mine ? "no packing data" : pk.sig === mine.sig ? <b style={{ color: "#0f766e" }}>Same packing</b> : <span style={{ color: "#b45309" }}><b>Different</b> · ₹{money(pk.cost)} ({pk.cost - mine.cost >= 0 ? "+" : "−"}₹{money(Math.abs(pk.cost - mine.cost))}) <span className="small-muted">so the rate without packing is ₹{money(num(x.sell_price) - pk.cost)} against ₹{money(num(rate) - mine.cost)}</span></span>}</td>
           <td style={cell}>{x.last ? `₹${money(x.last.price)} · ${x.last.party} · ${dmy(x.last.date)}` : "—"}</td></tr>; })}</tbody></table>}
-    {others.length > 0 && <div className="small-muted" style={{ fontSize: 12 }}>Other products: lowest ₹{money(Math.min(...prices))}, highest ₹{money(Math.max(...prices))}{num(rate) > 0 ? ` · this rate ₹${money(rate)}` : ""}.</div>}
+    {others.length > 0 && <div className="small-muted" style={{ fontSize: 12 }}>Packing is the BOM formula's packing at BOM / Purchase rates, per piece (hover for the items). Other products: lowest ₹{money(Math.min(...prices))}, highest ₹{money(Math.max(...prices))}{num(rate) > 0 ? ` · this rate ₹${money(rate)}` : ""}.</div>}
   </div>;
 }
 
@@ -320,7 +330,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
         <b>Owner check</b> · formula {formula || "—"} · {ok.join(" · ") || "no confirmations"}
         {cost?.bomOnly ? <div>Rate is the BOM sell price. Raw material + processing + wastage today: <b>₹{money(cost.nowMaking)}</b> {cost.packing?.items?.length ? <>; full BOM cost with packing, wastage on it and box items: <b>₹{money(cost.packing.full)}</b>; margin over that: <b>{cost.packing.full > 0 ? Math.round((num(eff(l)) / cost.packing.full - 1) * 1000) / 10 : "—"}%</b>.</> : <> (packing not included); margin over that: <b>{cost.mNow}%</b>.</>}</div> : cost ? <div>Raw material + processing + wastage: <b>₹{money(cost.nowMaking)}</b> today against ₹{money(cost.thenMaking)} at the last quote ({cost.move > 0 ? "+" : ""}{cost.move}%). Packing and misc as then: ₹{money(cost.extra)}. Margin at this rate: <b>{cost.mNow}%</b> now, {cost.mThen}% then.</div> : <div className="small-muted">Cost comparison not available.</div>}
         <CostBox cost={cost} earlier={earlier} rate={eff(l)} revisedFrom={changed(l) ? num(l.proposed_price) : null} src={src} />
-        <SiblingPrices approval={(l.approval_no || "").trim()} list={l.approval_no ? sibs[(l.approval_no || "").trim()] : undefined} formula={formula} rate={eff(l)} />
+        <SiblingPrices d={d} approval={(l.approval_no || "").trim()} list={l.approval_no ? sibs[(l.approval_no || "").trim()] : undefined} formula={formula} rate={eff(l)} />
         {s.order && (() => { const op = num(s.order.price), now = orderNow[s.order.id], bom = num(l.proposed_price), diff = bom > 0 ? Math.round(((op - bom) / bom) * 1000) / 10 : null;
           return <div style={{ marginTop: 4 }}><b>Party order rate</b> ₹{money(op)} <span className="small-muted">(Third-Party order of {s.order.date ? dmy(s.order.date) : "—"}, {s.order.brand}{s.order.qty ? `, ${Number(s.order.qty).toLocaleString("en-IN")} pcs` : ""})</span> · BOM rate ₹{money(bom)}{diff != null && <b style={{ color: Math.abs(diff) > 0.05 ? "#b45309" : "#0f766e" }}> · {diff > 0 ? "+" : ""}{diff}%</b>}
             {now && (now.deleted ? <div style={{ color: "#b45309", fontWeight: 600 }}>⚠ That order has since been removed.</div> : num(now.price) > 0 && Math.abs(num(now.price) - op) > 0.005 ? <div style={{ color: "#b45309", fontWeight: 600 }}>⚠ The price on the order was changed after this request: now ₹{money(now.price)}.</div> : null)}</div>; })()}
