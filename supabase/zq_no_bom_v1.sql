@@ -1,5 +1,5 @@
 -- Repeat quote for a product that has no BOM rate yet.
--- The preparer may still apply, choosing "owner to create the BOM first" or "owner to price by hand".
+-- The preparer may still apply, ticking "no BOM rate: owners decide". The owner chooses, not the preparer:
 -- The line is saved without a rate (source.origin = 'bom_needed' | 'manual'); an approver then
 --   * prices it by hand when approving (reason required, as for any revised rate), or
 --   * creates the BOM in the BOM app and presses "Check BOM again" (zq_recheck_bom) to pull the BOM rate in.
@@ -13,13 +13,13 @@ begin
   if pid is null or not exists (select 1 from public.tpo_parties where id = pid) then raise exception 'Choose an existing party'; end if;
   if jsonb_typeof(p_lines) <> 'array' or jsonb_array_length(p_lines) = 0 then raise exception 'Add at least one product'; end if;
   insert into public.zq_requests(kind, company_id, party_id, contact_id, customer_name, contact_person, company_line, city, state, country, email, phone, include_printed, note_id, note_text, terms, remarks)
-  values ('repeat', nullif(p_head->>'company_id','')::uuid, pid, nullif(p_head->>'contact_id',''), p_head->>'customer_name', p_head->>'contact_person', p_head->>'company_line', p_head->>'city', p_head->>'state', p_head->>'country', p_head->>'email', p_head->>'phone',
+  values ('repeat', coalesce(nullif(p_head->>'company_id','')::uuid, (select c.id from public.zq_companies c where c.is_active order by c.sort limit 1)), pid, nullif(p_head->>'contact_id',''), p_head->>'customer_name', p_head->>'contact_person', p_head->>'company_line', p_head->>'city', p_head->>'state', p_head->>'country', p_head->>'email', p_head->>'phone',
           coalesce((p_head->>'include_printed')::boolean, false), nullif(p_head->>'note_id','')::uuid, p_head->>'note_text', coalesce(p_head->'terms','[]'::jsonb), p_head->>'remarks') returning id into rid;
   if jsonb_typeof(p_head->'party_update') = 'object' then perform public.zq_party_update(pid, p_head->'party_update', rid); end if;
   for x in select * from jsonb_array_elements(p_lines) loop
     i := i + 1;
     md := nullif(x->>'mode','');
-    if md is not null and md not in ('bom_needed','manual') then raise exception 'Line %: unknown way of pricing', i; end if;
+    if md is not null and md not in ('owner_decides','bom_needed','manual') then raise exception 'Line %: unknown way of pricing', i; end if;
     if nullif(x->>'qty','') is null or (x->>'qty')::numeric <= 0 then raise exception 'Line %: enter the quantity', i; end if;
     if coalesce(btrim(x->>'product_name'),'') = '' then raise exception 'Line %: enter the product name', i; end if;
     lk := public.zq_repeat_lookup(pid, x->>'product_name', x->>'approval_no', null, x->>'pack_size'); src := lk->'source';
@@ -120,3 +120,20 @@ begin
 end $function$;
 revoke execute on function public.zq_recheck_bom(uuid) from public, anon;
 grant execute on function public.zq_recheck_bom(uuid) to authenticated;
+
+-- A quote that was saved without a company (the form sent none) can get one, once, from an approver.
+create or replace function public.zq_set_company(p_request uuid, p_company uuid) returns void
+ language plpgsql security definer set search_path to 'public' as $function$
+declare r public.zq_requests; me text := public.hub_my_name(); cn text;
+begin
+  if not public.hub_can_quotes_admin() then raise exception 'Only a quote approver can do this'; end if;
+  select * into r from public.zq_requests where id = p_request for update;
+  if not found then raise exception 'Request not found'; end if;
+  if r.company_id is not null then raise exception 'This quote already has a company'; end if;
+  select name into cn from public.zq_companies where id = p_company and is_active;
+  if cn is null then raise exception 'Choose a company'; end if;
+  update public.zq_requests set company_id = p_company where id = p_request;
+  insert into public.zq_events(request_id, kind, detail, by_name) values (p_request, 'company_set', jsonb_build_object('company', cn), me);
+end $function$;
+revoke execute on function public.zq_set_company(uuid, uuid) from public, anon;
+grant execute on function public.zq_set_company(uuid, uuid) to authenticated;
