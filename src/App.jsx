@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { supabase } from "./supabase";
 import { DataProvider, Toasts, useData, toast } from "./lib/data";
 import Login, { PendingScreen } from "./pages/Login";
+import LoginCode from "./pages/LoginCode";
 import MyDay, { myAlerts, cmpAlerts } from "./pages/MyDay";
 const Materials = lazy(() => import("./pages/Materials"));
 const QcRelease = lazy(() => import("./pages/QcRelease"));
@@ -46,6 +47,16 @@ function Main() {
   }, []);
 
   const uid = session?.user?.id;
+  // second step at every new sign-in: the code emailed to the owner. undefined = checking, true = passed or not needed, false = code needed, "err" = could not check
+  const [codeOk, setCodeOk] = useState(undefined);
+  const sid = (() => { try { return JSON.parse(atob(session.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).session_id || null; } catch { return null; } })();
+  const checkCode = useCallback(async () => {
+    if (!uid) { setCodeOk(undefined); return; }
+    setCodeOk(undefined);
+    const { data, error } = await supabase.functions.invoke("hub-login-code", { body: { action: "status" } });
+    setCodeOk(error ? "err" : data?.verified ? true : false);
+  }, [uid, sid]); // eslint-disable-line
+  useEffect(() => { checkCode(); }, [checkCode]);
   const loadProfile = useCallback(async () => {
     if (!uid) { setProfile(undefined); return; }
     const { data, error } = await supabase.from("hub_profiles").select("*").eq("id", uid).maybeSingle();
@@ -68,7 +79,9 @@ function Main() {
   const signOut = () => { if (window.confirm("Log out of Velite Hub on this device?")) supabase.auth.signOut({ scope: "local" }); };
 
   let body;
-  if (session === undefined || (session && profile === undefined)) body = <div className="loading"><img className="load-logo" src={logo} alt="" />Loading Velite Hub…</div>;
+  if (session && codeOk === false) body = <LoginCode email={session.user.email} onDone={() => setCodeOk(true)} onSignOut={() => supabase.auth.signOut({ scope: "local" })} />;
+  else if (session && codeOk === "err") body = <div className="loading"><img className="load-logo" src={logo} alt="" />The sign-in check could not be reached.<div style={{ marginTop: 12 }}><button className="login-btn" onClick={checkCode}>Try again</button> <button className="link-btn" onClick={() => supabase.auth.signOut({ scope: "local" })}>Sign out</button></div></div>;
+  else if (session === undefined || (session && (profile === undefined || codeOk === undefined))) body = <div className="loading"><img className="load-logo" src={logo} alt="" />Loading Velite Hub…</div>;
   else if (!session) body = <Login />;
   else if (!profile || profile.status !== "approved") {
     body = <PendingScreen profile={profile} onSignOut={signOut}
