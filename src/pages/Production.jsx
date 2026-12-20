@@ -108,12 +108,28 @@ const moveDate = async (what, id, current, rpcName, key) => {
 };
 const useLatest = async (id) => { const r = await run(supabase.rpc("prod_plan_use_latest", { p_plan: id }), "Now uses the latest formula version"); return r.ok; };
 
+// Batch number from Batch Detail (issued before production starts). Search by number or product; picking one links it.
+function BatchPick({ value, onPick, compact }) {
+  const [q, setQ] = useState(""); const [res, setRes] = useState([]);
+  useEffect(() => { if (q.trim().length < 2) { setRes([]); return; } const t = setTimeout(() => { supabase.rpc("prod_batch_search", { p_q: q.trim() }).then(({ data }) => setRes(data || [])); }, 300); return () => clearTimeout(t); }, [q]);
+  if (value) return <span style={{ display: "inline-flex", gap: 6, alignItems: "center" }}><b>Batch {value.batch_no}</b><span className="small-muted">{value.product_name}{value.pack_size ? " · " + value.pack_size : ""}</span><button className="fx-mini" onClick={() => onPick(null)}>Change</button></span>;
+  return (
+    <span style={{ display: "inline-block", minWidth: compact ? 200 : 0, width: compact ? undefined : "100%" }}>
+      <input placeholder="Batch number from Batch Detail…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: "100%", boxSizing: "border-box" }} />
+      {res.length > 0 && <select size={Math.min(6, res.length + 1)} style={{ width: "100%", boxSizing: "border-box" }} onChange={(e) => { const b = res.find((x) => x.id === e.target.value); if (b && !b.in_plan) { onPick(b); setQ(""); } else if (b) toast("This batch is already planned in Production", "err"); }}>
+        <option value="" disabled>Choose a batch…</option>
+        {res.map((b) => <option key={b.id} value={b.id}>{clip(`${b.batch_no} · ${b.product_name}${b.pack_size ? " · " + b.pack_size : ""}${b.mfg ? " · " + b.mfg : ""}${b.in_plan ? " (already planned)" : ""}`)}</option>)}
+      </select>}
+    </span>
+  );
+}
+
 function PlanDay() {
   const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [forms, setForms] = useState([]); const [ask, dlg] = useConfirm();
-  const [f, setF] = useState({ floor: "ground", formula: "", kg: "", batch_no: "", machine: "" }); const [machines, setMachines] = useState([]);
+  const [f, setF] = useState({ floor: "ground", formula: "", kg: "", batch: null, machine: "" }); const [machines, setMachines] = useState([]);
   const load = useCallback(async () => { const r = await rpc("prod_plan_list", { p_date: day }); setRows(r.ok ? r.data : []); }, [day]);
   useEffect(() => { load(); rpc("prod_formula_list").then((r) => r.ok && setForms(r.data)); rpc("prod_machine_list").then((r) => r.ok && setMachines(r.data.filter((m) => m.active))); }, [load]);
-  const add = async () => { const r = await run(supabase.rpc("prod_plan_add", { p_date: day, p_floor: f.floor, p_formula: f.formula, p_kg: Number(f.kg), p_batch_no: f.batch_no, p_machine: f.machine || null }), "Planned"); if (r.ok) { setF({ ...f, formula: "", kg: "", batch_no: "", machine: "" }); load(); } };
+  const add = async () => { const r = await run(supabase.rpc("prod_plan_add", { p_date: day, p_floor: f.floor, p_formula: f.formula, p_kg: Number(f.kg), p_batch_no: null, p_hub_batch: f.batch?.id || null, p_machine: f.machine || null }), "Planned"); if (r.ok) { setF({ ...f, formula: "", kg: "", batch: null, machine: "" }); load(); } };
   const cancel = async (p) => { const reason = window.prompt("Reason for cancelling " + p.name + "?"); if (!reason) return; const r = await run(supabase.rpc("prod_plan_cancel", { p_plan: p.id, p_reason: reason }), "Cancelled"); if (r.ok) load(); };
   return (
     <div>{dlg}
@@ -123,7 +139,7 @@ function PlanDay() {
         <select value={f.formula} onChange={(e) => setF({ ...f, formula: e.target.value })}><option value="">Choose product…</option>{forms.map((x) => <option key={x.id} value={x.id}>{x.name}{x.kind === "third_party" ? " (" + x.party_name + ")" : ""}</option>)}</select>
         <select value={f.machine} onChange={(e) => setF({ ...f, machine: e.target.value })}><option value="">Machine (optional)</option>{machines.filter((m) => m.floor === f.floor).map((m) => <option key={m.id} value={m.id}>{m.name}{m.capacity_kg ? ` · ${m.capacity_kg} kg` : ""}</option>)}</select>
         <input type="number" placeholder="Batch kg" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} style={{ width: 110 }} />
-        <input placeholder="Batch no." value={f.batch_no} onChange={(e) => setF({ ...f, batch_no: e.target.value })} style={{ width: 130 }} />
+        <BatchPick compact value={f.batch} onPick={(b) => setF({ ...f, batch: b, kg: b && !f.kg && b.batch_size && /kg/i.test(b.batch_size_unit || "") ? String(b.batch_size) : f.kg })} />
         <button className="btn-primary" disabled={!f.formula || !(Number(f.kg) > 0)} onClick={add}>Add to plan</button>
       </div>
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>Nothing planned for this day.</Empty> :
@@ -360,15 +376,16 @@ function Packing({ planner, batch }) {
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>Pack</th><th>Target pcs</th><th>Filled</th><th>Packed</th><th>Rejected</th><th>Machine</th><th>Status</th><th></th></tr></thead>
           <tbody>{rows.map((j) => <tr key={j.id}><td>{FLOORS[j.floor]}</td><td>{j.product}{j.batch_no ? <span className="small-muted"> · {j.batch_no}</span> : null}</td><td>{j.pack_text}</td><td>{j.target_pcs}{j.order_id ? <div className="small-muted" title="Packed so far on finished jobs of this Third-Party order">order: {j.order_packed} of {j.order_qty ?? "?"}{j.order_status ? " · " + j.order_status : ""}</div> : null}</td><td>{j.filled}</td><td>{j.packed}</td><td>{j.rejected}</td><td>{j.machine || "—"}</td><td>{j.status.replace("_", " ")}{j.cancel_reason ? " — " + j.cancel_reason : ""}</td>
             <td>{j.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(j.id)}>Open</button>} {planner && j.status === "planned" && <button className="fx-mini" onClick={async () => { if (await moveDate("this packing job", j.id, j.job_date, "prod_pack_move", "p_job")) load(); }}>Move</button>} {planner && (j.status === "planned" || j.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(j)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
-      {add && <PackAdd day={day} onClose={() => { setAdd(false); load(); }} />}
+      {planner && <Suggested onAccept={(p) => setAdd(p)} />}
+      {add && <PackAdd day={day} preset={add === true ? null : add} onClose={() => { setAdd(false); load(); }} />}
       {open && <PackSheet id={open} canEnter={batch} onClose={() => { setOpen(null); load(); }} />}
     </div>
   );
 }
 
-function PackAdd({ day, onClose }) {
+function PackAdd({ day, onClose, preset }) {
   const [src, setSrc] = useState(null); const [machines, setMachines] = useState([]); const [oq, setOq] = useState("");
-  const [f, setF] = useState({ plan: "", order: "", product: "", pack_text: "", unit: "g", unit_size: "", target: "", floor: "ground", machine: "", batch_no: "", date: day });
+  const [f, setF] = useState({ plan: "", order: "", product: "", pack_text: "", unit: "g", unit_size: "", target: "", floor: "ground", machine: "", batch_no: "", date: day, ...(preset || {}) }); const [hb, setHb] = useState(preset?.hbObj || null);
   useEffect(() => { rpc("prod_pack_sources").then((r) => r.ok && setSrc(r.data)); rpc("prod_machine_list").then((r) => r.ok && setMachines(r.data.filter((m) => m.active))); }, []);
   const set = (p) => setF((x) => ({ ...x, ...p }));
   const guess = (t) => { const m = String(t || "").toLowerCase().match(/([\d.]+)\s*(ml|ltr|l|gm|g|kg)\b/); if (!m) return {}; const n = Number(m[1]); const u = m[2]; return u === "ml" ? { unit: "ml", unit_size: n } : u === "ltr" || u === "l" ? { unit: "ml", unit_size: n * 1000 } : u === "kg" ? { unit: "g", unit_size: n * 1000 } : { unit: "g", unit_size: n }; };
@@ -376,7 +393,7 @@ function PackAdd({ day, onClose }) {
   const pickOrder = (id) => { const o = src?.orders.find((x) => x.id === id); set(o ? { order: id, product: f.product || o.brand || "", pack_text: o.pack_size || "", target: o.qty ? String(Math.round(o.qty)) : f.target, ...guess(o.pack_size) } : { order: "" }); };
   const batch = src?.batches.find((x) => x.id === f.plan);
   const save = async () => {
-    const r = await run(supabase.rpc("prod_pack_add", { p_date: f.date, p_plan: f.plan || null, p_order: f.order || null, p_product: f.product, p_pack_text: f.pack_text, p_unit: f.unit_size ? f.unit : null, p_unit_size: f.unit_size ? Number(f.unit_size) : null, p_target: Number(f.target), p_floor: f.floor, p_machine: f.machine || null, p_batch_no: f.batch_no || null }), "Packing planned");
+    const r = await run(supabase.rpc("prod_pack_add", { p_date: f.date, p_plan: f.plan || null, p_order: f.order || null, p_product: f.product, p_pack_text: f.pack_text, p_unit: f.unit_size ? f.unit : null, p_unit_size: f.unit_size ? Number(f.unit_size) : null, p_target: Number(f.target), p_floor: f.floor, p_machine: f.machine || null, p_batch_no: hb ? null : (f.batch_no || null), p_hub_batch: hb?.id || null }), "Packing planned");
     if (r.ok) onClose();
   };
   return (
@@ -391,7 +408,7 @@ function PackAdd({ day, onClose }) {
         <Field label="Pack size (as written, e.g. 100 ml bottle)"><input style={FIT} value={f.pack_text} onChange={(e) => set({ pack_text: e.target.value, ...guess(e.target.value) })} /></Field>
         <Field label="Content per piece (for the bulk check)"><div style={{ display: "flex", gap: 6 }}><input type="number" value={f.unit_size} onChange={(e) => set({ unit_size: e.target.value })} style={{ width: 110 }} /><select value={f.unit} onChange={(e) => set({ unit: e.target.value })}><option value="g">g</option><option value="ml">ml</option></select></div></Field>
         <Field label="Target pieces"><input type="number" value={f.target} onChange={(e) => set({ target: e.target.value })} /></Field>
-        <Field label="Batch no."><input value={f.batch_no} onChange={(e) => set({ batch_no: e.target.value })} /></Field>
+        <Field label="Batch number (from Batch Detail)" hint={hb ? null : "Pick it from Batch Detail. If it is not there yet, type it below; it will be marked as not in Batch Detail."}><BatchPick value={hb} onPick={(b) => { setHb(b); if (b) set({ batch_no: b.batch_no, product: f.product || b.product_name, pack_text: f.pack_text || b.pack_size || "", target: f.target || (b.pieces ? String(b.pieces) : "") }); }} />{!hb && <input style={{ ...FIT, marginTop: 4 }} placeholder="Or type a batch number" value={f.batch_no} onChange={(e) => set({ batch_no: e.target.value })} />}</Field>
         <Field label="Date"><input type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
         <Field label="Floor"><select value={f.floor} onChange={(e) => set({ floor: e.target.value, machine: "" })}>{Object.entries(FLOORS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
         <Field label="Machine (optional)"><select value={f.machine} onChange={(e) => set({ machine: e.target.value })}><option value="">—</option>{machines.filter((m) => m.floor === f.floor).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>
@@ -425,5 +442,36 @@ function PackSheet({ id, canEnter, onClose }) {
       </div>}
       {j.entries.length > 0 && <ul className="small-muted">{j.entries.map((e) => <li key={e.id}>{new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {e.by_name} · {KIND[e.kind]}: {e.kind === "note" ? e.note : e.qty}</li>)}</ul>}
     </Modal>
+  );
+}
+
+// Suggested packing: open Third-Party orders whose packing material is Available / Partial, with the pieces still to pack and the bulk / batch number found for them.
+function Suggested({ onAccept }) {
+  const [data, setData] = useState(null); const [open, setOpen] = useState(true);
+  const key = "pack-skip-" + today(); const [skip, setSkip] = useState(() => { try { return JSON.parse(localStorage.getItem(key) || "[]"); } catch { return []; } });
+  useEffect(() => { rpc("prod_pack_suggestions").then((r) => setData(r.ok ? r.data : { orders: [], velite: [] })); }, []);
+  const doSkip = (id) => { const n = [...skip, id]; setSkip(n); try { localStorage.setItem(key, JSON.stringify(n)); } catch { /* ignore */ } };
+  if (!data) return null;
+  const guess = (t) => { const m = String(t || "").toLowerCase().match(/([\d.]+)\s*(ml|ltr|l|gm|g|kg)\b/); if (!m) return {}; const n = Number(m[1]), u = m[2]; return u === "ml" ? { unit: "ml", unit_size: n } : u === "ltr" || u === "l" ? { unit: "ml", unit_size: n * 1000 } : u === "kg" ? { unit: "g", unit_size: n * 1000 } : { unit: "g", unit_size: n }; };
+  const orders = data.orders.filter((o) => !skip.includes(o.order_id)); const ready = orders.filter((o) => o.material === "Available"), partial = orders.filter((o) => o.material === "Partial");
+  const accept = (o) => onAccept({ order: o.order_id, product: o.brand || "", pack_text: o.pack_size || "", target: String(Math.round(o.remaining)), ...guess(o.pack_size), plan: o.bulk_batch?.plan_id || "", batch_no: o.batch_detail?.batch_no || o.bulk_batch?.batch_no || "", hbObj: o.batch_detail ? { id: o.batch_detail.id, batch_no: o.batch_detail.batch_no, product_name: o.brand, pack_size: o.batch_detail.pack_size } : null, ...(o.last_line ? { floor: o.last_line.floor, machine: o.last_line.machine_id || "" } : {}) });
+  const Row = ({ o }) => (
+    <tr><td>{o.brand}<div className="small-muted">{o.company}</div></td><td>{o.pack_size || "—"}</td><td>{o.remaining}{o.remaining < o.order_qty ? <span className="small-muted"> of {o.order_qty}</span> : null}</td>
+      <td>{o.exp_date || "—"}{o.go ? " · GO" : ""}</td>
+      <td>{o.batch_detail ? <>Batch <b>{o.batch_detail.batch_no}</b></> : o.bulk_batch?.batch_no ? <>Batch <b>{o.bulk_batch.batch_no}</b></> : <span style={{ color: "#b45309" }}>no bulk found</span>}{o.bulk_batch?.output_kg ? <div className="small-muted">{o.bulk_batch.output_kg} kg finished</div> : null}</td>
+      <td><button className="fx-mini" onClick={() => accept(o)}>Accept</button> <button className="fx-mini" onClick={() => doSkip(o.order_id)}>Skip today</button></td></tr>
+  );
+  const head = <thead><tr><th>Product / party</th><th>Pack</th><th>Pieces to pack</th><th>Dispatch by</th><th>Bulk / batch</th><th></th></tr></thead>;
+  return (
+    <div style={{ marginTop: 18 }}>
+      <h4 style={{ cursor: "pointer" }} onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} Suggested packing ({ready.length} ready, {partial.length} partly ready{data.velite.length ? `, ${data.velite.length} Velite batches not yet packed` : ""})</h4>
+      {open && <>
+        <p className="small-muted">Open Third-Party orders with packing material ready, oldest first (orders with a dispatch date come first, soonest first). Nothing is saved until you press Accept and Save. Please ask the Third-Party team to fill the expected dispatch date so urgent orders come first.</p>
+        {ready.length > 0 && <><b>Packing material ready</b><div className="table-wrap"><table className="tbl">{head}<tbody>{ready.map((o) => <Row key={o.order_id} o={o} />)}</tbody></table></div></>}
+        {partial.length > 0 && <><b>Packing material partly ready (start with what is available)</b><div className="table-wrap"><table className="tbl">{head}<tbody>{partial.map((o) => <Row key={o.order_id} o={o} />)}</tbody></table></div></>}
+        {ready.length + partial.length === 0 && <Empty>No open Third-Party order is waiting for packing.</Empty>}
+        {data.velite.length > 0 && <><b>Velite batches finished, not yet packed</b><div className="table-wrap"><table className="tbl"><thead><tr><th>Product</th><th>Batch</th><th>Finished</th><th>Output kg</th><th></th></tr></thead><tbody>{data.velite.map((v) => <tr key={v.plan_id}><td>{v.product}</td><td>{v.batch_no || "—"}</td><td>{v.plan_date}</td><td>{v.output_kg ?? "—"}</td><td><button className="fx-mini" onClick={() => onAccept({ plan: v.plan_id, product: v.product, batch_no: v.batch_no || "" })}>Accept</button></td></tr>)}</tbody></table></div></>}
+      </>}
+    </div>
   );
 }
