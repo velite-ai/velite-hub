@@ -17,6 +17,7 @@ const Npd = lazy(() => import("./pages/Npd"));
 const Dispatch = lazy(() => import("./pages/Dispatch"));
 const Master = lazy(() => import("./pages/Master"));
 const Production = lazy(() => import("./pages/Production"));
+const Masters = lazy(() => import("./pages/Masters"));
 import PartyForm from "./pages/PartyForm";
 const Tasks = lazy(() => import("./pages/Tasks"));
 const Compass = lazy(() => import("./pages/Compass"));
@@ -160,6 +161,7 @@ const TABS = [
   { k: "dispatch", label: "🚚 Dispatch · Beta", tpoTab: true },
   { k: "master", label: "🗂 Party master · Beta", partyTab: true },
   { k: "production", label: "🏭 Production", prodTab: true },
+  { k: "masters", label: "📚 Masters", mastersTab: true },
   { k: "quotes", label: "📑 Quotes", quotesTab: true },
   { k: "tpoview", label: "📋 Material planning", tpoViewTab: true },
   { k: "npd", label: "🧪 NPD", npdTab: true },
@@ -180,7 +182,7 @@ function useHashTab(allowed) {
 function Shell({ onSignOut, reloadMe }) {
   const { me, isOwner, isStaff, matLists, canQc, canBatch, canReg, canIpr, canExport, canQuotes, canTpo, canParty, canProd, canTpoView, canNpd, tasks, profiles, cmpItems } = useData();
   const hasMyCmp = cmpItems.rows.some((i) => !i.deleted_at && (i.owner_id === me.id || i.checker_id === me.id)); // employees see Compliance only when items are assigned to them
-  const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport) && (!t.tpoTab || canTpo) && (!t.partyTab || canParty) && (!t.prodTab || canProd) && (!t.quotesTab || canQuotes) && (!t.tpoViewTab || canTpoView) && (!t.npdTab || canNpd));
+  const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport) && (!t.tpoTab || canTpo) && (!t.partyTab || canParty) && (!t.prodTab || canProd) && (!t.mastersTab || isOwner || canParty || matLists.length > 0) && (!t.quotesTab || canQuotes) && (!t.tpoViewTab || canTpoView) && (!t.npdTab || canNpd));
   const [tab, go] = useHashTab(tabs.map((t) => t.k));
   const [acct, setAcct] = useState(false);
   const tabsRef = useRef(null);
@@ -212,7 +214,7 @@ function Shell({ onSignOut, reloadMe }) {
         </div>
       </div>
       <Suspense fallback={<div className="loading">Loading…</div>}>
-      <div className={`page${(tab === "npd" || tab === "tpo" || tab === "quotes" || tab === "dispatch" || tab === "master" || tab === "production") ? " page-wide" : ""}`}>
+      <div className={`page${(tab === "npd" || tab === "tpo" || tab === "quotes" || tab === "dispatch" || tab === "master" || tab === "production" || tab === "masters") ? " page-wide" : ""}`}>
         {tab === "myday" && <MyDay go={go} />}
         {tab === "materials" && matLists.length > 0 && <Materials />}
         {tab === "qc" && canQc && <QcRelease go={go} />}
@@ -224,6 +226,7 @@ function Shell({ onSignOut, reloadMe }) {
         {tab === "dispatch" && canTpo && <Dispatch />}
         {tab === "master" && canParty && <Master />}
         {tab === "production" && canProd && <Production />}
+        {tab === "masters" && (isOwner || canParty || matLists.length > 0) && <Masters />}
         {tab === "quotes" && canQuotes && <Quotes />}
         {tab === "tpoview" && canTpoView && <TpoViewer />}
         {tab === "npd" && canNpd && <Npd />}
