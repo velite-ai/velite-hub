@@ -1704,3 +1704,15 @@ img{max-width:100%;}
 .pf-btn { width: 100%; padding: 14px; font-size: 17px; background: #0d9488; color: #fff; border: 0; border-radius: 10px; cursor: pointer; margin-top: 10px; } .pf-btn:disabled { opacity: .6; } .pf-alert { background: #fef2f2; color: #991b1b; padding: 10px; border-radius: 8px; margin-bottom: 8px; } .pf-muted { color: #64748b; font-size: 13px; }
 .pm-review { background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; } .pm-review h4 { margin: 0 0 4px; color: #0f766e; }
 .pm-link { margin: 8px 0; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; } .pm-sug { margin: 4px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .pm-mm { color: #92400e; background: #fef3c7; border-radius: 6px; padding: 4px 8px; margin-top: 4px; font-size: 13px; }
+/* Staged Third-Party order sheet */
+.ord-steps{display:flex;gap:4px;margin:6px 0 10px;overflow-x:auto;padding-bottom:4px;position:sticky;top:0;background:#fff;z-index:2;}
+.ord-s{flex:1 0 auto;display:flex;align-items:center;gap:6px;padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;color:#64748b;cursor:pointer;font-size:13px;white-space:nowrap;}
+.ord-s .ord-n{width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:#cbd5e1;color:#fff;}
+.ord-s.done{color:#166534;background:#f0fdf4;border-color:#bbf7d0;} .ord-s.done .ord-n{background:#16a34a;}
+.ord-s.todo{color:#92400e;background:#fffbeb;border-color:#fde68a;} .ord-s.todo .ord-n{background:#d97706;}
+.ord-s.cur{box-shadow:0 0 0 2px #2563eb;font-weight:700;color:#1e3a8a;}
+.ord-nav{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:16px 0 4px;padding-top:10px;border-top:1px solid #e5e7eb;flex-wrap:wrap;}
+.ord-flow{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0 10px;}
+.ord-flow-i{padding:4px 10px;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:12px;}
+.ord-flow-i.past{background:#dcfce7;color:#166534;} .ord-flow-i.now{background:#2563eb;color:#fff;font-weight:700;}
+@media (max-width:640px){.ord-l{font-size:12px}.ord-s{padding:6px 8px}}
