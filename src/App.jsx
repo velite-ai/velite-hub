@@ -57,6 +57,14 @@ function Main() {
     setCodeOk(error ? "err" : data?.verified ? true : false);
   }, [uid, sid]); // eslint-disable-line
   useEffect(() => { checkCode(); }, [checkCode]);
+  // an owner can end every sign-in: an open Hub notices within a minute (and when the tab is opened again) and signs itself out
+  useEffect(() => {
+    if (!uid) return;
+    const check = async () => { const { data, error } = await supabase.rpc("hub_session_alive"); if (!error && data === false) supabase.auth.signOut({ scope: "local" }); };
+    const iv = setInterval(check, 60000), onVis = () => { if (document.visibilityState === "visible") check(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => { clearInterval(iv); document.removeEventListener("visibilitychange", onVis); };
+  }, [uid, sid]);
   const loadProfile = useCallback(async () => {
     if (!uid) { setProfile(undefined); return; }
     const { data, error } = await supabase.from("hub_profiles").select("*").eq("id", uid).maybeSingle();

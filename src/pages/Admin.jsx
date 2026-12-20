@@ -100,7 +100,14 @@ function Users() {
     <div className="admin-pad">
       <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
         <div className="small-muted" style={{ maxWidth: 640 }}>People can create their own account on the sign-in page and wait here for approval. Or add someone directly: no email is sent, so the email limit does not apply.</div>
-        <button className="btn-primary" onClick={() => setAdding(true)}>＋ Add user</button>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {me.role === "owner" && <button className="btn-danger" title="Ends every sign-in on every phone and computer, yours stays" onClick={async () => {
+            if (!(await ask({ title: "Log everyone out of the Hub?", body: "Everyone else is signed out on every phone and computer within about a minute, and must sign in again with a new email code. Your own sign-in stays. Use this if a phone is lost or you suspect someone else is in.", okText: "Log everyone out", danger: true }))) return;
+            const res = await run(supabase.rpc("hub_logout_everyone", { p_keep_me: true }), "");
+            if (res.ok) toast(`Done. ${res.data} sign-ins ended. Everyone else will be signed out within about a minute.`);
+          }}>Log everyone out</button>}
+          <button className="btn-primary" onClick={() => setAdding(true)}>＋ Add user</button>
+        </div>
       </div>
       <div className="day-block-title">Waiting for approval <span className="section-count">{pending.length}</span></div>
       {pending.length === 0 && <div className="small-muted" style={{ marginBottom: 16 }}>No one is waiting.</div>}
