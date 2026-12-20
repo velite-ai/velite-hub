@@ -7,6 +7,8 @@ import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
 // Formulas are kept per 100 kg. Only owners see the formula list; the chemist sees only what is planned for today, while access is on.
+const FIT = { width: "100%", maxWidth: "100%", boxSizing: "border-box" };
+const clip = (t) => (t.length > 70 ? t.slice(0, 68) + "…" : t);
 const FLOORS = { ground: "Ground floor", first: "First floor", second: "Second floor" };
 const rpc = (n, a) => run(supabase.rpc(n, a));
 const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
@@ -365,7 +367,7 @@ function Packing({ planner, batch }) {
 }
 
 function PackAdd({ day, onClose }) {
-  const [src, setSrc] = useState(null); const [machines, setMachines] = useState([]);
+  const [src, setSrc] = useState(null); const [machines, setMachines] = useState([]); const [oq, setOq] = useState("");
   const [f, setF] = useState({ plan: "", order: "", product: "", pack_text: "", unit: "g", unit_size: "", target: "", floor: "ground", machine: "", batch_no: "", date: day });
   useEffect(() => { rpc("prod_pack_sources").then((r) => r.ok && setSrc(r.data)); rpc("prod_machine_list").then((r) => r.ok && setMachines(r.data.filter((m) => m.active))); }, []);
   const set = (p) => setF((x) => ({ ...x, ...p }));
@@ -380,10 +382,13 @@ function PackAdd({ day, onClose }) {
   return (
     <Modal title="Plan packing" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={normName(f.product).length < 2 || !f.pack_text || !(Number(f.target) > 0)} onClick={save}>Save</button></>}>
       {!src ? <Empty>Loading…</Empty> : <>
-        <Field label="Bulk from a finished batch (marked done, last 45 days)"><select value={f.plan} onChange={(e) => pickBatch(e.target.value)}><option value="">— none / other bulk —</option>{src.batches.map((b) => <option key={b.id} value={b.id}>{b.product}{b.party_name ? ` (${b.party_name})` : ""} · {b.batch_no || "no batch no."} · {b.plan_date} · {b.output_kg ?? "?"} kg</option>)}</select></Field>
-        <Field label="Third-Party order (optional, fills product, pack and quantity)"><select value={f.order} onChange={(e) => pickOrder(e.target.value)}><option value="">— none —</option>{src.orders.map((o) => <option key={o.id} value={o.id}>{o.brand} · {o.company} · {o.pack_size} · {o.qty ?? "?"} · {o.order_date}</option>)}</select></Field>
-        <Field label="Product"><input value={f.product} onChange={(e) => set({ product: e.target.value })} /></Field>
-        <Field label="Pack size (as written, e.g. 100 ml bottle)"><input value={f.pack_text} onChange={(e) => set({ pack_text: e.target.value, ...guess(e.target.value) })} /></Field>
+        <Field label="Bulk from a finished batch (marked done, last 45 days)"><select style={FIT} value={f.plan} onChange={(e) => pickBatch(e.target.value)}><option value="">— none / other bulk —</option>{src.batches.map((b) => <option key={b.id} value={b.id}>{clip(`${b.product}${b.party_name ? ` (${b.party_name})` : ""} · ${b.batch_no || "no batch no."} · ${b.plan_date} · ${b.output_kg ?? "?"} kg`)}</option>)}</select></Field>
+        <Field label="Third-Party order (optional, fills product, pack and quantity)">
+          <input placeholder="Search by brand, party or pack…" value={oq} onChange={(e) => setOq(e.target.value)} style={FIT} />
+          <select style={{ ...FIT, marginTop: 4 }} value={f.order} onChange={(e) => pickOrder(e.target.value)}><option value="">— none —</option>{src.orders.filter((o) => !oq || `${o.brand} ${o.company} ${o.pack_size}`.toLowerCase().includes(oq.toLowerCase()) || o.id === f.order).slice(0, 80).map((o) => <option key={o.id} value={o.id}>{clip(`${o.brand} · ${o.company} · ${o.pack_size} · ${o.qty ?? "?"} · ${o.order_date}`)}</option>)}</select>
+          {src.orders.length > 80 && <div className="small-muted">Showing the first 80 matches: type to narrow the list.</div>}</Field>
+        <Field label="Product"><input style={FIT} value={f.product} onChange={(e) => set({ product: e.target.value })} /></Field>
+        <Field label="Pack size (as written, e.g. 100 ml bottle)"><input style={FIT} value={f.pack_text} onChange={(e) => set({ pack_text: e.target.value, ...guess(e.target.value) })} /></Field>
         <Field label="Content per piece (for the bulk check)"><div style={{ display: "flex", gap: 6 }}><input type="number" value={f.unit_size} onChange={(e) => set({ unit_size: e.target.value })} style={{ width: 110 }} /><select value={f.unit} onChange={(e) => set({ unit: e.target.value })}><option value="g">g</option><option value="ml">ml</option></select></div></Field>
         <Field label="Target pieces"><input type="number" value={f.target} onChange={(e) => set({ target: e.target.value })} /></Field>
         <Field label="Batch no."><input value={f.batch_no} onChange={(e) => set({ batch_no: e.target.value })} /></Field>
