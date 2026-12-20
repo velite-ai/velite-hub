@@ -11,9 +11,10 @@ const rpc = (n, a) => run(supabase.rpc(n, a));
 const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 
 export default function Production() {
-  const { isOwner } = useData();
-  const [tab, setTab] = useState("today");
-  const tabs = isOwner ? [["today", "Today's batches"], ["plan", "Plan"], ["formulas", "Formulas"], ["access", "Access & audit"]] : [["today", "Today's batches"]];
+  const { isOwner, me } = useData();
+  const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access;
+  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["access", "Access & audit"]] : [])];
+  const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
       <h2>🏭 Production</h2>
@@ -21,7 +22,7 @@ export default function Production() {
         {tabs.map(([k, l]) => <button key={k} className={tab === k ? "btn-primary" : "btn-ghost"} onClick={() => setTab(k)}>{l}</button>)}
       </div>
       {tab === "today" && <Today />}
-      {tab === "plan" && isOwner && <Plan />}
+      {tab === "plan" && planner && <Plan />}
       {tab === "formulas" && isOwner && <Formulas />}
       {tab === "access" && isOwner && <Access />}
     </div>
@@ -191,11 +192,11 @@ function Access() {
   const [people, setPeople] = useState(null); const [log, setLog] = useState([]);
   const load = useCallback(async () => { const a = await rpc("prod_access_list"); setPeople(a.ok ? a.data : []); const l = await rpc("prod_audit_list", { p_limit: 300 }); if (l.ok) setLog(l.data); }, []);
   useEffect(() => { load(); }, [load]);
-  const set = async (p, on) => { const r = await run(supabase.rpc("prod_access_set", { p_user: p.id, p_on: on }), on ? "Access given" : "Access removed"); if (r.ok) load(); };
+  const set = async (p, on, kind = "batch") => { const r = await run(supabase.rpc("prod_access_set", { p_user: p.id, p_on: on, p_kind: kind }), on ? "Access given" : "Access removed"); if (r.ok) load(); };
   return (
     <div>
-      <p className="small-muted">People with access see only the batches planned for the day (with the formula scaled to the batch size). Switch access off when it is no longer needed.</p>
-      {people === null ? <Empty>Loading…</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Person</th><th>Production access</th></tr></thead><tbody>{people.map((p) => <tr key={p.id}><td>{p.full_name}</td><td><label><input type="checkbox" checked={p.on} onChange={(e) => set(p, e.target.checked)} /> {p.on ? "On" : "Off"}</label></td></tr>)}</tbody></table></div>}
+      <p className="small-muted">Batches access: people see only the batches planned for the day (with the formula scaled to the batch size). Switch access off when it is no longer needed.</p>
+      {people === null ? <Empty>Loading…</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Person</th><th>Batches (see today's formula, enter data)</th><th>Plan (plan the day)</th></tr></thead><tbody>{people.map((p) => <tr key={p.id}><td>{p.full_name}</td><td><label><input type="checkbox" checked={p.on} onChange={(e) => set(p, e.target.checked)} /> {p.on ? "On" : "Off"}</label></td><td><label><input type="checkbox" checked={p.plan} onChange={(e) => set(p, e.target.checked, "plan")} /> {p.plan ? "On" : "Off"}</label></td></tr>)}</tbody></table></div>}
       <h4 style={{ marginTop: 18 }}>Audit log (latest 300)</h4>
       <div className="table-wrap" style={{ maxHeight: 360, overflow: "auto" }}><table className="tbl"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>{log.map((l) => <tr key={l.id}><td>{new Date(l.at).toLocaleString()}</td><td>{l.actor_name}</td><td>{l.action}</td><td>{l.detail}</td></tr>)}</tbody></table></div>
     </div>

@@ -91,7 +91,7 @@ export function DataProvider({ me, children }) {
   const canTpo = isOwner || !!me.tpo_access;               // Third-party orders: owners and people ticked in Admin
   const tpoViews = me.tpo_views || [];                      // read-only views of the Third-Party module for named people (Admin): "needs" = Raw material needed, "packing" = Packing Materials
   const canTpoView = !canTpo && tpoViews.length > 0;
-  const canProd = isOwner || !!me.production_access;       // Production: owners, and people given access in Production → Access
+  const canProd = isOwner || !!me.production_access || !!me.production_plan_access;       // Production: owners, and people given access in Production → Access
   const canParty = canTpo || !!me.party_master_access;      // Party master: Third-Party Orders people, and people ticked "Party master" in Admin
   const tpoParties = useLater("tpo_parties", { enabled: canParty, order: "name", ascending: true });
   const tpoProducts = useLater("tpo_products", { enabled: canTpo, order: "brand_name", ascending: true });
