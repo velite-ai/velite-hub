@@ -23,3 +23,10 @@ test("the form refills from a saved report", () => {
   const back = stateFromAnswers(spec, buildAnswers(spec, state));
   assert.deepEqual(back.ticks.checks, ["Balances"]); assert.equal(back.counts.hplc, "3"); assert.equal(back.lines.made.length, 1); assert.equal(back.pick.stuck.note, "Column");
 });
+import { packLinesFromDay } from "../src/lib/packReportLines.js";
+test("packing day to report lines", () => {
+  const l = packLinesFromDay({ done: [{ product: "Face Gel", pack: "50 g", filled: 1000, packed: 800 }, { product: "Soap", pack: "75 g", filled: 0, packed: 300 }], inproc: [{ product: "Cream", pack: "30 g", target: 2000, filled: 900, packed: 400 }] });
+  assert.deepEqual(l.pack_filled, [{ product: "Face Gel 50 g", qty: "1000", unit: "pcs", opt: "" }]);
+  assert.equal(l.pack_packed.length, 2); assert.equal(l.pack_inproc[0].opt, "packed 400 of 2000");
+  assert.deepEqual(packLinesFromDay(null).pack_filled, []);
+});
