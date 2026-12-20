@@ -30,3 +30,11 @@ export function packReconcile(job, entries) {
   const loss = used != null && expected != null ? r1(used - expected) : null;
   return { filled, packed, rejected, leftover, used, expected, loss, lossPct: loss != null && used > 0 ? r1(100 * loss / used) : null, pctTarget: job.target_pcs ? Math.round(100 * packed / job.target_pcs) : null };
 }
+
+// Packing plan vs actual (cancelled jobs are counted apart and left out of the target).
+export function summarisePack(rows) {
+  const s = { jobs: 0, done: 0, cancelled: 0, target: 0, filled: 0, packed: 0, rejected: 0 };
+  for (const r of rows || []) { if (r.status === "cancelled") { s.cancelled++; continue; } s.jobs++; if (r.status === "done") s.done++; s.target += Number(r.target_pcs) || 0; s.filled += Number(r.filled) || 0; s.packed += Number(r.packed) || 0; s.rejected += Number(r.rejected) || 0; }
+  s.packedPct = s.target ? Math.round(100 * s.packed / s.target) : null; s.rejectPct = s.filled ? r1(100 * s.rejected / s.filled) : null;
+  return s;
+}
