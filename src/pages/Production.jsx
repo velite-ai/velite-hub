@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
+import { REASONS, summarise, rowVariance, downtimeByReason, hm } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -13,7 +14,7 @@ const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 1
 export default function Production() {
   const { isOwner, me } = useData();
   const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access;
-  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
+  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["actual", "Plan vs actual"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
   const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
@@ -23,6 +24,8 @@ export default function Production() {
       </div>
       {tab === "today" && <Today />}
       {tab === "plan" && planner && <Plan />}
+      {tab === "downtime" && <Downtime />}
+      {tab === "actual" && planner && <Actual />}
       {tab === "formulas" && isOwner && <Formulas />}
       {tab === "machines" && isOwner && <Machines />}
       {tab === "access" && isOwner && <Access />}
@@ -229,6 +232,70 @@ function Machines() {
         <Field label="Note (optional)"><input value={edit.note || ""} onChange={(e) => setEdit({ ...edit, note: e.target.value })} /></Field>
         {edit.id && <label><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> In use (untick to switch off; old batches keep it)</label>}
       </Modal>}
+    </div>
+  );
+}
+
+const istDate = (d) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10);
+const stamp = (day, hhmm) => new Date(`${day}T${hhmm}:00+05:30`).toISOString();
+
+function Downtime() {
+  const [day, setDay] = useState(today()); const [list, setList] = useState(null); const [machines, setMachines] = useState([]); const [plans, setPlans] = useState([]);
+  const [f, setF] = useState({ floor: "ground", machine: "", plan: "", from: "", to: "", reason: "breakdown", note: "" });
+  const load = useCallback(async () => { const r = await rpc("prod_downtime_list", { p_from: day, p_to: day }); setList(r.ok ? r.data : []); }, [day]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { rpc("prod_machine_list").then((r) => r.ok && setMachines(r.data.filter((m) => m.active))); rpc("prod_plan_list", { p_date: today() }).then((r) => r.ok && setPlans(r.data.filter((p) => p.status !== "cancelled"))); }, []);
+  const add = async () => {
+    const r = await run(supabase.rpc("prod_downtime_add", { p_floor: f.floor, p_machine: f.machine || null, p_plan: f.plan || null, p_start: stamp(day, f.from), p_end: stamp(day, f.to), p_reason: f.reason, p_note: f.note }), "Downtime saved");
+    if (r.ok) { setF({ ...f, from: "", to: "", note: "", plan: "" }); load(); }
+  };
+  const byReason = downtimeByReason(list);
+  return (
+    <div>
+      <p className="small-muted">Enter each stop once, with the times it began and ended. Entries are kept for audit and cannot be changed; for a mistake add a note in a new entry.</p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+        <input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value)} />
+        <select value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value, machine: "" })}>{Object.entries(FLOORS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select value={f.machine} onChange={(e) => setF({ ...f, machine: e.target.value })}><option value="">Machine (optional)</option>{machines.filter((m) => m.floor === f.floor).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select>
+        <select value={f.plan} onChange={(e) => setF({ ...f, plan: e.target.value })}><option value="">Batch (optional)</option>{plans.filter((p) => p.floor === f.floor).map((p) => <option key={p.id} value={p.id}>{p.name} {p.batch_no || ""}</option>)}</select>
+        <label>From <input type="time" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /></label>
+        <label>To <input type="time" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label>
+        <select value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })}>{Object.entries(REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <input placeholder="Note (what happened)" value={f.note} maxLength={300} onChange={(e) => setF({ ...f, note: e.target.value })} style={{ minWidth: 220 }} />
+        <button className="btn-primary" disabled={!f.from || !f.to} onClick={add}>Save downtime</button>
+      </div>
+      {list === null ? <Empty>Loading…</Empty> : list.length === 0 ? <Empty>No downtime entered for this day.</Empty> : <>
+        <p><b>Total {hm(list.reduce((a, d) => a + d.minutes, 0))}</b> · {byReason.map(([r, m]) => `${REASONS[r]} ${hm(m)}`).join(" · ")}</p>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>From – to</th><th>Floor</th><th>Machine</th><th>Batch</th><th>Reason</th><th>Minutes</th><th>Note</th><th>By</th></tr></thead>
+          <tbody>{list.map((d) => <tr key={d.id}><td>{new Date(d.started_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} – {new Date(d.ended_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td><td>{FLOORS[d.floor]}</td><td>{d.machine || "—"}</td><td>{d.product || "—"}</td><td>{REASONS[d.reason]}</td><td>{d.minutes}</td><td>{d.note || ""}</td><td>{d.by_name}</td></tr>)}</tbody></table></div></>}
+    </div>
+  );
+}
+
+function Actual() {
+  const [from, setFrom] = useState(istDate(new Date(Date.now() - 6 * 86400e3))); const [to, setTo] = useState(today());
+  const [rows, setRows] = useState(null); const [dt, setDt] = useState([]);
+  useEffect(() => { setRows(null); rpc("prod_actual_report", { p_from: from, p_to: to }).then((r) => setRows(r.ok ? r.data : [])); rpc("prod_downtime_list", { p_from: from, p_to: to }).then((r) => r.ok && setDt(r.data)); }, [from, to]);
+  const sum = useMemo(() => summarise(rows || []), [rows]); const reasons = downtimeByReason(dt);
+  const csv = () => { const h = ["Date", "Floor", "Product", "Batch no", "Machine", "Planned kg", "Output kg", "Difference kg", "Status", "Downtime min"]; const esc = (v) => { v = String(v ?? ""); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+    const body = rows.map((r) => [r.plan_date, FLOORS[r.floor], r.product, r.batch_no, r.machine, r.planned_kg, r.output_kg, rowVariance(r), r.status, r.downtime_min].map(esc).join(","));
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + [h.map(esc).join(","), ...body].join("\n")], { type: "text/csv" })); a.download = `plan-vs-actual-${from}-to-${to}.csv`; a.click(); };
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+        <label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <button className="btn-ghost" disabled={!rows?.length} onClick={csv}>Download for Excel</button>
+      </div>
+      {rows === null ? <Empty>Loading…</Empty> : <>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Batches planned</th><th>Done</th><th>Running</th><th>Not started</th><th>Cancelled</th><th>Planned kg</th><th>Output kg (done)</th><th>Yield</th><th>Downtime</th></tr></thead>
+          <tbody>{[["ground", "Ground floor"], ["first", "First floor"], ["second", "Second floor"], ["all", "All floors"]].map(([k, l]) => { const s = sum[k]; return <tr key={k} style={k === "all" ? { fontWeight: 700 } : undefined}><td>{l}</td><td>{s.batches}</td><td>{s.done}{s.donePct != null ? ` (${s.donePct}%)` : ""}</td><td>{s.running}</td><td>{s.notStarted}</td><td>{s.cancelled}</td><td>{s.plannedKg}</td><td>{s.outputKg}</td><td>{s.yieldPct != null ? s.yieldPct + "%" : "—"}</td><td>{hm(s.downtime)}</td></tr>; })}</tbody></table></div>
+        <p className="small-muted">Yield = output kg ÷ planned kg, for finished batches that have an output entered. Cancelled batches are left out of the planned total.</p>
+        {reasons.length > 0 && <p><b>Downtime by reason:</b> {reasons.map(([r, m]) => `${REASONS[r]} ${hm(m)}`).join(" · ")}</p>}
+        {rows.length === 0 ? <Empty>No batches planned in these dates.</Empty> :
+          <div className="table-wrap"><table className="tbl"><thead><tr><th>Date</th><th>Floor</th><th>Product</th><th>Batch</th><th>Machine</th><th>Planned kg</th><th>Output kg</th><th>Difference</th><th>Status</th><th>Downtime</th></tr></thead>
+            <tbody>{rows.map((r) => { const v = rowVariance(r); return <tr key={r.id} style={r.status === "cancelled" ? { opacity: 0.5 } : undefined}><td>{r.plan_date}</td><td>{FLOORS[r.floor]}</td><td>{r.product}</td><td>{r.batch_no || "—"}</td><td>{r.machine || "—"}</td><td>{r.planned_kg}</td><td>{r.output_kg ?? "—"}</td><td style={v != null ? { color: v < 0 ? "crimson" : "green" } : undefined}>{v != null ? (v > 0 ? "+" : "") + v : "—"}</td><td>{r.status.replace("_", " ")}</td><td>{r.downtime_min ? hm(r.downtime_min) : "—"}</td></tr>; })}</tbody></table></div>}
+      </>}
     </div>
   );
 }
