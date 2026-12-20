@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtD, todayISO, addDays } from "../lib/qc";
 import { dayRange } from "../lib/accountsReport";
-import { loadAuto, loadProducts } from "../lib/reportAuto";
+import { loadAuto, loadProducts, loadPackDay } from "../lib/reportAuto";
 import { buildAnswers, stateFromAnswers, emptyLine, MAX_LINES, TOMORROW } from "../lib/reportTemplates";
 
 const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
@@ -20,6 +20,7 @@ export default function TemplateReport({ spec, title }) {
   const [auto, setAuto] = useState({});
   const [products, setProducts] = useState([]);
   const [st, setSt] = useState(() => stateFromAnswers(spec, []));
+  const [autoL, setAutoL] = useState(null);
   const [busy, setBusy] = useState(false);
   const current = mine.find((r) => r.report_date === date);
 
@@ -30,6 +31,11 @@ export default function TemplateReport({ spec, title }) {
   useEffect(() => { if (hasProducts) loadProducts().then(setProducts); }, [hasProducts]);
   useEffect(() => { let live = true; setAuto({}); if (autoKeys.length) loadAuto(autoKeys, me, dayRange(date)).then((a) => { if (live) setAuto(a); }); return () => { live = false; }; }, [date, autoKeys, me.id]); // eslint-disable-line
   useEffect(() => { setSt(stateFromAnswers(spec, current?.answers)); }, [date, current?.id, current?.updated_at, spec]); // eslint-disable-line
+  // packing numbers filled from Production → Packing for that day (only into sections still empty, and never over a saved report)
+  const autoSecs = useMemo(() => (spec.sections || []).filter((x) => x.type === "lines" && x.auto), [spec]);
+  useEffect(() => { let live = true; setAutoL(null); if (autoSecs.length) loadPackDay(date).then((a) => { if (live) setAutoL(a || {}); }); return () => { live = false; }; }, [date, autoSecs]);
+  const fillAuto = (force) => setSt((s) => { const lines = { ...s.lines }; for (const sec of autoSecs) { const rows = autoL?.[sec.auto] || []; if (rows.length && (force || !(lines[sec.id] || []).some((r) => (r.product || "").trim() || String(r.qty ?? "").trim()))) lines[sec.id] = rows; } return { ...s, lines }; });
+  useEffect(() => { if (autoL && !current) fillAuto(false); }, [autoL, current?.id, date]); // eslint-disable-line
 
   const countOf = (it) => (st.counts[it.key] !== undefined ? st.counts[it.key] : it.auto && auto[it.auto]?.length ? String(auto[it.auto].length) : "");
   const set = (part, id, v) => setSt((s) => ({ ...s, [part]: { ...s[part], [id]: v } }));
@@ -68,7 +74,8 @@ export default function TemplateReport({ spec, title }) {
                   <input className="form-inp" type="number" min="0" inputMode="numeric" value={countOf(it)} onChange={(e) => set("counts", it.key, e.target.value)} />
                   {it.auto && auto[it.auto]?.length > 0 && <small className="small-muted">{auto[it.auto].slice(0, 5).join(", ")}{auto[it.auto].length > 5 ? ` +${auto[it.auto].length - 5} more` : ""}</small>}
                 </label>; })}</div></div>;
-          if (sec.type === "lines") return <div key={sec.id}>{head(<span className="small-muted">{sec.hint || ""}</span>)}
+          if (sec.type === "lines") return <div key={sec.id}>{head(<span className="small-muted">{sec.hint || ""}{sec.auto && autoL?.[sec.auto]?.length ? " (filled from Packing entries; change it if wrong)" : ""}</span>)}
+            {sec.auto && autoL?.[sec.auto]?.length > 0 && <button type="button" className="link-btn" style={{ marginBottom: 6 }} onClick={() => setSt((x) => ({ ...x, lines: { ...x.lines, [sec.id]: autoL[sec.auto] } }))}>↻ Refill from Packing</button>}
             {lines(sec.id).map((r, i) => <div key={i} style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
               {sec.product !== false && <input className="form-inp" list="rt-products" style={{ flex: 2, minWidth: 180 }} placeholder="Product (pick or type)" value={r.product} onChange={(e) => setLine(sec.id, i, { product: e.target.value })} />}
               {sec.opt && <select className="form-inp" style={{ flex: 1, minWidth: 120 }} value={r.opt} onChange={(e) => setLine(sec.id, i, { opt: e.target.value })}><option value="">{sec.opt.label}</option>{sec.opt.options.map((o) => <option key={o}>{o}</option>)}</select>}

@@ -21,3 +21,9 @@ export async function loadProducts() {
   for (const r of data || []) { const n = String(r.product_name || "").trim(); const k = n.toLowerCase(); if (n && !seen.has(k)) { seen.add(k); out.push(n); } }
   return out.sort((a, b) => a.localeCompare(b));
 }
+
+import { packLinesFromDay } from "./packReportLines";
+export async function loadPackDay(isoDate) {
+  const { data, error } = await supabase.rpc("prod_pack_day", { p_date: isoDate });
+  return error ? null : packLinesFromDay(data);
+}
