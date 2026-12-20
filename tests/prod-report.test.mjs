@@ -16,3 +16,5 @@ test("pack reconcile", () => {
   assert.equal(r.used, 97); assert.equal(r.expected, 95); assert.equal(r.loss, 2); assert.equal(r.lossPct, 2.1); assert.equal(r.pctTarget, 90);
   assert.equal(packReconcile({ target_pcs: 10 }, []).loss, null);
 });
+import { summarisePack } from "../src/lib/prodReport.js";
+test("pack summary", () => { const s = summarisePack([{ status: "done", target_pcs: 1000, filled: 1000, packed: 900, rejected: 20 }, { status: "cancelled", target_pcs: 500 }, { status: "planned", target_pcs: 500 }]); assert.equal(s.jobs, 2); assert.equal(s.target, 1500); assert.equal(s.packedPct, 60); assert.equal(s.rejectPct, 2); assert.equal(s.cancelled, 1); });

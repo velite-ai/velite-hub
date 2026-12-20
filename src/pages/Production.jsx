@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
-import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile } from "../lib/prodReport";
+import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -275,8 +275,8 @@ function Downtime() {
 
 function Actual() {
   const [from, setFrom] = useState(istDate(new Date(Date.now() - 6 * 86400e3))); const [to, setTo] = useState(today());
-  const [rows, setRows] = useState(null); const [dt, setDt] = useState([]);
-  useEffect(() => { setRows(null); rpc("prod_actual_report", { p_from: from, p_to: to }).then((r) => setRows(r.ok ? r.data : [])); rpc("prod_downtime_list", { p_from: from, p_to: to }).then((r) => r.ok && setDt(r.data)); }, [from, to]);
+  const [rows, setRows] = useState(null); const [dt, setDt] = useState([]); const [pk, setPk] = useState([]);
+  useEffect(() => { setRows(null); rpc("prod_pack_report", { p_from: from, p_to: to }).then((r) => r.ok && setPk(r.data)); rpc("prod_actual_report", { p_from: from, p_to: to }).then((r) => setRows(r.ok ? r.data : [])); rpc("prod_downtime_list", { p_from: from, p_to: to }).then((r) => r.ok && setDt(r.data)); }, [from, to]);
   const sum = useMemo(() => summarise(rows || []), [rows]); const reasons = downtimeByReason(dt);
   const csv = () => { const h = ["Date", "Floor", "Product", "Batch no", "Machine", "Planned kg", "Output kg", "Difference kg", "Status", "Downtime min"]; const esc = (v) => { v = String(v ?? ""); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
     const body = rows.map((r) => [r.plan_date, FLOORS[r.floor], r.product, r.batch_no, r.machine, r.planned_kg, r.output_kg, rowVariance(r), r.status, r.downtime_min].map(esc).join(","));
@@ -292,6 +292,11 @@ function Actual() {
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Batches planned</th><th>Done</th><th>Running</th><th>Not started</th><th>Cancelled</th><th>Planned kg</th><th>Output kg (done)</th><th>Yield</th><th>Downtime</th></tr></thead>
           <tbody>{[["ground", "Ground floor"], ["first", "First floor"], ["second", "Second floor"], ["all", "All floors"]].map(([k, l]) => { const s = sum[k]; return <tr key={k} style={k === "all" ? { fontWeight: 700 } : undefined}><td>{l}</td><td>{s.batches}</td><td>{s.done}{s.donePct != null ? ` (${s.donePct}%)` : ""}</td><td>{s.running}</td><td>{s.notStarted}</td><td>{s.cancelled}</td><td>{s.plannedKg}</td><td>{s.outputKg}</td><td>{s.yieldPct != null ? s.yieldPct + "%" : "—"}</td><td>{hm(s.downtime)}</td></tr>; })}</tbody></table></div>
         <p className="small-muted">Yield = output kg ÷ planned kg, for finished batches that have an output entered. Cancelled batches are left out of the planned total.</p>
+        {pk.length > 0 && (() => { const t = summarisePack(pk); return <>
+          <h4 style={{ marginTop: 16 }}>Packing</h4>
+          <p>{t.jobs} jobs ({t.done} finished{t.cancelled ? `, ${t.cancelled} cancelled` : ""}) · target {t.target} pcs · filled {t.filled} · packed <b>{t.packed}</b>{t.packedPct != null ? ` (${t.packedPct}% of target)` : ""} · rejected {t.rejected}{t.rejectPct != null ? ` (${t.rejectPct}% of filled)` : ""}</p>
+          <div className="table-wrap"><table className="tbl"><thead><tr><th>Date</th><th>Floor</th><th>Product</th><th>Pack</th><th>Target</th><th>Filled</th><th>Packed</th><th>Rejected</th><th>Bulk loss</th><th>Status</th></tr></thead>
+            <tbody>{pk.map((j) => { const c = packReconcile(j, [{ kind: "filled", qty: j.filled }, ...(j.leftover_kg != null ? [{ kind: "leftover_kg", qty: j.leftover_kg }] : [])]); return <tr key={j.id} style={j.status === "cancelled" ? { opacity: 0.5 } : undefined}><td>{j.job_date}</td><td>{FLOORS[j.floor]}</td><td>{j.product}{j.batch_no ? ` · ${j.batch_no}` : ""}</td><td>{j.pack_text}</td><td>{j.target_pcs}</td><td>{j.filled}</td><td>{j.packed}</td><td>{j.rejected}</td><td>{c.loss != null ? `${c.loss} kg (${c.lossPct}%)` : "—"}</td><td>{j.status.replace("_", " ")}</td></tr>; })}</tbody></table></div></>; })()}
         {reasons.length > 0 && <p><b>Downtime by reason:</b> {reasons.map(([r, m]) => `${REASONS[r]} ${hm(m)}`).join(" · ")}</p>}
         {rows.length === 0 ? <Empty>No batches planned in these dates.</Empty> :
           <div className="table-wrap"><table className="tbl"><thead><tr><th>Date</th><th>Floor</th><th>Product</th><th>Batch</th><th>Machine</th><th>Planned kg</th><th>Output kg</th><th>Difference</th><th>Status</th><th>Downtime</th></tr></thead>
@@ -314,7 +319,7 @@ function Packing({ planner, batch }) {
       </div>
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>No packing is planned {planner ? "for this day" : "for today"}.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>Pack</th><th>Target pcs</th><th>Filled</th><th>Packed</th><th>Rejected</th><th>Machine</th><th>Status</th><th></th></tr></thead>
-          <tbody>{rows.map((j) => <tr key={j.id}><td>{FLOORS[j.floor]}</td><td>{j.product}{j.batch_no ? <span className="small-muted"> · {j.batch_no}</span> : null}</td><td>{j.pack_text}</td><td>{j.target_pcs}</td><td>{j.filled}</td><td>{j.packed}</td><td>{j.rejected}</td><td>{j.machine || "—"}</td><td>{j.status.replace("_", " ")}{j.cancel_reason ? " — " + j.cancel_reason : ""}</td>
+          <tbody>{rows.map((j) => <tr key={j.id}><td>{FLOORS[j.floor]}</td><td>{j.product}{j.batch_no ? <span className="small-muted"> · {j.batch_no}</span> : null}</td><td>{j.pack_text}</td><td>{j.target_pcs}{j.order_id ? <div className="small-muted" title="Packed so far on finished jobs of this Third-Party order">order: {j.order_packed} of {j.order_qty ?? "?"}{j.order_status ? " · " + j.order_status : ""}</div> : null}</td><td>{j.filled}</td><td>{j.packed}</td><td>{j.rejected}</td><td>{j.machine || "—"}</td><td>{j.status.replace("_", " ")}{j.cancel_reason ? " — " + j.cancel_reason : ""}</td>
             <td>{j.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(j.id)}>Open</button>} {planner && (j.status === "planned" || j.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(j)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
       {add && <PackAdd day={day} onClose={() => { setAdd(false); load(); }} />}
       {open && <PackSheet id={open} canEnter={batch} onClose={() => { setOpen(null); load(); }} />}
@@ -361,7 +366,7 @@ function PackSheet({ id, canEnter, onClose }) {
   if (!j) return <Modal title="Opening…" onClose={onClose}><Empty>Loading…</Empty></Modal>;
   const rec = packReconcile(j, j.entries); const started = j.status === "in_progress";
   const KIND = { filled: "Filled", packed: "Packed", rejected: "Rejected", leftover_kg: "Bulk left over (kg)", note: "Remark" };
-  const mark = async (s) => { const r = await rpc("prod_pack_status", { p_job: id, p_status: s }); if (r.ok) load(); };
+  const mark = async (s) => { const r = await rpc("prod_pack_status", { p_job: id, p_status: s }); if (r.ok) { if (r.data?.message) toast(r.data.message); load(); } };
   const addE = async () => { const r = await run(supabase.rpc("prod_pack_entry_add", { p_job: id, p_kind: v.kind, p_qty: v.kind === "note" ? null : Number(v.qty), p_note: v.kind === "note" ? v.note : null }), "Saved"); if (r.ok) { setV({ ...v, qty: "", note: "" }); load(); } };
   return (
     <Modal title={`${j.product} — ${j.pack_text}`} onClose={onClose} xl>
