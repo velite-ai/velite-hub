@@ -4,6 +4,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { fmtD, todayISO, addDays } from "../lib/qc";
 import AccountsReport from "../components/AccountsReport";
+import TemplateReport from "../components/TemplateReport";
 
 // Daily Report: every person writes a short end-of-day note. Owners see the team view and can change the questions.
 // The questions live in hub_report_fields; each saved report keeps a copy of the question text, so changing the format never garbles old reports.
@@ -17,6 +18,14 @@ function useFields() {
   const load = async () => { const { data } = await supabase.from("hub_report_fields").select("*").order("position"); setRows(data || []); setLoading(false); };
   useEffect(() => { load(); }, []);
   return { rows, loading, reload: load };
+}
+
+// loads the person's template; if it is missing or unreadable the standard three questions are shown instead
+function TemplateByKey({ keyName, fallback }) {
+  const [t, setT] = useState(undefined);
+  useEffect(() => { supabase.from("hub_report_templates").select("title,spec").eq("key", keyName).maybeSingle().then(({ data }) => setT(data || null)); }, [keyName]);
+  if (t === undefined) return <div className="loading">Loading…</div>;
+  return t?.spec?.sections ? <TemplateReport spec={t.spec} title={t.title} /> : fallback;
 }
 
 export default function DailyReport() {
@@ -34,7 +43,7 @@ export default function DailyReport() {
           <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l}</button>))}
       </div>
       {view === "mine" && <Recognition />}
-      {fields.loading ? <div className="loading">Loading…</div> : view === "mine" ? (me.report_template === "accounts" ? <AccountsReport /> : <MyReport fields={fields.rows.filter((f) => f.active)} />)
+      {fields.loading ? <div className="loading">Loading…</div> : view === "mine" ? (me.report_template === "accounts" ? <AccountsReport /> : me.report_template ? <TemplateByKey keyName={me.report_template} fallback={<MyReport fields={fields.rows.filter((f) => f.active)} />} /> : <MyReport fields={fields.rows.filter((f) => f.active)} />)
         : view === "team" ? <Team /> : <Format fields={fields.rows} reload={fields.reload} />}
     </div>
   );
