@@ -95,6 +95,18 @@ function BatchSheet({ id, onClose }) {
 }
 
 function Plan() {
+  const [mode, setMode] = useState("day");
+  return <div><div style={{ display: "flex", gap: 6, marginBottom: 10 }}><button className={mode === "day" ? "btn-primary" : "btn-ghost"} onClick={() => setMode("day")}>One day</button><button className={mode === "week" ? "btn-primary" : "btn-ghost"} onClick={() => setMode("week")}>Week ahead</button></div>{mode === "day" ? <PlanDay /> : <PlanWeek />}</div>;
+}
+
+const moveDate = async (what, id, current, rpcName, key) => {
+  const d = window.prompt(`Move ${what} to which date? (YYYY-MM-DD)`, current); if (!d || d === current) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast("Type the date as YYYY-MM-DD", "err"); return false; }
+  const r = await run(supabase.rpc(rpcName, { [key]: id, p_date: d }), "Moved to " + d); return r.ok;
+};
+const useLatest = async (id) => { const r = await run(supabase.rpc("prod_plan_use_latest", { p_plan: id }), "Now uses the latest formula version"); return r.ok; };
+
+function PlanDay() {
   const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [forms, setForms] = useState([]); const [ask, dlg] = useConfirm();
   const [f, setF] = useState({ floor: "ground", formula: "", kg: "", batch_no: "", machine: "" }); const [machines, setMachines] = useState([]);
   const load = useCallback(async () => { const r = await rpc("prod_plan_list", { p_date: day }); setRows(r.ok ? r.data : []); }, [day]);
@@ -115,7 +127,32 @@ function Plan() {
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>Nothing planned for this day.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>kg</th><th>Batch no.</th><th>Machine</th><th>Status</th><th>Planned by</th><th></th></tr></thead>
           <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name} <span className="small-muted">v{p.version}</span></td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.machine || "—"}</td><td>{p.status.replace("_", " ")}{p.cancel_reason ? " — " + p.cancel_reason : ""}</td><td>{p.planned_by_name}</td>
-            <td>{(p.status === "planned" || p.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(p)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
+            <td>{p.status === "planned" && <button className="fx-mini" onClick={async () => { if (await moveDate("this batch", p.id, p.plan_date, "prod_plan_move", "p_plan")) load(); }}>Move</button>} {p.status === "planned" && p.latest_version > p.version && <button className="fx-mini" title="A newer formula version exists" onClick={async () => { if (window.confirm(`Use formula version ${p.latest_version} instead of ${p.version} for this batch?`) && await useLatest(p.id)) load(); }}>⚠ Use v{p.latest_version}</button>} {(p.status === "planned" || p.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(p)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
+    </div>
+  );
+}
+
+function PlanWeek() {
+  const [from, setFrom] = useState(today()); const [data, setData] = useState(null);
+  const days = Array.from({ length: 7 }, (_, i) => istDate(new Date(new Date(from + "T12:00:00+05:30").getTime() + i * 86400e3)));
+  const load = useCallback(async () => { const r = await rpc("prod_plan_range", { p_from: days[0], p_to: days[6] }); setData(r.ok ? r.data : { batches: [], packing: [] }); }, [from]); // eslint-disable-line
+  useEffect(() => { load(); }, [load]);
+  const shift = (n) => setFrom(istDate(new Date(new Date(from + "T12:00:00+05:30").getTime() + n * 86400e3)));
+  const dn = (d) => new Date(d + "T12:00:00+05:30").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}><button className="btn-ghost" onClick={() => shift(-7)}>◀ Earlier</button><input type="date" value={from} onChange={(e) => e.target.value && setFrom(e.target.value)} /><button className="btn-ghost" onClick={() => shift(7)}>Later ▶</button></div>
+      {data === null ? <Empty>Loading…</Empty> : <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 8 }}>
+        {days.map((d) => { const b = data.batches.filter((x) => x.plan_date === d), k = data.packing.filter((x) => x.job_date === d); return (
+          <div key={d} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 8, background: d === today() ? "#f0fdf4" : undefined }}>
+            <b>{dn(d)}</b>
+            {b.length === 0 && k.length === 0 && <div className="small-muted">Nothing planned</div>}
+            {b.map((x) => <div key={x.id} style={{ marginTop: 6, fontSize: 13 }}>🏭 <b>{x.name}</b> {x.batch_kg} kg<div className="small-muted">{FLOORS[x.floor]}{x.machine ? " · " + x.machine : ""} · {x.status.replace("_", " ")}</div>
+              {x.status === "planned" && <div><button className="fx-mini" onClick={async () => { if (await moveDate("this batch", x.id, x.plan_date, "prod_plan_move", "p_plan")) load(); }}>Move</button>{x.latest_version > x.version && <button className="fx-mini" title="A newer formula version exists" onClick={async () => { if (window.confirm(`Use formula version ${x.latest_version} instead of ${x.version}?`) && await useLatest(x.id)) load(); }}>⚠ Use v{x.latest_version}</button>}</div>}</div>)}
+            {k.map((x) => <div key={x.id} style={{ marginTop: 6, fontSize: 13 }}>📦 <b>{x.product}</b> {x.pack_text} × {x.target_pcs}<div className="small-muted">{FLOORS[x.floor]}{x.machine ? " · " + x.machine : ""} · {x.status.replace("_", " ")}</div>
+              {x.status === "planned" && <button className="fx-mini" onClick={async () => { if (await moveDate("this packing job", x.id, x.job_date, "prod_pack_move", "p_job")) load(); }}>Move</button>}</div>)}
+          </div>); })}
+      </div>}
     </div>
   );
 }
@@ -320,7 +357,7 @@ function Packing({ planner, batch }) {
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>No packing is planned {planner ? "for this day" : "for today"}.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>Pack</th><th>Target pcs</th><th>Filled</th><th>Packed</th><th>Rejected</th><th>Machine</th><th>Status</th><th></th></tr></thead>
           <tbody>{rows.map((j) => <tr key={j.id}><td>{FLOORS[j.floor]}</td><td>{j.product}{j.batch_no ? <span className="small-muted"> · {j.batch_no}</span> : null}</td><td>{j.pack_text}</td><td>{j.target_pcs}{j.order_id ? <div className="small-muted" title="Packed so far on finished jobs of this Third-Party order">order: {j.order_packed} of {j.order_qty ?? "?"}{j.order_status ? " · " + j.order_status : ""}</div> : null}</td><td>{j.filled}</td><td>{j.packed}</td><td>{j.rejected}</td><td>{j.machine || "—"}</td><td>{j.status.replace("_", " ")}{j.cancel_reason ? " — " + j.cancel_reason : ""}</td>
-            <td>{j.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(j.id)}>Open</button>} {planner && (j.status === "planned" || j.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(j)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
+            <td>{j.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(j.id)}>Open</button>} {planner && j.status === "planned" && <button className="fx-mini" onClick={async () => { if (await moveDate("this packing job", j.id, j.job_date, "prod_pack_move", "p_job")) load(); }}>Move</button>} {planner && (j.status === "planned" || j.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(j)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
       {add && <PackAdd day={day} onClose={() => { setAdd(false); load(); }} />}
       {open && <PackSheet id={open} canEnter={batch} onClose={() => { setOpen(null); load(); }} />}
     </div>
