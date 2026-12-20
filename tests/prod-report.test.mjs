@@ -10,3 +10,9 @@ test("summary", () => { const s = summarise(rows); assert.equal(s.ground.batches
 test("variance", () => { assert.equal(rowVariance(rows[0]), -4); assert.equal(rowVariance(rows[1]), null); });
 test("reasons", () => { assert.deepEqual(downtimeByReason([{ reason: "power_cut", minutes: 10 }, { reason: "breakdown", minutes: 40 }, { reason: "power_cut", minutes: 5 }]), [["breakdown", 40], ["power_cut", 15]]); });
 test("hm", () => { assert.equal(hm(45), "45 min"); assert.equal(hm(135), "2 h 15 min"); });
+import { packReconcile } from "../src/lib/prodReport.js";
+test("pack reconcile", () => {
+  const r = packReconcile({ bulk_kg: 100, unit_size: 50, target_pcs: 2000 }, [{ kind: "filled", qty: 1900 }, { kind: "packed", qty: 1800 }, { kind: "rejected", qty: 20 }, { kind: "leftover_kg", qty: 3 }]);
+  assert.equal(r.used, 97); assert.equal(r.expected, 95); assert.equal(r.loss, 2); assert.equal(r.lossPct, 2.1); assert.equal(r.pctTarget, 90);
+  assert.equal(packReconcile({ target_pcs: 10 }, []).loss, null);
+});
