@@ -17,3 +17,16 @@ export function summarise(rows) {
 export const rowVariance = (r) => (r.status === "done" && r.output_kg != null ? r1(Number(r.output_kg) - Number(r.planned_kg)) : null);
 export function downtimeByReason(list) { const m = {}; for (const d of list || []) m[d.reason] = (m[d.reason] || 0) + d.minutes; return Object.entries(m).sort((a, b) => b[1] - a[1]); }
 export const hm = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
+
+// Packing: bulk used compared with what the filled pieces should hold (ml is taken as 1 g; an estimate).
+export function packReconcile(job, entries) {
+  const sum = (k) => (entries || []).filter((e) => e.kind === k).reduce((a, e) => a + Number(e.qty || 0), 0);
+  const leftoverE = (entries || []).filter((e) => e.kind === "leftover_kg");
+  const filled = sum("filled"), packed = sum("packed"), rejected = sum("rejected");
+  const leftover = leftoverE.length ? Number(leftoverE[leftoverE.length - 1].qty) : null;
+  const bulk = job.bulk_kg != null ? Number(job.bulk_kg) : null;
+  const used = bulk != null && leftover != null ? r1(bulk - leftover) : null;
+  const expected = job.unit_size ? r1(filled * Number(job.unit_size) / 1000) : null;
+  const loss = used != null && expected != null ? r1(used - expected) : null;
+  return { filled, packed, rejected, leftover, used, expected, loss, lossPct: loss != null && used > 0 ? r1(100 * loss / used) : null, pctTarget: job.target_pcs ? Math.round(100 * packed / job.target_pcs) : null };
+}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
-import { REASONS, summarise, rowVariance, downtimeByReason, hm } from "../lib/prodReport";
+import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -14,7 +14,7 @@ const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 1
 export default function Production() {
   const { isOwner, me } = useData();
   const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access;
-  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["actual", "Plan vs actual"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
+  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["actual", "Plan vs actual"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
   const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
@@ -24,6 +24,7 @@ export default function Production() {
       </div>
       {tab === "today" && <Today />}
       {tab === "plan" && planner && <Plan />}
+      {tab === "packing" && <Packing planner={planner} batch={batch} />}
       {tab === "downtime" && <Downtime />}
       {tab === "actual" && planner && <Actual />}
       {tab === "formulas" && isOwner && <Formulas />}
@@ -297,5 +298,85 @@ function Actual() {
             <tbody>{rows.map((r) => { const v = rowVariance(r); return <tr key={r.id} style={r.status === "cancelled" ? { opacity: 0.5 } : undefined}><td>{r.plan_date}</td><td>{FLOORS[r.floor]}</td><td>{r.product}</td><td>{r.batch_no || "—"}</td><td>{r.machine || "—"}</td><td>{r.planned_kg}</td><td>{r.output_kg ?? "—"}</td><td style={v != null ? { color: v < 0 ? "crimson" : "green" } : undefined}>{v != null ? (v > 0 ? "+" : "") + v : "—"}</td><td>{r.status.replace("_", " ")}</td><td>{r.downtime_min ? hm(r.downtime_min) : "—"}</td></tr>; })}</tbody></table></div>}
       </>}
     </div>
+  );
+}
+
+function Packing({ planner, batch }) {
+  const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [add, setAdd] = useState(false); const [open, setOpen] = useState(null);
+  const load = useCallback(async () => { const r = await rpc("prod_pack_list", { p_date: day }); setRows(r.ok ? r.data : []); }, [day]);
+  useEffect(() => { load(); }, [load]);
+  const cancel = async (j) => { const reason = window.prompt("Reason for cancelling " + j.product + "?"); if (!reason) return; const r = await run(supabase.rpc("prod_pack_cancel", { p_job: j.id, p_reason: reason }), "Cancelled"); if (r.ok) load(); };
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
+        {planner && <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />}
+        {planner && <button className="btn-primary" onClick={() => setAdd(true)}>＋ Plan packing</button>}
+      </div>
+      {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>No packing is planned {planner ? "for this day" : "for today"}.</Empty> :
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>Pack</th><th>Target pcs</th><th>Filled</th><th>Packed</th><th>Rejected</th><th>Machine</th><th>Status</th><th></th></tr></thead>
+          <tbody>{rows.map((j) => <tr key={j.id}><td>{FLOORS[j.floor]}</td><td>{j.product}{j.batch_no ? <span className="small-muted"> · {j.batch_no}</span> : null}</td><td>{j.pack_text}</td><td>{j.target_pcs}</td><td>{j.filled}</td><td>{j.packed}</td><td>{j.rejected}</td><td>{j.machine || "—"}</td><td>{j.status.replace("_", " ")}{j.cancel_reason ? " — " + j.cancel_reason : ""}</td>
+            <td>{j.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(j.id)}>Open</button>} {planner && (j.status === "planned" || j.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(j)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
+      {add && <PackAdd day={day} onClose={() => { setAdd(false); load(); }} />}
+      {open && <PackSheet id={open} canEnter={batch} onClose={() => { setOpen(null); load(); }} />}
+    </div>
+  );
+}
+
+function PackAdd({ day, onClose }) {
+  const [src, setSrc] = useState(null); const [machines, setMachines] = useState([]);
+  const [f, setF] = useState({ plan: "", order: "", product: "", pack_text: "", unit: "g", unit_size: "", target: "", floor: "ground", machine: "", batch_no: "", date: day });
+  useEffect(() => { rpc("prod_pack_sources").then((r) => r.ok && setSrc(r.data)); rpc("prod_machine_list").then((r) => r.ok && setMachines(r.data.filter((m) => m.active))); }, []);
+  const set = (p) => setF((x) => ({ ...x, ...p }));
+  const guess = (t) => { const m = String(t || "").toLowerCase().match(/([\d.]+)\s*(ml|ltr|l|gm|g|kg)\b/); if (!m) return {}; const n = Number(m[1]); const u = m[2]; return u === "ml" ? { unit: "ml", unit_size: n } : u === "ltr" || u === "l" ? { unit: "ml", unit_size: n * 1000 } : u === "kg" ? { unit: "g", unit_size: n * 1000 } : { unit: "g", unit_size: n }; };
+  const pickBatch = (id) => { const b = src?.batches.find((x) => x.id === id); set(b ? { plan: id, product: b.product, batch_no: b.batch_no || "" } : { plan: "" }); };
+  const pickOrder = (id) => { const o = src?.orders.find((x) => x.id === id); set(o ? { order: id, product: f.product || o.brand || "", pack_text: o.pack_size || "", target: o.qty ? String(Math.round(o.qty)) : f.target, ...guess(o.pack_size) } : { order: "" }); };
+  const batch = src?.batches.find((x) => x.id === f.plan);
+  const save = async () => {
+    const r = await run(supabase.rpc("prod_pack_add", { p_date: f.date, p_plan: f.plan || null, p_order: f.order || null, p_product: f.product, p_pack_text: f.pack_text, p_unit: f.unit_size ? f.unit : null, p_unit_size: f.unit_size ? Number(f.unit_size) : null, p_target: Number(f.target), p_floor: f.floor, p_machine: f.machine || null, p_batch_no: f.batch_no || null }), "Packing planned");
+    if (r.ok) onClose();
+  };
+  return (
+    <Modal title="Plan packing" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={normName(f.product).length < 2 || !f.pack_text || !(Number(f.target) > 0)} onClick={save}>Save</button></>}>
+      {!src ? <Empty>Loading…</Empty> : <>
+        <Field label="Bulk from a finished batch (marked done, last 45 days)"><select value={f.plan} onChange={(e) => pickBatch(e.target.value)}><option value="">— none / other bulk —</option>{src.batches.map((b) => <option key={b.id} value={b.id}>{b.product}{b.party_name ? ` (${b.party_name})` : ""} · {b.batch_no || "no batch no."} · {b.plan_date} · {b.output_kg ?? "?"} kg</option>)}</select></Field>
+        <Field label="Third-Party order (optional, fills product, pack and quantity)"><select value={f.order} onChange={(e) => pickOrder(e.target.value)}><option value="">— none —</option>{src.orders.map((o) => <option key={o.id} value={o.id}>{o.brand} · {o.company} · {o.pack_size} · {o.qty ?? "?"} · {o.order_date}</option>)}</select></Field>
+        <Field label="Product"><input value={f.product} onChange={(e) => set({ product: e.target.value })} /></Field>
+        <Field label="Pack size (as written, e.g. 100 ml bottle)"><input value={f.pack_text} onChange={(e) => set({ pack_text: e.target.value, ...guess(e.target.value) })} /></Field>
+        <Field label="Content per piece (for the bulk check)"><div style={{ display: "flex", gap: 6 }}><input type="number" value={f.unit_size} onChange={(e) => set({ unit_size: e.target.value })} style={{ width: 110 }} /><select value={f.unit} onChange={(e) => set({ unit: e.target.value })}><option value="g">g</option><option value="ml">ml</option></select></div></Field>
+        <Field label="Target pieces"><input type="number" value={f.target} onChange={(e) => set({ target: e.target.value })} /></Field>
+        <Field label="Batch no."><input value={f.batch_no} onChange={(e) => set({ batch_no: e.target.value })} /></Field>
+        <Field label="Date"><input type="date" value={f.date} onChange={(e) => set({ date: e.target.value })} /></Field>
+        <Field label="Floor"><select value={f.floor} onChange={(e) => set({ floor: e.target.value, machine: "" })}>{Object.entries(FLOORS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label="Machine (optional)"><select value={f.machine} onChange={(e) => set({ machine: e.target.value })}><option value="">—</option>{machines.filter((m) => m.floor === f.floor).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></Field>
+        {batch && f.unit_size && Number(f.target) > 0 && batch.output_kg ? <p className="small-muted">The target needs about {Math.round(Number(f.target) * Number(f.unit_size)) / 1000} kg; the batch made {batch.output_kg} kg.</p> : null}
+      </>}
+    </Modal>
+  );
+}
+
+function PackSheet({ id, canEnter, onClose }) {
+  const [j, setJ] = useState(null); const [v, setV] = useState({ kind: "filled", qty: "", note: "" });
+  const load = useCallback(async () => { const r = await rpc("prod_pack_get", { p_job: id }); if (!r.ok) { onClose(); return; } setJ(r.data); }, [id]); // eslint-disable-line
+  useEffect(() => { load(); }, [load]);
+  if (!j) return <Modal title="Opening…" onClose={onClose}><Empty>Loading…</Empty></Modal>;
+  const rec = packReconcile(j, j.entries); const started = j.status === "in_progress";
+  const KIND = { filled: "Filled", packed: "Packed", rejected: "Rejected", leftover_kg: "Bulk left over (kg)", note: "Remark" };
+  const mark = async (s) => { const r = await rpc("prod_pack_status", { p_job: id, p_status: s }); if (r.ok) load(); };
+  const addE = async () => { const r = await run(supabase.rpc("prod_pack_entry_add", { p_job: id, p_kind: v.kind, p_qty: v.kind === "note" ? null : Number(v.qty), p_note: v.kind === "note" ? v.note : null }), "Saved"); if (r.ok) { setV({ ...v, qty: "", note: "" }); load(); } };
+  return (
+    <Modal title={`${j.product} — ${j.pack_text}`} onClose={onClose} xl>
+      <p className="small-muted">{FLOORS[j.floor]} · target {j.target_pcs} pcs{j.batch_no ? " · batch " + j.batch_no : ""}{j.bulk_kg ? ` · bulk ${j.bulk_kg} kg` : ""}{j.unit_size ? ` · ${j.unit_size} ${j.unit} per piece` : ""}</p>
+      <div className="table-wrap"><table className="tbl"><tbody>
+        <tr><td>Filled</td><td><b>{rec.filled}</b></td><td>Packed</td><td><b>{rec.packed}</b>{rec.pctTarget != null ? ` (${rec.pctTarget}% of target)` : ""}</td><td>Rejected</td><td><b>{rec.rejected}</b></td></tr>
+        <tr><td>Bulk used</td><td>{rec.used ?? "—"}{rec.used != null ? " kg" : ""}</td><td>Should hold</td><td>{rec.expected ?? "—"}{rec.expected != null ? " kg" : ""}</td><td>Loss</td><td style={rec.lossPct > 3 ? { color: "crimson" } : undefined}>{rec.loss != null ? `${rec.loss} kg (${rec.lossPct}%)` : "—"}</td></tr></tbody></table></div>
+      {!started && j.status === "planned" && canEnter && <button className="btn-primary" onClick={() => mark("in_progress")}>Start packing</button>}
+      {started && canEnter && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
+        <select value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value })}>{Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        {v.kind === "note" ? <input placeholder="Remark" value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} style={{ minWidth: 240 }} /> : <input type="number" step={v.kind === "leftover_kg" ? "0.1" : "1"} placeholder={v.kind === "leftover_kg" ? "kg" : "pieces"} value={v.qty} onChange={(e) => setV({ ...v, qty: e.target.value })} style={{ width: 120 }} />}
+        <button className="btn-ghost" disabled={v.kind === "note" ? !normName(v.note) : v.qty === ""} onClick={addE}>Save</button>
+        <button className="btn-primary" onClick={() => { if (window.confirm("Finish this packing job? It cannot be reopened.")) mark("done"); }}>Finish job</button>
+      </div>}
+      {j.entries.length > 0 && <ul className="small-muted">{j.entries.map((e) => <li key={e.id}>{new Date(e.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {e.by_name} · {KIND[e.kind]}: {e.kind === "note" ? e.note : e.qty}</li>)}</ul>}
+    </Modal>
   );
 }
