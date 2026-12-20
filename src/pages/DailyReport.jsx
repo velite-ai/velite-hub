@@ -3,6 +3,7 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { fmtD, todayISO, addDays } from "../lib/qc";
+import AccountsReport from "../components/AccountsReport";
 
 // Daily Report: every person writes a short end-of-day note. Owners see the team view and can change the questions.
 // The questions live in hub_report_fields; each saved report keeps a copy of the question text, so changing the format never garbles old reports.
@@ -19,7 +20,7 @@ function useFields() {
 }
 
 export default function DailyReport() {
-  const { isOwner } = useData();
+  const { isOwner, me } = useData();
   const [view, setView] = useState("mine");
   const fields = useFields();
   return (
@@ -33,7 +34,7 @@ export default function DailyReport() {
           <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l}</button>))}
       </div>
       {view === "mine" && <Recognition />}
-      {fields.loading ? <div className="loading">Loading…</div> : view === "mine" ? <MyReport fields={fields.rows.filter((f) => f.active)} />
+      {fields.loading ? <div className="loading">Loading…</div> : view === "mine" ? (me.report_template === "accounts" ? <AccountsReport /> : <MyReport fields={fields.rows.filter((f) => f.active)} />)
         : view === "team" ? <Team /> : <Format fields={fields.rows} reload={fields.reload} />}
     </div>
   );
