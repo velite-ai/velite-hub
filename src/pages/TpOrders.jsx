@@ -23,6 +23,7 @@ import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
 import TpFormulaAccess from "../components/TpFormulaAccess";
 import { orderGaps, gapText } from "../lib/skipChecks";
+import { ORDER_STEPS, PRODUCTION_FLOW, stepStates } from "../lib/orderSteps";
 import { Who } from "../components/Avatar";
 import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLines } from "../lib/tpReadiness";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
@@ -342,6 +343,7 @@ function OrderForm({ row, onClose }) {
   const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials, tpoDealingHands } = d;
   const [ask, dialog] = useConfirm(); const [askReason, reasonDialog] = useReason(); const R = useReadiness();
   const isNew = !row; const [closeDlg, setCloseDlg] = useState(false);
+  const [step, setStep] = useState("order");
   const [f, setF] = useState(() => ({
     order_date: row?.order_date || todayISO(), po_number: row?.po_number || "", mrp_option: row?.mrp_option || "", export_country: row?.export_country || "", advance_received_date: row?.advance_received_date || "", expected_dispatch_date: row?.expected_dispatch_date || "",
     dispatch_date: row?.dispatch_date || "", invoice_no: row?.invoice_no || "", transporter: row?.transporter || "", lr_no: row?.lr_no || "", tracking_url: row?.tracking_url || "", delivered_date: row?.delivered_date || "", proof_path: row?.proof_path || "", invoice_path: row?.invoice_path || "", bilty_path: row?.bilty_path || "", dispatched_qty: row?.dispatched_qty ?? "",
@@ -606,6 +608,20 @@ function OrderForm({ row, onClose }) {
     </>);
   };
 
+  const states = stepStates(f, mats.filter((m) => String(m.item_type || "").trim()).length);
+  const idx = ORDER_STEPS.findIndex(([k]) => k === step), cur = states[step];
+  const stepBar = (<>
+    <div className="ord-steps" role="tablist">{ORDER_STEPS.map(([k, label], i) => { const st = states[k]; return (
+      <button type="button" key={k} role="tab" aria-selected={k === step} title={st.note || "Complete"} className={`ord-s ${st.state}${k === step ? " cur" : ""}`} onClick={() => setStep(k)}>
+        <span className="ord-n">{st.state === "done" ? "✓" : i + 1}</span><span className="ord-l">{label}</span></button>); })}</div>
+    {cur.note && <div className={"rg-note " + (cur.state === "todo" ? "amber" : "grey")} style={{ marginBottom: 8 }}>{ORDER_STEPS[idx][1]}: {cur.note}</div>}
+  </>);
+  const stepNav = (<div className="ord-nav">
+    <button type="button" className="btn-ghost" disabled={idx <= 0} onClick={() => setStep(ORDER_STEPS[idx - 1][0])}>← Back{idx > 0 ? `: ${ORDER_STEPS[idx - 1][1]}` : ""}</button>
+    <span className="small-muted">Step {idx + 1} of {ORDER_STEPS.length}. Save keeps everything on all steps.</span>
+    <button type="button" className="btn-ghost" disabled={idx >= ORDER_STEPS.length - 1} onClick={() => setStep(ORDER_STEPS[idx + 1][0])}>Next: {idx < ORDER_STEPS.length - 1 ? ORDER_STEPS[idx + 1][1] : ""} →</button>
+  </div>);
+
   return (
     <Modal wide title={isNew ? "New order" : `${row.company_name} · ${row.brand_name}`} onClose={onClose}
       actions={<>{!isNew && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Remove</button>}{!isNew && isOpen(row) && <button className="btn-ghost" onClick={() => setCloseDlg(true)}>Close order…</button>}<button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
@@ -613,6 +629,8 @@ function OrderForm({ row, onClose }) {
       {!isNew && row.production_done_at && <div className="small-muted" style={{ marginBottom: 6 }}>✔ Production done {fmtDateTime(row.production_done_at)}{row.production_done_by ? ` by ${row.production_done_by}` : ""}</div>}
       {!isNew && isOpen(row) && (() => { const gaps = orderGaps(row, saved, true); return gaps.length ? <div className="skip-strip" role="note"><b>⚠ Still to do on this order / इस ऑर्डर में अभी बाकी:</b>{gaps.map((g) => <span key={g.k} className="skip-chip">☐ {gapText(g)} · {gapText(g, true)}</span>)}</div> : <div className="skip-strip ok">✅ Nothing missing on this order · कुछ बाकी नहीं</div>; })()}
       {closeDlg && <TpCloseOrder order={row} onClose={() => setCloseDlg(false)} onDone={() => { tpoOrders.reload(); onClose(); }} />}
+      {stepBar}
+      <div className="ord-step" style={{ display: step === "order" ? "block" : "none" }}>
       <h4 className="tp-h">Order</h4>
       <div className="form-grid">
         <Field label="Order Receipt Date"><input className="form-inp" type="date" title="The day the order was received (not the payment receipt date)" value={f.order_date} onChange={set("order_date")} /></Field>
@@ -641,29 +659,36 @@ function OrderForm({ row, onClose }) {
         <Field label="Order value (₹)" hint="Worked out from quantity × price. You can type a different value."><input className="form-inp" inputMode="decimal" value={f.order_value} onChange={set("order_value")} /></Field>
         <Field label="Order type" hint="Tick one, or two (an Export order may also be Drugs or Cosmetics)."><div className="nx-chips" style={{ margin: 0 }}>{ORDER_TYPES.map((t) => <button type="button" key={t} className={types.includes(t) ? "on" : ""} style={{ "--c": "#4f46e5" }} onClick={() => toggleType(t)}>{t}</button>)}</div></Field>
         {T("MRP", "mrp")}
-        <Field label="Batch status" hint="Moving past Under Designing needs quantity and price. Production Done moves the order to Awaiting dispatch. Order Closed needs the dispatch details at the bottom."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
       </div>
       {isNew && <MoreProducts f={f} more={more} setMore={setMore} products={products} partyProducts={partyProducts} />}
       {f.party_id && f.product_id && !comm.length && <label className="chk" style={{ display: "block", margin: "8px 0", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 6, padding: "6px 10px" }}><input type="checkbox" checked={linkIt} onChange={(e) => setLinkIt(e.target.checked)} /> <b>Link this product to this party</b> when I save <small className="small-muted">(adds it to Agreed rates{priceOk ? `, with ₹${price} per piece as the rate` : ", rate left empty"}; next orders of this party find the product by themselves)</small></label>}
       {d.canQuotes && <OrderQuoteBox row={row} f={f} busy={busy} onRequest={() => save({ quote: true })} />}
+      </div>
+      <div className="ord-step" style={{ display: step === "advance" ? "block" : "none" }}>
       <h4 className="tp-h">Advance payment</h4>
       <div className="form-grid">
         <Field label="Advance"><div className="nx-chips" style={{ margin: 0 }}>{ADVANCE_STATES.map(([v, label, c]) => <button type="button" key={v} className={f.advance_state === v ? "on" : ""} style={{ "--c": c }} onClick={() => setF((x) => ({ ...x, advance_state: x.advance_state === v ? "" : v }))}>{label}</button>)}</div></Field>
         {T("Advance amount (₹)", "advance_amount", { inputMode: "decimal" })}
         <Field label="Remarks on the advance payment"><input className="form-inp" value={f.advance_remarks} onChange={set("advance_remarks")} /></Field>
       </div>
+      </div>
+      <div className="ord-step" style={{ display: step === "packing" ? "block" : "none" }}>
       {!isNew && isOpen(row) && <><h4 className="tp-h">Material readiness</h4><TpMaterialBlock orderId={row.id} /></>}
       {copied && <div className="rg-note grey" style={{ marginBottom: 8 }}>Packing material, approval number and Eq. product were copied from the last order of this product ({copied.party}{copied.date ? `, ${fmtDate(copied.date)}` : ""}). Quantities follow this order's quantity. Change anything that is different.</div>}
       {PackPart({ kind: "unprinted", title: "Unprinted packing material", hint: "Bottle, jar, cap, pump, dropper… A product can need more than one." })}
       {PackPart({ kind: "printed", title: "Printed packing material", hint: "Carton, label, tube, insert, hologram… A product can need more than one." })}
       <h4 className="tp-h">Packing notes</h4>
       <Field label="Notes on the packing material for this order" hint="For example: use old-old and new-new, new packing material only, tube dispatch 13.12, label to dispatch Tuesday."><textarea className="form-inp" rows={2} value={f.packing_notes} onChange={set("packing_notes")} /></Field>
+      </div>
+      <div className="ord-step" style={{ display: step === "approval" ? "block" : "none" }}>
       <h4 className="tp-h">Approval and product</h4>
       <div className="form-grid">
         <Field label="Approval number" hint={approval ? `${approval.cosmetic_name || ""} · ${approval.category}` : apSuggest ? <span>Earlier order of this product used <b>{apSuggest.number}</b>{apSuggest.date ? ` (${apSuggest.date})` : ""}. <button type="button" className="btn-ghost sm" onClick={() => setF((x) => ({ ...x, retention_approval_number: apSuggest.number }))}>Use {apSuggest.number}</button></span> : bomSuggest.length ? <span>The BOM approval list has: {bomSuggest.map((b) => <button key={b.number} type="button" className="btn-ghost sm" style={{ marginRight: 4 }} title={b.cosmetic} onClick={() => setF((x) => ({ ...x, retention_approval_number: b.number }))}>Use {b.number}</button>)} Please check it before saving.</span> : "Filled in from the product or its last order."}>
           <input className="form-inp" list="tp-approvals" value={f.retention_approval_number} onChange={set("retention_approval_number")} /><datalist id="tp-approvals">{tpoApprovals.rows.filter((a) => a.is_active).map((a) => <option key={a.id} value={a.approval_number}>{a.cosmetic_name}</option>)}</datalist></Field>
         <Field label="Equivalent (Eq.) product" hint="Filled in from this product's last order."><select className="form-inp" value={f.equivalent_product_id} onChange={set("equivalent_product_id")}><option value="">—</option>{tpoEqProducts.rows.filter((e) => e.is_active !== false).map((e) => <option key={e.id} value={e.id}>{e.product_name}</option>)}</select></Field>
       </div>
+      </div>
+      <div className="ord-step" style={{ display: step === "trademark" ? "block" : "none" }}>
       <h4 className="tp-h">Trademark</h4>
       {tmHit
         ? <div className="rg-note grey" style={{ marginBottom: 8 }}>From the Trademarks app: <b>{tmHit.rec.status}</b>{tmHit.rec.app_no ? ` · application no. ${tmHit.rec.app_no}` : ""}{tmHit.rec.class_no ? ` · class ${tmHit.rec.class_no}` : ""} · {tmHit.rec.client}{tmHit.how === "close" ? <i> (closest match: {tmHit.rec.brand})</i> : null}{tmHit.rec.undertaking_name ? " · responsibility affidavit is on file" : ""}.{tmHit.clientDiffers ? <b style={{ color: "#b45309" }}> The client on record ({tmHit.rec.client}) is spelt differently from this party. Check it is the same one.</b> : null}</div>
@@ -675,6 +700,15 @@ function OrderForm({ row, onClose }) {
       {A("Remarks", "remarks")}
       {!isNew && <SuppliesList orderId={row.id} />}
       {!isNew && <Consignments order={row} />}
+      </div>
+      <div className="ord-step" style={{ display: step === "production" ? "block" : "none" }}>
+      <h4 className="tp-h">Production</h4>
+      <div className="ord-flow">{PRODUCTION_FLOW.map((s, i) => { const at = PRODUCTION_FLOW.indexOf(f.batch_status); return <span key={s} className={"ord-flow-i" + (s === f.batch_status ? " now" : at > i ? " past" : "")}>{s}</span>; })}</div>
+      <div className="form-grid">
+        <Field label="Batch status" hint="Moving past Under Designing needs quantity and price. Production Done moves the order to Awaiting dispatch. Order Closed needs the dispatch details (next step)."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
+      </div>
+      </div>
+      <div className="ord-step" style={{ display: step === "dispatch" ? "block" : "none" }}>
       <h4 className="tp-h">Dispatch</h4>
       <div className="form-grid">{T("Expected dispatch date", "expected_dispatch_date", { type: "date" })}<Field label="Remarks on dispatch"><input className="form-inp" value={f.dispatch_remarks} onChange={set("dispatch_remarks")} /></Field></div>
       <div className="small-muted" style={{ margin: "6px 0" }}>When the goods leave: fill these three before the order can be closed.</div>
@@ -695,12 +729,16 @@ function OrderForm({ row, onClose }) {
           </div>)}
         </div>}</Field>
       {!isNew && <TpSendToParty row={row} partyEmail={(tpoParties.rows.find((p) => p.id === row.party_id) || {}).email || ""} partyPhone={(tpoParties.rows.find((p) => p.id === row.party_id) || {}).phone || ""} />}
+      </div>
+      <div className="ord-step" style={{ display: step === "delivery" ? "block" : "none" }}>
       <h4 className="tp-h">Contact and delivery</h4>
       <div className="small-muted" style={{ marginBottom: 6 }}>Filled in from the party. Change it for this order if needed.</div>
       <div className="form-grid">{T("Email", "email_address")}{T("Contact no.", "contact_no")}{T("Delivery type", "delivery_type")}{T("Dispatch through", "dispatch_through")}</div>
       {A("Billing address", "billing_address")}{A("Delivery address", "delivery_address")}{T("Customer care info", "customer_care_info")}
+      </div>
       {!isNew && <><h4 className="tp-h">Stages and due dates</h4><TpStages orderId={row.id} expectedDispatch={f.expected_dispatch_date} hands={hands} /></>}
       {!isNew && <><h4 className="tp-h">History of changes</h4><TpOrderLog orderId={row.id} lookup={Object.fromEntries(tpoEqProducts.rows.map((e) => [e.id, e.product_name]))} /></>}
+      {stepNav}
       {dialog}{reasonDialog}
     </Modal>
   );
