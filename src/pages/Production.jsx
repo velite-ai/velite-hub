@@ -13,7 +13,7 @@ const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 1
 export default function Production() {
   const { isOwner, me } = useData();
   const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access;
-  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["access", "Access & audit"]] : [])];
+  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
   const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
@@ -24,6 +24,7 @@ export default function Production() {
       {tab === "today" && <Today />}
       {tab === "plan" && planner && <Plan />}
       {tab === "formulas" && isOwner && <Formulas />}
+      {tab === "machines" && isOwner && <Machines />}
       {tab === "access" && isOwner && <Access />}
     </div>
   );
@@ -38,8 +39,8 @@ function Today() {
     <div>
       {isOwner && <div style={{ marginBottom: 10 }}><input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></div>}
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>No batch is planned for today.</Empty> : (
-        <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>Batch kg</th><th>Batch no.</th><th>Status</th><th></th></tr></thead>
-          <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name}{p.kind === "third_party" ? <span className="small-muted"> · {p.party_name}</span> : null}</td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.status.replace("_", " ")}</td>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>Batch kg</th><th>Batch no.</th><th>Machine</th><th>Status</th><th></th></tr></thead>
+          <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name}{p.kind === "third_party" ? <span className="small-muted"> · {p.party_name}</span> : null}</td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.machine || "—"}</td><td>{p.status.replace("_", " ")}</td>
             <td>{p.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(p.id)}>Open</button>}</td></tr>)}</tbody></table></div>)}
       {open && <BatchSheet id={open} onClose={() => { setOpen(null); load(); }} />}
     </div>
@@ -91,24 +92,25 @@ function BatchSheet({ id, onClose }) {
 
 function Plan() {
   const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [forms, setForms] = useState([]); const [ask, dlg] = useConfirm();
-  const [f, setF] = useState({ floor: "ground", formula: "", kg: "", batch_no: "" });
+  const [f, setF] = useState({ floor: "ground", formula: "", kg: "", batch_no: "", machine: "" }); const [machines, setMachines] = useState([]);
   const load = useCallback(async () => { const r = await rpc("prod_plan_list", { p_date: day }); setRows(r.ok ? r.data : []); }, [day]);
-  useEffect(() => { load(); rpc("prod_formula_list").then((r) => r.ok && setForms(r.data)); }, [load]);
-  const add = async () => { const r = await run(supabase.rpc("prod_plan_add", { p_date: day, p_floor: f.floor, p_formula: f.formula, p_kg: Number(f.kg), p_batch_no: f.batch_no }), "Planned"); if (r.ok) { setF({ ...f, formula: "", kg: "", batch_no: "" }); load(); } };
+  useEffect(() => { load(); rpc("prod_formula_list").then((r) => r.ok && setForms(r.data)); rpc("prod_machine_list").then((r) => r.ok && setMachines(r.data.filter((m) => m.active))); }, [load]);
+  const add = async () => { const r = await run(supabase.rpc("prod_plan_add", { p_date: day, p_floor: f.floor, p_formula: f.formula, p_kg: Number(f.kg), p_batch_no: f.batch_no, p_machine: f.machine || null }), "Planned"); if (r.ok) { setF({ ...f, formula: "", kg: "", batch_no: "", machine: "" }); load(); } };
   const cancel = async (p) => { const reason = window.prompt("Reason for cancelling " + p.name + "?"); if (!reason) return; const r = await run(supabase.rpc("prod_plan_cancel", { p_plan: p.id, p_reason: reason }), "Cancelled"); if (r.ok) load(); };
   return (
     <div>{dlg}
       <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
-        <select value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value })}>{Object.entries(FLOORS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value, machine: "" })}>{Object.entries(FLOORS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <select value={f.formula} onChange={(e) => setF({ ...f, formula: e.target.value })}><option value="">Choose product…</option>{forms.map((x) => <option key={x.id} value={x.id}>{x.name}{x.kind === "third_party" ? " (" + x.party_name + ")" : ""}</option>)}</select>
+        <select value={f.machine} onChange={(e) => setF({ ...f, machine: e.target.value })}><option value="">Machine (optional)</option>{machines.filter((m) => m.floor === f.floor).map((m) => <option key={m.id} value={m.id}>{m.name}{m.capacity_kg ? ` · ${m.capacity_kg} kg` : ""}</option>)}</select>
         <input type="number" placeholder="Batch kg" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} style={{ width: 110 }} />
         <input placeholder="Batch no." value={f.batch_no} onChange={(e) => setF({ ...f, batch_no: e.target.value })} style={{ width: 130 }} />
         <button className="btn-primary" disabled={!f.formula || !(Number(f.kg) > 0)} onClick={add}>Add to plan</button>
       </div>
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>Nothing planned for this day.</Empty> :
-        <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>kg</th><th>Batch no.</th><th>Status</th><th>Planned by</th><th></th></tr></thead>
-          <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name} <span className="small-muted">v{p.version}</span></td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.status.replace("_", " ")}{p.cancel_reason ? " — " + p.cancel_reason : ""}</td><td>{p.planned_by_name}</td>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>kg</th><th>Batch no.</th><th>Machine</th><th>Status</th><th>Planned by</th><th></th></tr></thead>
+          <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name} <span className="small-muted">v{p.version}</span></td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.machine || "—"}</td><td>{p.status.replace("_", " ")}{p.cancel_reason ? " — " + p.cancel_reason : ""}</td><td>{p.planned_by_name}</td>
             <td>{(p.status === "planned" || p.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(p)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
     </div>
   );
@@ -199,6 +201,34 @@ function Access() {
       {people === null ? <Empty>Loading…</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Person</th><th>Batches (see today's formula, enter data)</th><th>Plan (plan the day)</th></tr></thead><tbody>{people.map((p) => <tr key={p.id}><td>{p.full_name}</td><td><label><input type="checkbox" checked={p.on} onChange={(e) => set(p, e.target.checked)} /> {p.on ? "On" : "Off"}</label></td><td><label><input type="checkbox" checked={p.plan} onChange={(e) => set(p, e.target.checked, "plan")} /> {p.plan ? "On" : "Off"}</label></td></tr>)}</tbody></table></div>}
       <h4 style={{ marginTop: 18 }}>Audit log (latest 300)</h4>
       <div className="table-wrap" style={{ maxHeight: 360, overflow: "auto" }}><table className="tbl"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>{log.map((l) => <tr key={l.id}><td>{new Date(l.at).toLocaleString()}</td><td>{l.actor_name}</td><td>{l.action}</td><td>{l.detail}</td></tr>)}</tbody></table></div>
+    </div>
+  );
+}
+
+function Machines() {
+  const [list, setList] = useState(null); const [edit, setEdit] = useState(null);
+  const load = useCallback(async () => { const r = await rpc("prod_machine_list"); setList(r.ok ? r.data : []); }, []);
+  useEffect(() => { load(); }, [load]);
+  const save = async (m) => {
+    const r = await run(supabase.rpc("prod_machine_save", { p_id: m.id || null, p_name: m.name, p_floor: m.floor, p_kind: m.kind || null, p_capacity: m.capacity_kg ? Number(m.capacity_kg) : null, p_note: m.note || null, p_active: m.active !== false }), "Saved");
+    if (r.ok) { setEdit(null); load(); }
+  };
+  const blank = { name: "", floor: "ground", kind: "", capacity_kg: "", note: "", active: true };
+  return (
+    <div>
+      <button className="btn-primary" onClick={() => setEdit(blank)}>＋ Add machine</button>
+      {list === null ? <Empty>Loading…</Empty> : list.length === 0 ? <Empty>No machines yet. Add the first one.</Empty> :
+        <div className="table-wrap" style={{ marginTop: 10 }}><table className="tbl"><thead><tr><th>Floor</th><th>Machine</th><th>Type</th><th>Capacity (kg)</th><th>Note</th><th>Status</th><th></th></tr></thead>
+          <tbody>{list.map((m) => <tr key={m.id} style={m.active ? undefined : { opacity: 0.55 }}><td>{FLOORS[m.floor]}</td><td>{m.name}</td><td>{m.kind || "—"}</td><td>{m.capacity_kg ?? "—"}</td><td>{m.note || ""}</td><td>{m.active ? "In use" : "Switched off"}</td>
+            <td><button className="fx-mini" onClick={() => setEdit({ ...m, capacity_kg: m.capacity_kg ?? "" })}>Edit</button></td></tr>)}</tbody></table></div>}
+      {edit && <Modal title={edit.id ? "Edit machine" : "Add machine"} onClose={() => setEdit(null)} actions={<><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={normName(edit.name).length < 2} onClick={() => save(edit)}>Save</button></>}>
+        <Field label="Machine name"><input value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} placeholder="e.g. Homogenizer 500 L" /></Field>
+        <Field label="Floor"><select value={edit.floor} onChange={(e) => setEdit({ ...edit, floor: e.target.value })}>{Object.entries(FLOORS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
+        <Field label="Type (optional)"><input value={edit.kind || ""} onChange={(e) => setEdit({ ...edit, kind: e.target.value })} placeholder="Mixer, filling, packing…" /></Field>
+        <Field label="Capacity in kg (optional)"><input type="number" value={edit.capacity_kg} onChange={(e) => setEdit({ ...edit, capacity_kg: e.target.value })} /></Field>
+        <Field label="Note (optional)"><input value={edit.note || ""} onChange={(e) => setEdit({ ...edit, note: e.target.value })} /></Field>
+        {edit.id && <label><input type="checkbox" checked={edit.active} onChange={(e) => setEdit({ ...edit, active: e.target.checked })} /> In use (untick to switch off; old batches keep it)</label>}
+      </Modal>}
     </div>
   );
 }
