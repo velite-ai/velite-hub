@@ -10,7 +10,7 @@ import { PI_LABEL, buildFrTicks, buildTick, byParty, frOpen, orderOpen, parseSli
 const inr = (v) => (v == null || v === "" || Number(v) === 0 ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`);
 const WARN_COL = { pi: "#b45309", pay: "#b91c1c", over: "#b91c1c" };
 
-export default function DispatchReady({ rows, day, q, names, kind = "tp", onMakeBill }) {
+export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
   const { me, dispatchPacked, dispatchOrderInfo, dispatchEntries, dispatchEntryOrders } = useData(); const fr = kind === "fr"; const key = (r) => (fr ? { fr_order_id: r.id } : { order_id: r.id });
   const [open, setOpen] = useState({}); const [slip, setSlip] = useState(null); const [qty, setQty] = useState({}); const [how, setHow] = useState({}); const [busy, setBusy] = useState("");
   const byName = me?.full_name || me?.name || null;
@@ -41,7 +41,7 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp", onMake
   const fillAll = (p) => setQty((x) => { const n = { ...x }; p.orders.forEach((o) => { if (o.balance > 0) n[o.id] = String(o.balance); }); return n; });
   const cancelSlip = async (s) => { const why = window.prompt("Why is this packing slip being cancelled? (for example: typed against the wrong order)"); if (!why || !why.trim()) return; const res = await run(supabase.from("dispatch_packed").update({ cancelled_at: new Date().toISOString(), cancel_reason: why.trim() }).eq("id", s.id), "Packing slip cancelled"); if (res.ok) dispatchPacked.reload(); };
   return <div className="fx-card">
-    <div className="fx-card-h"><h3>Ready party-wise — {fr ? "Franchisee (B)" : "Third-party (A)"}</h3><span className="fx-sp" /><button className="btn-primary sm" onClick={() => setSlip({})}>＋ Packing slip</button></div>
+    <div className="fx-card-h"><h3>① Ready &amp; plan — {fr ? "Franchisee (B)" : "Third-party (A)"}</h3><span className="fx-sp" /><button className="btn-primary sm" onClick={() => setSlip({})}>＋ Packing slip</button></div>
     <div className="small-muted" style={{ margin: "0 0 8px" }}>Boxes appear here when a packing slip is typed against {fr ? "a franchisee order (the list comes from the console; orders it shows as dispatched are left out)" : "an order"}. Ready = packed − dispatched. Proforma and payment only show warnings; you decide what goes.</div>
     {parties.length === 0 ? <Empty>No packed boxes yet. When the store hands over a packing slip, press “＋ Packing slip” and type it against the order.</Empty> :
       <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>Party / product</th><th className="r">Boxes ready</th><th className="r">Order value</th><th>Proforma</th><th className="r">Payment received</th><th className="r">Going today</th><th className="r">Send today</th><th className="r">Balance</th><th>Check</th><th /></tr></thead>
@@ -61,32 +61,60 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp", onMake
             <td className="r"><input className="form-inp" style={{ width: 70, textAlign: "right" }} inputMode="numeric" placeholder="0" value={qty[r.id] ?? ""} onChange={(e) => setQty((x) => ({ ...x, [r.id]: e.target.value }))} /></td>
             <td className="r">{r.balance}</td>
             <td>{r.warnings.map((w) => <span key={w.key} className="dp-w" style={{ color: WARN_COL[w.key], borderColor: WARN_COL[w.key] }}>{w.text}</span>)}</td>
-            <td className="dp-act"><button className="fx-mini" onClick={() => setSlip({ ref: r.id })}>＋ Slip</button>{!fr && <button className="fx-mini" onClick={() => onMakeBill(r)} title="Make a bill for these boxes">Make bill</button>}</td></tr>)}
+            <td className="dp-act"><button className="fx-mini" onClick={() => setSlip({ ref: r.id })}>＋ Slip</button></td></tr>)}
           {open[p.key] && <tr key={`${p.key}-send`} style={{ background: "#f0fdfa" }}><td colSpan={10} style={{ paddingLeft: 28 }}>
-            <span className="small-muted">How to send: </span><input className="form-inp" style={{ width: 220 }} list="dp-how" placeholder="Transporter, BY HAND, DELHIVERY…" value={how[p.key] ?? p.orders.find((o) => o.order.dispatch_through)?.order.dispatch_through ?? ""} onChange={(e) => setHow((x) => ({ ...x, [p.key]: e.target.value }))} />
+            <span className="small-muted">③ How to send: </span><HowPick names={names} value={how[p.key] ?? p.orders.find((o) => o.order.dispatch_through)?.order.dispatch_through ?? ""} onChange={(v) => setHow((x) => ({ ...x, [p.key]: v }))} />
             <button className="fx-mini" style={{ marginLeft: 8 }} onClick={() => fillAll(p)}>Fill all balance</button>
-            <button className="btn-primary sm" style={{ marginLeft: 8 }} disabled={busy === p.key} onClick={() => sendToday(p)}>{busy === p.key ? "Saving…" : "Send today"}</button>
+            <button className="btn-primary sm" style={{ marginLeft: 8 }} disabled={busy === p.key} onClick={() => sendToday(p)}>{busy === p.key ? "Saving…" : "③ Send today"}</button>
             <span className="small-muted" style={{ marginLeft: 8 }}>{fr ? "One bill per order: type the boxes against each order." : "One bill for this party: type the boxes against each order."}</span></td></tr>}
-        </Fragment>)}</tbody></table><datalist id="dp-how">{(names || []).map((n) => <option key={n} value={n} />)}</datalist></div>}
+        </Fragment>)}</tbody></table></div>}
     {slip && <SlipForm kind={kind} seed={slip} day={day} byName={byName} onClose={() => setSlip(null)} onSaved={() => { setSlip(null); dispatchPacked.reload(); }} />}
   </div>;
 }
 
+// "How to send": pick from the transporters list (BY HAND, DELHIVERY, ...); "Other" lets a new word be typed
+function HowPick({ names, value, onChange }) {
+  const list = names || []; const known = list.some((n) => n.toLowerCase() === String(value || "").trim().toLowerCase());
+  const [other, setOther] = useState(!!String(value || "").trim() && !known);
+  return <span><select className="form-inp" style={{ width: 230 }} value={other ? "__other" : known ? list.find((n) => n.toLowerCase() === String(value).trim().toLowerCase()) : ""} onChange={(e) => { if (e.target.value === "__other") { setOther(true); onChange(""); } else { setOther(false); onChange(e.target.value); } }}>
+      <option value="">— choose how to send —</option>{list.map((n) => <option key={n} value={n}>{n}</option>)}<option value="__other">Other (type it)</option></select>
+    {other && <input className="form-inp" style={{ width: 200, marginLeft: 6 }} placeholder="e.g. client will pick up" value={value || ""} onChange={(e) => onChange(e.target.value)} />}</span>;
+}
+
+const nrm = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toUpperCase();
 function SlipForm({ kind, seed, day, byName, onClose, onSaved }) {
-  const { tpoOrders, frOrders } = useData(); const fr = kind === "fr";
+  const { tpoOrders, frOrders, tpoParties, frPartners } = useData(); const fr = kind === "fr";
   const [f, setF] = useState({ order_id: seed.ref || "", boxes: "", packed_on: day, slip_no: "", note: "" }); const [find, setFind] = useState(""); const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
-  const orders = useMemo(() => { const t = find.trim().toLowerCase(); if (fr) return frOrders.rows.filter(frOpen).filter((o) => !t || `${o.party_name} ${o.id}`.toLowerCase().includes(t) || o.id === f.order_id).sort((a, b) => String(a.party_name).localeCompare(String(b.party_name)) || String(b.placed_on).localeCompare(String(a.placed_on))).slice(0, 80).map((o) => ({ id: o.id, label: `${o.party_name} — ${o.id}${o.proforma_no ? ` · PI ${o.proforma_no}` : ""}${o.net_payable ? ` · ₹${Number(o.net_payable).toLocaleString("en-IN")}` : ""}` })); return tpoOrders.rows.filter(orderOpen).filter((o) => !t || `${o.company_name} ${o.brand_name}`.toLowerCase().includes(t) || o.id === f.order_id).sort((a, b) => String(a.company_name).localeCompare(String(b.company_name)) || String(a.brand_name).localeCompare(String(b.brand_name))).slice(0, 80).map((o) => ({ id: o.id, label: `${o.company_name} — ${o.brand_name}${o.pack_size ? ` ${o.pack_size}` : ""}${o.order_qty ? ` · ${o.order_qty}` : ""}` })); }, [tpoOrders.rows, frOrders.rows, find, f.order_id, fr]);
+  // every open order with the party it belongs to (the key is the Party master's id / code)
+  const open = useMemo(() => fr
+    ? frOrders.rows.filter(frOpen).map((o) => ({ id: o.id, party: o.party_code || nrm(o.party_name), label: `${o.id}${o.proforma_no ? ` · PI ${o.proforma_no}` : ""}${o.net_payable ? ` · ₹${Number(o.net_payable).toLocaleString("en-IN")}` : ""}${o.placed_on ? ` · ${fmtDate(o.placed_on)}` : ""}` }))
+    : tpoOrders.rows.filter(orderOpen).map((o) => ({ id: o.id, party: o.party_id || nrm(o.company_name), label: `${o.brand_name}${o.pack_size ? ` ${o.pack_size}` : ""}${o.order_qty ? ` · ${o.order_qty}` : ""}${o.order_date ? ` · ${fmtDate(o.order_date)}` : ""}` })), [fr, frOrders.rows, tpoOrders.rows]);
+  const parties = useMemo(() => {
+    const m = new Map();
+    if (fr) frPartners.rows.filter((p) => p.is_active !== false).forEach((p) => m.set(p.code, { key: p.code, label: `${p.name}${p.city ? `, ${p.city}` : ""}` }));
+    else tpoParties.rows.filter((p) => p.is_active !== false).forEach((p) => m.set(p.id, { key: p.id, label: p.name }));
+    // a party with an open order that is not in the master yet is still offered, so a slip is never stuck
+    const src = fr ? frOrders.rows.filter(frOpen).map((o) => [o.party_code || nrm(o.party_name), o.party_name]) : tpoOrders.rows.filter(orderOpen).map((o) => [o.party_id || nrm(o.company_name), o.company_name]);
+    src.forEach(([k, l]) => { if (!m.has(k)) m.set(k, { key: k, label: `${l} (not in the master)` }); });
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [fr, frPartners.rows, tpoParties.rows, frOrders.rows, tpoOrders.rows]);
+  const [party, setParty] = useState(() => (seed.ref ? (open.find((o) => o.id === seed.ref)?.party || "") : ""));
+  const shownParties = useMemo(() => { const t = find.trim().toLowerCase(); return parties.filter((p) => !t || p.label.toLowerCase().includes(t) || p.key === party); }, [parties, find, party]);
+  const orders = open.filter((o) => o.party === party);
   const save = async () => {
+    if (!party) { toast("Choose the party first.", "err"); return; }
     if (!f.order_id) { toast("Choose the order this slip is for.", "err"); return; }
     const p = parseSlip(f); if (p.error) { toast(p.error, "err"); return; }
     setBusy(true); const r = await run(supabase.from("dispatch_packed").insert({ ...(fr ? { fr_order_id: f.order_id } : { order_id: f.order_id }), ...p.row, created_by_name: byName }), "Packing slip saved"); setBusy(false); if (r.ok) onSaved();
   };
-  return <Modal title="Packing slip" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save slip"}</button></>}>
+  return <Modal title={`Packing slip · ${fr ? "Franchisee" : "Third-party"}`} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save slip"}</button></>}>
+    <div className="small-muted" style={{ marginBottom: 8 }}>Type what the store's packing slip says. Step by step: party → order → boxes. The boxes then show as Ready for this party.</div>
     <div className="form-grid">
-      <Field label="Find the order" hint="Type part of the party or product name"><input className="form-inp" value={find} onChange={(e) => setFind(e.target.value)} placeholder="e.g. Dermaprime" /></Field>
-      <Field label="Order"><select className="form-inp" value={f.order_id} onChange={set("order_id")}><option value="">— choose —</option>{orders.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select></Field>
-      <Field label="Boxes packed (on this slip)"><input className="form-inp" inputMode="numeric" value={f.boxes} onChange={set("boxes")} placeholder="e.g. 25" /></Field>
+      <Field label={`① Party (from the ${fr ? "Franchisee" : "Third-party"} master)`} hint="Type part of the name to narrow the list"><input className="form-inp" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search the party" /></Field>
+      <Field label="Choose the party"><select className="form-inp" value={party} onChange={(e) => { setParty(e.target.value); setF((x) => ({ ...x, order_id: "" })); }}><option value="">— choose party —</option>{shownParties.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}</select></Field>
+      <Field label="② Order of this party" hint={party && orders.length === 0 ? "This party has no open order. Check the order is entered, or choose another party." : "Only orders not yet dispatched are listed"}><select className="form-inp" value={f.order_id} onChange={set("order_id")} disabled={!party}><option value="">— choose order —</option>{orders.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select></Field>
+      <Field label="③ Boxes packed (on this slip)"><input className="form-inp" inputMode="numeric" value={f.boxes} onChange={set("boxes")} placeholder="e.g. 25" /></Field>
       <Field label="Date of the slip"><input type="date" className="form-inp" value={f.packed_on} onChange={set("packed_on")} /></Field>
       <Field label="Slip no. (optional)"><input className="form-inp" value={f.slip_no} onChange={set("slip_no")} /></Field>
       <Field label="Note (optional)"><input className="form-inp" value={f.note} onChange={set("note")} placeholder="e.g. balance of the order" /></Field>
