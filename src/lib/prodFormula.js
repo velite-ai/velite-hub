@@ -16,7 +16,7 @@ export function parseRows(rows, sheetName = "") {
   let cq = head.findIndex((c) => c.includes("required") || c.includes("qty") || c.includes("quantity"));
   if (cq < 0) cq = ci + 2; if (cu < 0) cu = ci + 1;
   let name = "";
-  for (let i = h - 1; i >= 0 && !name; i--) for (const c of rows[i] || []) { const t = normName(c); if (t && !/^product name$/i.test(t) && !/^formula|^sr/i.test(t)) { name = t; break; } }
+  for (let i = h - 1; i >= 0 && !name; i--) for (const c of rows[i] || []) { const t = normName(c); if (t && !/^product name$/i.test(t) && !/^formula|^sr/i.test(t) && !/^(batch|date|version|rev|mfg|exp|code|total|qty|quantity|unit|no\b|s\.?\s?no)/i.test(t) && !/^[\d.,\s/-]+$/.test(t)) { name = t; break; } }
   if (!name && sheetName && !/^product name$/i.test(normName(sheetName)) && !/^sheet\d*$/i.test(normName(sheetName))) name = normName(sheetName);
   const lines = []; let printedTotal = null; let started = false;
   for (let i = h + 1; i < rows.length; i++) {
