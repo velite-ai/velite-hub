@@ -29,10 +29,27 @@ export const similarTo = (name, rms, same = new Map()) => {
   return { exact, close: suggest(name, visibleRms(rms, same)).filter((r) => !exact.includes(r)) };
 };
 // Close names to show as suggestions (never linked without a click).
+// Generic words that say little about which material it is.
+const STOP = new Set(["extract", "powder", "oil", "liquid", "solution", "and", "of", "the", "pure", "gel"]);
+const sig = (s) => [...words(s)].filter((w) => !STOP.has(w) && !/^\d+$/.test(w));
+const bigrams = (k) => { const o = []; for (let i = 0; i < k.length - 1; i++) o.push(k.slice(i, i + 2)); return o; };
+// Letter-by-letter similarity of two names (0 to 1): catches spelling slips and word order ("Xanthan Gum" / "Xanthane gum", "Licorice Extract" / "Extract licorice").
+export function dice(a, b) {
+  const x = bigrams(rmKey(a)), y = bigrams(rmKey(b)); if (!x.length || !y.length) return 0;
+  const m = new Map(); y.forEach((g) => m.set(g, (m.get(g) || 0) + 1)); let hit = 0;
+  x.forEach((g) => { if (m.get(g) > 0) { hit++; m.set(g, m.get(g) - 1); } });
+  return (2 * hit) / (x.length + y.length);
+}
+// A BOM item whose name has fewer than two letters (like "4" or "18") is a stray entry: it is never suggested and is listed for checking in the BOM app.
+export const isJunkRm = (r) => String(r?.name ?? "").replace(/[^A-Za-z]/g, "").length < 2;
 export function suggest(ingredient, rms, n = 4) {
-  const w = words(ingredient); if (!w.size) return [];
-  return rms.map((r) => { const rw = new Set([...words(r.name), ...words(r.inci)]); let hit = 0; w.forEach((x) => { if (rw.has(x)) hit++; });
-    const k = rmKey(ingredient), rk = rmKey(r.name); const sub = k.length > 3 && (rk.includes(k) || k.includes(rk)) ? 1 : 0;
-    return { r, s: hit / Math.max(w.size, 1) + sub }; }).filter((x) => x.s >= 0.5).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
+  const k = rmKey(ingredient); if (!k) return [];
+  const w = sig(ingredient);
+  return rms.filter((r) => !isJunkRm(r)).map((r) => {
+    const rk = rmKey(r.name);
+    let word = 0; if (w.length) { const rw = new Set([...sig(r.name), ...sig(r.inci)]); let hit = 0; w.forEach((x) => { if (rw.has(x)) hit++; }); word = hit / w.length; }
+    const contain = k.length >= 4 && rk.length >= 4 && (rk.includes(k) || k.includes(rk)) ? 1 : 0;
+    return { r, s: Math.max(word >= 0.5 ? 0.5 + word / 2 : 0, contain, dice(ingredient, r.name) >= 0.6 ? dice(ingredient, r.name) : 0) };
+  }).filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, n).map((x) => x.r);
 }
 export const rmLabel = (r) => `${r.id} · ${r.name}`;
