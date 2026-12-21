@@ -8,7 +8,12 @@ import { PI_LABEL, buildFrTicks, buildTick, byParty, frOpen, orderOpen, parseSli
 // Dispatch board, "Ready party-wise" tab: boxes packed against each third-party order (typed by Head Office from the store's slip),
 // what has gone, what is going today, and the balance. PI and payment are typed here and only warn; nothing is ever blocked.
 const inr = (v) => (v == null || v === "" || Number(v) === 0 ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`);
-const WARN_COL = { pi: "#b45309", pay: "#b91c1c", over: "#b91c1c" };
+const WARN_COL = { pi: "#b45309", inv: "#b45309", pay: "#b91c1c", over: "#b91c1c" };
+
+// a money box: saves when you leave it, only if the figure changed; a figure that is not a number is refused
+function AmountBox({ value, onSave, placeholder }) {
+  return <input className="form-inp" style={{ width: 120, textAlign: "right" }} defaultValue={value || ""} placeholder={placeholder} inputMode="decimal" onBlur={(e) => { const raw = e.target.value.trim(); const v = Number(raw.replace(/,/g, "")); if (raw !== "" && (!Number.isFinite(v) || v < 0)) { toast("Type the amount in numbers.", "err"); return; } if ((raw === "" ? 0 : v) !== (value || 0)) onSave(raw === "" ? null : v); }} />;
+}
 
 export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
   const { me, dispatchPacked, dispatchOrderInfo, dispatchEntries, dispatchEntryOrders } = useData(); const fr = kind === "fr"; const key = (r) => (fr ? { fr_order_id: r.id } : { order_id: r.id });
@@ -16,7 +21,7 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
   const byName = me?.full_name || me?.name || null;
   const shown = useMemo(() => { const t = q.trim().toLowerCase(); return t ? rows.filter((r) => `${r.party} ${r.product}`.toLowerCase().includes(t)) : rows; }, [rows, q]);
   const parties = useMemo(() => byParty(shown), [shown]);
-  const saveInfo = async (r, change) => { const res = await run(supabase.from("dispatch_order_info").upsert({ ...key(r), pi_state: r.pi, received: r.received || null, ...change, updated_by_name: byName, updated_at: new Date().toISOString() }, { onConflict: fr ? "fr_order_id" : "order_id" })); if (res.ok) dispatchOrderInfo.reload(); };
+  const saveInfo = async (r, change) => { const res = await run(supabase.from("dispatch_order_info").upsert({ ...key(r), pi_state: r.pi, received: r.received || null, invoice_value: r.value || null, ...change, updated_by_name: byName, updated_at: new Date().toISOString() }, { onConflict: fr ? "fr_order_id" : "order_id" })); if (res.ok) dispatchOrderInfo.reload(); };
   const sendToday = async (p) => {
     if (fr) {
       const t = buildFrTicks({ orders: p.orders, qty, how: how[p.key] ?? "", names, day, by: byName, openBills: dispatchEntries.rows.filter((e) => !e.cancelled_at && !e.dispatched_on) });
@@ -42,21 +47,22 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
   const cancelSlip = async (s) => { const why = window.prompt("Why is this packing slip being cancelled? (for example: typed against the wrong order)"); if (!why || !why.trim()) return; const res = await run(supabase.from("dispatch_packed").update({ cancelled_at: new Date().toISOString(), cancel_reason: why.trim() }).eq("id", s.id), "Packing slip cancelled"); if (res.ok) dispatchPacked.reload(); };
   return <div className="fx-card">
     <div className="fx-card-h"><h3>① Ready &amp; plan — {fr ? "Franchisee (B)" : "Third-party (A)"}</h3><span className="fx-sp" /><button className="btn-primary sm" onClick={() => setSlip({})}>＋ Packing slip</button></div>
-    <div className="small-muted" style={{ margin: "0 0 8px" }}>Boxes appear here when a packing slip is typed against {fr ? "a franchisee order (the list comes from the console; orders it shows as dispatched are left out)" : "an order"}. Ready = packed − dispatched. Proforma and payment only show warnings; you decide what goes.</div>
+    <div className="small-muted" style={{ margin: "0 0 8px" }}>Boxes appear here when a packing slip is typed against {fr ? "a franchisee order (the list comes from the console; orders it shows as dispatched are left out)" : "an order"}. Ready = packed − dispatched. Type the actual <b>invoice value</b> and the payment received; the app shows what is still pending. Warnings never block: you decide what goes.</div>
     {parties.length === 0 ? <Empty>No packed boxes yet. When the store hands over a packing slip, press “＋ Packing slip” and type it against the order.</Empty> :
-      <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>Party / product</th><th className="r">Boxes ready</th><th className="r">Order value</th><th>Proforma</th><th className="r">Payment received</th><th className="r">Going today</th><th className="r">Send today</th><th className="r">Balance</th><th>Check</th><th /></tr></thead>
+      <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>Party / product</th><th className="r">Boxes ready</th><th className="r">Invoice value</th><th>Proforma</th><th className="r">Payment received</th><th className="r">Payment pending</th><th className="r">Going today</th><th className="r">Send today</th><th className="r">Balance</th><th>Check</th><th /></tr></thead>
         <tbody>{parties.map((p) => <Fragment key={p.key}>
           <tr className="dp-party" onClick={() => setOpen((x) => ({ ...x, [p.key]: !x[p.key] }))} style={{ cursor: "pointer", background: "#f8fafc" }}>
             <td><b>{open[p.key] ? "▾" : "▸"} {p.party}</b> <span className="small-muted">{p.orders.length} order{p.orders.length === 1 ? "" : "s"}</span></td>
-            <td className="r"><b>{p.ready}</b></td><td className="r">{inr(p.value)}</td><td /><td className="r">{inr(p.received)}</td><td className="r">{p.toGo || "—"}</td><td />
+            <td className="r"><b>{p.ready}</b></td><td className="r">{inr(p.value)}</td><td /><td className="r">{inr(p.received)}</td><td className="r">{inr(p.pending)}</td><td className="r">{p.toGo || "—"}</td><td />
             <td className="r"><b>{p.balance}</b></td>
             <td>{p.warnings > 0 && <span className="dp-w" style={{ color: "#b45309", borderColor: "#b45309" }}>{p.warnings} to check</span>}</td><td /></tr>
           {open[p.key] && p.orders.map((r) => <tr key={r.id}>
             <td style={{ paddingLeft: 28 }}>{r.product || "—"}<div className="small-muted">packed {r.packed}{r.orderBoxes ? ` of ${r.orderBoxes} boxes` : ""}{r.sentBefore ? ` · sent earlier ${r.sentBefore}` : ""}</div>
               {r.slips.map((s) => <div key={s.id} className="small-muted">▫ {fmtDate(s.packed_on)} · {s.boxes} box{s.boxes === 1 ? "" : "es"}{s.slip_no ? ` · slip ${s.slip_no}` : ""}{s.note ? ` · ${s.note}` : ""} <button className="fx-mini" style={{ marginLeft: 6 }} onClick={() => cancelSlip(s)}>Cancel</button></div>)}</td>
-            <td className="r">{r.ready}</td><td className="r">{inr(r.value)}</td>
+            <td className="r">{r.ready}</td><td className="r"><AmountBox value={r.value} placeholder="type invoice value" onSave={(v) => saveInfo(r, { invoice_value: v })} />{r.ordered > 0 && <div className="small-muted" title="The value on the order. Production never matches it exactly, so type the invoice value.">ordered {inr(r.ordered)}</div>}</td>
             <td><select className="inp inp-filter" value={r.pi} onChange={(e) => saveInfo(r, { pi_state: e.target.value })}>{Object.entries(PI_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
-            <td className="r"><input className="form-inp" style={{ width: 110, textAlign: "right" }} defaultValue={r.received || ""} placeholder="0" inputMode="decimal" onBlur={(e) => { const v = Number(String(e.target.value).replace(/,/g, "")); if (e.target.value.trim() !== "" && !Number.isFinite(v)) { toast("Type the amount in numbers.", "err"); return; } if ((v || 0) !== (r.received || 0)) saveInfo(r, { received: v || null }); }} /></td>
+            <td className="r"><AmountBox value={r.received} placeholder="0" onSave={(v) => saveInfo(r, { received: v })} /></td>
+            <td className="r">{r.value > 0 ? inr(Math.max(0, r.value - r.received)) : <span className="small-muted">—</span>}</td>
             <td className="r">{r.toGo || "—"}</td>
             <td className="r"><input className="form-inp" style={{ width: 70, textAlign: "right" }} inputMode="numeric" placeholder="0" value={qty[r.id] ?? ""} onChange={(e) => setQty((x) => ({ ...x, [r.id]: e.target.value }))} /></td>
             <td className="r">{r.balance}</td>
