@@ -5,7 +5,7 @@ import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
 import { downloadCsv } from "../lib/csv";
-import { autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
+import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
 // Formulas are kept per 100 kg. Only owners see the formula list; the chemist sees only what is planned for today, while access is on.
@@ -285,7 +285,7 @@ function Upload({ onClose }) {
             <button className="fx-mini" onClick={() => setItems((a) => a.filter((_, j) => j !== i))}>Remove</button>
           </div>
           {x.check.blockers.map((m, k) => <div key={k} style={{ color: "crimson" }}>✖ {m}</div>)}
-          {bom && <LinkTable item={x} bom={bom} same={same} onLink={(j, rm) => setLink(i, j, rm)} onAdded={(rm, j) => added(rm, i, j)} />}
+          {bom && <LinkTable item={x} bom={bom} same={same} onMarkSame={async (keep, other, j) => { const r = await run(supabase.rpc("prod_rm_mark_same", { p_keep: keep, p_other: other }), "Marked as the same material"); if (!r.ok) return; const d = await reloadBom(); if (d) { afterMerge(d); setLink(i, j, keep); } }} onLink={(j, rm) => setLink(i, j, rm)} onAdded={(rm, j) => added(rm, i, j)} />}
           {x.check.warnings.map((m, k) => <div key={k} style={{ color: "#b45309" }}>⚠ {m}</div>)}
           {x.check.infos.map((m, k) => <div key={k} className="small-muted">ℹ {m}</div>)}
           {!x.check.blockers.length && x.check.warnings.length > 0 && <label><input type="checkbox" checked={x.ok} onChange={(e) => upd(i, { ok: e.target.checked })} /> I have checked these and the formula is correct</label>}
@@ -295,7 +295,7 @@ function Upload({ onClose }) {
 }
 
 // Each ingredient with the BOM raw material it is linked to; unlinked ones get a search box, close-name suggestions and "Add to BOM".
-function LinkTable({ item, bom, same, onLink, onAdded }) {
+function LinkTable({ item, bom, same, onLink, onAdded, onMarkSame }) {
   const vis = useMemo(() => visibleRms(bom.rms, same), [bom, same]);
   const byLabel = useMemo(() => new Map(vis.map((r) => [rmLabel(r), r.id])), [vis]);
   const name = (id) => bom.rms.find((r) => r.id === id)?.name || id;
@@ -308,6 +308,9 @@ function LinkTable({ item, bom, same, onLink, onAdded }) {
         {l.rm_id ? <span><span style={{ color: "#166534" }}>✓ {l.rm_id} · {name(l.rm_id)}</span> <button type="button" className="fx-mini" onClick={() => onLink(j, null)}>Change</button></span>
           : adding === j ? <AddRm start={l.ingredient} bom={bom} same={same} onCancel={() => setAdding(null)} onLinkExisting={(id) => { setAdding(null); onLink(j, id); }} onAdded={(rm) => { setAdding(null); onAdded(rm, j); }} />
           : <div><input list="prod-rms" style={{ minWidth: 240 }} placeholder="Search the BOM list…" onChange={(e) => { const id = byLabel.get(e.target.value); if (id) onLink(j, id); }} />
+            {(() => { const twins = vis.filter((r) => rmKey(r.name) === rmKey(l.ingredient)); return twins.length > 1 ? <div style={{ margin: "4px 0", padding: 6, background: "#fffbeb", border: "1px solid #fde68a", borderRadius: 6 }}>
+              <b>{twins.map((r) => r.id).join(" and ")} look like the same material.</b> Mark them as one and link this ingredient:
+              <div>{twins.map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginRight: 4 }} onClick={() => twins.filter((o) => o.id !== r.id).reduce((p, o) => p.then(() => onMarkSame(r.id, o.id, j)), Promise.resolve())}>Keep {rmLabel(r)}</button>)}</div></div> : null; })()}
             <div>{suggest(l.ingredient, vis).map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginRight: 4 }} onClick={() => onLink(j, r.id)}>{rmLabel(r)}</button>)}
               <button type="button" className="fx-mini" style={{ color: "#0f766e" }} onClick={() => setAdding(j)}>＋ Add “{l.ingredient}” to the BOM list</button></div></div>}
       </td></tr>)}</tbody></table>
@@ -320,6 +323,7 @@ function AddRm({ start, bom, same, onCancel, onLinkExisting, onAdded }) {
   const [f, setF] = useState({ name: normName(start), inci: "", fn: "", phase: "W", rate: "" }); const [none, setNone] = useState(false); const [busy, setBusy] = useState(false);
   const sim = useMemo(() => similarTo(f.name, bom.rms, same), [f.name, bom, same]);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const why = normName(f.name).length < 2 ? "Type a name." : sim.exact.length > 0 ? "This name is already in the BOM list: use the existing item above." : sim.close.length > 0 && !none ? "Tick “None of these is the same material” to continue." : "";
   const go = async () => {
     setBusy(true);
     const { data, error } = await supabase.functions.invoke("bom-add-rm", { body: { name: f.name, inci: f.inci, fn: f.fn, phase: f.phase, rate: f.rate === "" ? 0 : Number(f.rate) } });
@@ -342,7 +346,8 @@ function AddRm({ start, bom, same, onCancel, onLinkExisting, onAdded }) {
     {sim.exact.length === 0 && sim.close.length > 0 && <div style={{ marginTop: 6 }}>Similar names: {sim.close.map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginRight: 4 }} onClick={() => onLinkExisting(r.id)}>Use {rmLabel(r)}</button>)}
       <label style={{ display: "block", marginTop: 4 }}><input type="checkbox" checked={none} onChange={(e) => setNone(e.target.checked)} /> None of these is the same material</label></div>}
     <div style={{ marginTop: 6, display: "flex", gap: 6 }}>
-      <button type="button" className="btn-primary sm" disabled={busy || normName(f.name).length < 2 || sim.exact.length > 0 || (sim.close.length > 0 && !none)} onClick={go}>{busy ? "Adding…" : "Add to BOM and link"}</button>
+      <button type="button" className="btn-primary sm" disabled={!!why || busy} title={why || ""} onClick={go}>{busy ? "Adding…" : "Add to BOM and link"}</button>
+      {why && <span style={{ color: "#b45309", alignSelf: "center" }}>{why}</span>}
       <button type="button" className="btn-ghost sm" onClick={onCancel}>Cancel</button></div>
   </div>);
 }
