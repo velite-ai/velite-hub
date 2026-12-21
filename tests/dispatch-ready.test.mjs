@@ -39,9 +39,10 @@ test("old bills (before the go-live) and cancelled bills are ignored", () => {
 });
 test("warnings only: PI and payment", () => {
   assert.deepEqual(orderWarnings({ pi: "shared", value: 1000, received: 1000, balance: 3 }), []);
+  assert.deepEqual(orderWarnings({ pi: "shared", value: 0, received: 500, balance: 3 }).map((w) => w.key), ["inv"]);   // no invoice value typed yet
   assert.deepEqual(orderWarnings({ pi: "none", value: 1000, received: 0, balance: 3 }).map((w) => w.key), ["pi", "pay"]);
   assert.equal(orderWarnings({ pi: "shared", value: 1000, received: 400, balance: 3 })[0].text, "Part payment received");
-  assert.equal(orderWarnings({ pi: "shared", value: 0, received: 0, balance: 3 }).length, 0);
+  assert.equal(orderWarnings({ pi: "shared", value: 1, received: 1, balance: 3 }).length, 0);
   assert.equal(orderWarnings({ pi: "shared", value: 10, received: 10, balance: -2 })[0].key, "over");
 });
 test("party rows add their orders up, parties with balance first", () => {
@@ -89,8 +90,9 @@ test("franchisee ready rows: packed - sent, console-dispatched orders drop out",
 test("franchisee: PI and payment typed here win over the console's", () => {
   const packed = [{ fr_order_id: "a", boxes: 3, packed_on: "2026-12-20" }];
   const r = frReadyRows({ frOrders: [fo("a", { payment_amount: 50000 })], packed, entries: [], info: [{ fr_order_id: "a", pi_state: "none", received: 100 }], day: "2026-12-23" })[0];
-  assert.equal(r.pi, "none"); assert.equal(r.received, 100); assert.deepEqual(r.warnings.map((w) => w.key), ["pi", "pay"]);
-  assert.equal(frReadyRows({ frOrders: [fo("a", { payment_amount: 50000 })], packed, entries: [], info: [], day: "2026-12-23" })[0].warnings.length, 0);
+  assert.equal(r.pi, "none"); assert.equal(r.received, 100);
+  const r2 = frReadyRows({ frOrders: [fo("a", { payment_amount: 50000 })], packed, entries: [], info: [{ fr_order_id: "a", invoice_value: 48000 }], day: "2026-12-23" })[0];
+  assert.equal(r2.received, 50000); assert.equal(r2.value, 48000); assert.equal(r2.ordered, 50000); assert.equal(r2.warnings.length, 0);
 });
 test("franchisee tick: one bill per order; a second open bill is refused", () => {
   const rows = frReadyRows({ frOrders: [fo("a"), fo("b")], packed: [{ fr_order_id: "a", boxes: 5, packed_on: "2026-12-20" }, { fr_order_id: "b", boxes: 3, packed_on: "2026-12-20" }], entries: [], info: [], day: "2026-12-23" });
@@ -104,11 +106,19 @@ import { balanceRows, waitLevel, daysBetween, reasonsOf } from "../src/lib/dispa
 test("waiting levels", () => { assert.equal(daysBetween("2026-12-20", "2026-12-23"), 3); assert.equal(daysBetween("2026-12-25", "2026-12-23"), 0); assert.deepEqual([2, 3, 6, 7].map(waitLevel), ["ok", "amber", "amber", "red"]); });
 test("balance rows: reasons in words, oldest first, only balance above 0", () => {
   const rows = readyRows({ ...base, orders: [o("a", "ACME", { total_boxes: 20 }), o("b", "ZED"), o("c", "OLD")], packed: [{ order_id: "a", boxes: 10, packed_on: "2026-12-19" }, { order_id: "b", boxes: 4, packed_on: "2026-12-22" }, { order_id: "c", boxes: 1, packed_on: "2026-12-10" }],
-    entries: [{ id: "e", source: "tp", created_at: "2026-12-22T05:00:00Z", dispatched_on: "2026-12-22" }], lines: [{ entry_id: "e", order_id: "c", cases: 1 }], info: [{ order_id: "b", pi_state: "shared", received: 100000 }] });
+    entries: [{ id: "e", source: "tp", created_at: "2026-12-22T05:00:00Z", dispatched_on: "2026-12-22" }], lines: [{ entry_id: "e", order_id: "c", cases: 1 }], info: [{ order_id: "b", pi_state: "shared", received: 100000, invoice_value: 90000 }] });
   const b = balanceRows(rows, "2026-12-23");
   assert.deepEqual(b.map((x) => x.party), ["ACME", "ZED"]);           // OLD is fully sent
   assert.equal(b[0].days, 4); assert.equal(b[0].level, "amber"); assert.equal(b[0].boxes, 10);
-  assert.ok(b[0].reasons.includes("Payment not received")); assert.ok(b[0].reasons.some((x) => x.startsWith("Rest of the order not packed yet (10 of 20")));
+  assert.ok(b[0].reasons.includes("Invoice value not entered")); assert.ok(b[0].reasons.some((x) => x.startsWith("Rest of the order not packed yet (10 of 20")));
   assert.deepEqual(b[1].reasons, []); assert.equal(b[1].level, "ok");
   assert.equal(reasonsOf({ warnings: [], orderBoxes: null, packed: 3 }).length, 0);
+});
+
+test("invoice value is typed, not the order value; a bill carries it only when the whole balance goes", () => {
+  const r1 = { id: "a", product: "P", party: "ACME", partyId: "p", balance: 10, pi: "shared", value: 90000, received: 90000, order: { brand_name: "B" } };
+  const full = buildTick({ party: "ACME", orders: [r1], qty: { a: "10" }, how: "", names: [], day: "d" });
+  assert.equal(full.row.amount, 90000); assert.equal(full.row.received, 90000);
+  const part = buildTick({ party: "ACME", orders: [r1], qty: { a: "4" }, how: "", names: [], day: "d" });
+  assert.equal(part.row.amount, null); assert.equal(part.row.received, null);
 });
