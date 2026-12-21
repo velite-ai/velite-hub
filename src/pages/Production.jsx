@@ -338,9 +338,6 @@ function Formulas() {
       {list === null ? <Empty>Loading…</Empty> : shown.length === 0 ? <Empty>No formulas yet.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Product</th><th>Type</th><th>Version</th><th>Ingredients</th><th>Total / 100 kg</th><th>Updated</th><th></th></tr></thead>
           <tbody>{shown.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.kind === "third_party" ? "Third-party · " + x.party_name : "Velite"}</td><td>v{x.version}</td><td>{x.ingredients}</td><td>{x.total}</td><td>{new Date(x.updated).toLocaleDateString()}</td><td><button className="fx-mini" onClick={() => open(x)}>View</button> <button className="fx-mini" onClick={() => setRen(x)}>Rename</button></td></tr>)}</tbody></table></div>}
-      {edit && <EditLinks f={edit} onClose={(done) => { setEdit(null); if (done) { setView(null); load(); } }} />}
-      {ph && <PhaseEditor f={ph} onClose={() => setPh(null)} />}
-      {sop && <SopEditor f={sop} onClose={() => setSop(null)} />}
       {ren && <RenameFormula f={ren} onClose={(done) => { setRen(null); if (done) load(); }} />}
       {add && <Upload onClose={() => { setAdd(false); load(); }} />}
       {view && <Modal title={`${view.name} — v${view.version}`} onClose={() => setView(null)}>
@@ -349,6 +346,9 @@ function Formulas() {
         <div style={{ margin: "8px 0" }}><button className="btn-ghost" onClick={() => setEdit(view)}>✎ Edit BOM links</button> <button className="btn-ghost" onClick={() => setPh(view)}>🧪 Phases</button> <button className="btn-ghost" onClick={() => setSop(view)}>📋 SOP</button> <span className="small-muted">Changing a link saves a new version; quantities stay as they are. Phases do not change the formula.</span></div>
         <p className="small-muted">Versions: {view.versions.map((v) => `v${v.version} (${new Date(v.at).toLocaleDateString()}, ${v.by})`).join(" · ")}</p>
       </Modal>}
+      {edit && <EditLinks f={edit} onClose={(done) => { setEdit(null); if (done) { setView(null); load(); } }} />}
+      {ph && <PhaseEditor f={ph} onClose={() => setPh(null)} />}
+      {sop && <SopEditor f={sop} onClose={() => setSop(null)} />}
     </div>
   );
 }
