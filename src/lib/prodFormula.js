@@ -34,7 +34,7 @@ export function parseText(text, sheetName = "") {
 }
 
 // Returns { blockers:[], warnings:[], infos:[], lines (units converted), total }
-export function checkFormula({ name, lines, printedTotal }) {
+export function checkFormula({ name, lines, printedTotal }, { requireLinks = false } = {}) {
   const blockers = [], warnings = [], infos = [];
   if (low(name).length < 2) blockers.push("The product name is missing");
   if (!lines || lines.length === 0) blockers.push("No ingredients found");
@@ -46,9 +46,10 @@ export function checkFormula({ name, lines, printedTotal }) {
     if (u === "G" || u === "GM" || u === "GMS" || u === "GRAM") { q = q / 1000; u = "KG"; warnings.push(`${l.ingredient}: grams changed to KG`); }
     else if (u !== "KG" && u !== "KGS") blockers.push(`Row ${i + 1} (${l.ingredient}): unit “${l.unit}” is not KG`);
     const k = low(l.ingredient); if (seen.has(k)) warnings.push(`${l.ingredient} appears twice (rows ${seen.get(k)} and ${i + 1})`); else seen.set(k, i + 1);
-    out.push({ sr: i + 1, ingredient: normName(l.ingredient), unit: "KG", qty: Math.round(q * 10000) / 10000 }); total += q;
+    out.push({ sr: i + 1, ingredient: normName(l.ingredient), unit: "KG", qty: Math.round(q * 10000) / 10000, rm_id: l.rm_id || null }); total += q;
   });
   total = Math.round(total * 10000) / 10000;
+  if (requireLinks) { const un = out.filter((l) => !l.rm_id).length; if (un) blockers.push(`${un} ingredient${un === 1 ? " is" : "s are"} not linked to a raw material of the BOM app (choose one below)`); }
   if (lines && lines.length) {
     if (total < 100) warnings.push(`Total is ${total} kg, below 100 kg: check for a missing ingredient`);
     else if (total > 110) warnings.push(`Total is ${total} kg, much above 100 kg: check the quantities`);
