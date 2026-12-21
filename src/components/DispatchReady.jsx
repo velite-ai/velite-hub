@@ -90,7 +90,7 @@ function HowPick({ names, value, onChange }) {
 const nrm = (v) => String(v ?? "").trim().replace(/\s+/g, " ").toUpperCase();
 function SlipForm({ kind, seed, day, byName, onClose, onSaved }) {
   const { tpoOrders, frOrders, tpoParties, frPartners } = useData(); const fr = kind === "fr";
-  const [f, setF] = useState({ order_id: seed.ref || "", boxes: "", packed_on: day, slip_no: "", note: "" }); const [find, setFind] = useState(""); const [busy, setBusy] = useState(false);
+  const [f, setF] = useState({ order_id: seed.ref || "", boxes: "", packed_on: day, slip_no: "", note: "" }); const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   // every open order with the party it belongs to (the key is the Party master's id / code)
   const open = useMemo(() => fr
@@ -103,10 +103,12 @@ function SlipForm({ kind, seed, day, byName, onClose, onSaved }) {
     // a party with an open order that is not in the master yet is still offered, so a slip is never stuck
     const src = fr ? frOrders.rows.filter(frOpen).map((o) => [o.party_code || nrm(o.party_name), o.party_name]) : tpoOrders.rows.filter(orderOpen).map((o) => [o.party_id || nrm(o.company_name), o.company_name]);
     src.forEach(([k, l]) => { if (!m.has(k)) m.set(k, { key: k, label: `${l} (not in the master)` }); });
-    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label));
+    const seen = new Map(); // two parties with the same name get a number, so each line in the list is different
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label)).map((p) => { const k = p.label.toLowerCase(); const c = (seen.get(k) || 0) + 1; seen.set(k, c); return c > 1 ? { ...p, label: `${p.label} (${c})` } : p; });
   }, [fr, frPartners.rows, tpoParties.rows, frOrders.rows, tpoOrders.rows]);
   const [party, setParty] = useState(() => (seed.ref ? (open.find((o) => o.id === seed.ref)?.party || "") : ""));
-  const shownParties = useMemo(() => { const t = find.trim().toLowerCase(); return parties.filter((p) => !t || p.label.toLowerCase().includes(t) || p.key === party); }, [parties, find, party]);
+  const [partyText, setPartyText] = useState(() => parties.find((p) => p.key === (seed.ref ? (open.find((o) => o.id === seed.ref)?.party || "") : ""))?.label || "");
+  const pickParty = (text) => { setPartyText(text); const hit = parties.find((p) => p.label.toLowerCase() === text.trim().toLowerCase()); setParty(hit ? hit.key : ""); setF((x) => ({ ...x, order_id: "" })); };
   const orders = open.filter((o) => o.party === party);
   const save = async () => {
     if (!party) { toast("Choose the party first.", "err"); return; }
@@ -117,8 +119,7 @@ function SlipForm({ kind, seed, day, byName, onClose, onSaved }) {
   return <Modal title={`Packing slip · ${fr ? "Franchisee" : "Third-party"}`} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save slip"}</button></>}>
     <div className="small-muted" style={{ marginBottom: 8 }}>Type what the store's packing slip says. Step by step: party → order → boxes. The boxes then show as Ready for this party.</div>
     <div className="form-grid">
-      <Field label={`① Party (from the ${fr ? "Franchisee" : "Third-party"} master)`} hint="Type part of the name to narrow the list"><input className="form-inp" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search the party" /></Field>
-      <Field label="Choose the party"><select className="form-inp" value={party} onChange={(e) => { setParty(e.target.value); setF((x) => ({ ...x, order_id: "" })); }}><option value="">— choose party —</option>{shownParties.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}</select></Field>
+      <Field label={`① Party (from the ${fr ? "Franchisee" : "Third-party"} master)`} hint={partyText && !party ? "Not in the list yet: keep typing, then choose the name from the list" : "Click the box, type part of the name, and choose from the list"}><input className="form-inp" list="slip-parties" value={partyText} onChange={(e) => pickParty(e.target.value)} placeholder="Type or choose the party" autoComplete="off" /><datalist id="slip-parties">{parties.map((p) => <option key={p.key} value={p.label} />)}</datalist></Field>
       <Field label="② Order of this party" hint={party && orders.length === 0 ? "This party has no open order. Check the order is entered, or choose another party." : "Only orders not yet dispatched are listed"}><select className="form-inp" value={f.order_id} onChange={set("order_id")} disabled={!party}><option value="">— choose order —</option>{orders.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</select></Field>
       <Field label="③ Boxes packed (on this slip)"><input className="form-inp" inputMode="numeric" value={f.boxes} onChange={set("boxes")} placeholder="e.g. 25" /></Field>
       <Field label="Date of the slip"><input type="date" className="form-inp" value={f.packed_on} onChange={set("packed_on")} /></Field>
