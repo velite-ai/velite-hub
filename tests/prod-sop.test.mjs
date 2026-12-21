@@ -35,5 +35,5 @@ test("printable SOP: phases, highlighted gaps, escaping, approval lines", () => 
   assert.ok(html.includes("&lt;b&gt;x&lt;/b&gt;") && !html.includes("<b>x</b>") && html.includes("Serum &lt;i&gt;"));
   assert.ok(html.includes("1 gap(s)") && html.includes("Approved by (name / signature)"));
   assert.ok(sopHtml([{ text: "a" }], [], { status: "unsaved" }).includes("not saved yet"));
-  assert.ok(sopHtml([{ text: "a" }], [], { status: "approved", approvedBy: "S" }).includes("Approved — "));
+  assert.ok(sopHtml([{ text: "a" }], [], { status: "approved", approvedBy: "S" }).includes("Approved by S"));
 });
