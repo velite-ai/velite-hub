@@ -4,6 +4,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
+import { autoLink, suggest, rmLabel } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
 // Formulas are kept per 100 kg. Only owners see the formula list; the chemist sees only what is planned for today, while access is on.
@@ -193,7 +194,7 @@ function Formulas() {
           <tbody>{shown.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.kind === "third_party" ? "Third-party · " + x.party_name : "Velite"}</td><td>v{x.version}</td><td>{x.ingredients}</td><td>{x.total}</td><td>{new Date(x.updated).toLocaleDateString()}</td><td><button className="fx-mini" onClick={() => open(x)}>View</button></td></tr>)}</tbody></table></div>}
       {add && <Upload onClose={() => { setAdd(false); load(); }} />}
       {view && <Modal title={`${view.name} — v${view.version}`} onClose={() => setView(null)}>
-        <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>kg per 100 kg</th></tr></thead><tbody>{view.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.qty}</td></tr>)}<tr><td></td><td><b>Total</b></td><td><b>{view.total}</b></td></tr></tbody></table></div>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM raw material</th><th>kg per 100 kg</th></tr></thead><tbody>{view.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.rm_id ? `${l.rm_id} · ${l.rm_name}` : "—"}</td><td>{l.qty}</td></tr>)}<tr><td></td><td><b>Total</b></td><td></td><td><b>{view.total}</b></td></tr></tbody></table></div>
         <p className="small-muted">Versions: {view.versions.map((v) => `v${v.version} (${new Date(v.at).toLocaleDateString()}, ${v.by})`).join(" · ")}</p>
       </Modal>}
     </div>
@@ -204,8 +205,12 @@ function Formulas() {
 function Upload({ onClose }) {
   const [kind, setKind] = useState("velite"); const [party, setParty] = useState(""); const [parties, setParties] = useState([]);
   const [items, setItems] = useState([]); const [text, setText] = useState(""); const [busy, setBusy] = useState(false); const [res, setRes] = useState({});
+  const [bom, setBom] = useState(null); // { rms, aliases, synced }
+  useEffect(() => { supabase.rpc("prod_rm_list").then(({ data, error }) => { if (error) toast(error.message, "err"); else setBom(data); }); }, []);
+  const linkAll = (p) => ({ ...p, lines: p.lines.map((l) => ({ ...l, rm_id: l.rm_id || autoLink(l.ingredient, bom.rms, bom.aliases).rm_id })) });
   useEffect(() => { supabase.rpc("zq_parties").then(({ data }) => setParties((data || []).map((p) => p.name || p.display_name).filter(Boolean))); }, []);
-  const addItems = (arr) => setItems((cur) => [...cur, ...arr.map((p) => ({ ...p, check: checkFormula(p), ok: false }))]);
+  const addItems = (arr) => { if (!bom) { toast("The BOM raw materials list is still loading. Try again in a moment.", "err"); return; } setItems((cur) => [...cur, ...arr.map(linkAll).map((p) => ({ ...p, check: checkFormula(p, { requireLinks: true }), ok: false }))]); };
+  const setLink = (i, j, rm) => setItems((a) => a.map((x, k) => { if (k !== i) return x; const lines = x.lines.map((l, m) => (m === j ? { ...l, rm_id: rm } : l)); return { ...x, lines, check: checkFormula({ ...x, lines }, { requireLinks: true }) }; }));
   const fromText = () => { const p = parseText(text); if (!p.lines.length) { toast(p.notes[0] || "Nothing found. Paste the rows including the heading", "err"); return; } addItems([p]); setText(""); };
   const fromFile = async (file) => {
     if (!file) return; const ext = file.name.split(".").pop().toLowerCase();
@@ -214,7 +219,7 @@ function Upload({ onClose }) {
     const found = wb.SheetNames.map((n) => parseRows(XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: "", raw: true }), n)).filter((p) => p.lines.length);
     if (!found.length) toast("No sheet with an Ingredient column was found", "err"); else addItems(found);
   };
-  const upd = (i, patch) => setItems((a) => a.map((x, j) => (j === i ? { ...x, ...patch, check: patch.name !== undefined ? checkFormula({ ...x, ...patch }) : x.check } : x)));
+  const upd = (i, patch) => setItems((a) => a.map((x, j) => (j === i ? { ...x, ...patch, check: patch.name !== undefined ? checkFormula({ ...x, ...patch }, { requireLinks: true }) : x.check } : x)));
   const save = async () => {
     if (kind === "third_party" && !normName(party)) { toast("Type the party name for third-party formulas", "err"); return; }
     setBusy(true); const out = {};
@@ -229,6 +234,7 @@ function Upload({ onClose }) {
         <label><input type="radio" checked={kind === "third_party"} onChange={() => setKind("third_party")} /> Third-party products</label>
         {kind === "third_party" && <><input list="prod-parties" placeholder="Party name" value={party} onChange={(e) => setParty(e.target.value)} /><datalist id="prod-parties">{parties.map((p) => <option key={p} value={p} />)}</datalist></>}
       </div>
+      {bom && <div className="small-muted" style={{ margin: "8px 0" }}>Every ingredient must be linked to a raw material of the BOM app ({bom.rms.length} items, list updated {bom.synced ? new Date(bom.synced).toLocaleString() : "never"}). Same names are linked by themselves; close names are only suggested. A material that is not in the list has to be added in the BOM app first.</div>}
       <Field label="One formula: paste from Excel (include the Ingredient heading row)"><textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Face Gel\nSr No\tIngredient\tUnit\tRequired\n1\tWater\tKG\t60"} style={{ width: "100%" }} /></Field>
       <button className="btn-ghost" disabled={!text.trim()} onClick={fromText}>Read pasted formula</button>
       <Field label="Many formulas: Excel / CSV file (one sheet per product)"><input type="file" accept=".xlsx,.xls,.csv,.txt" multiple onChange={async (e) => { for (const f of e.target.files) await fromFile(f); e.target.value = ""; }} /></Field>
@@ -241,12 +247,31 @@ function Upload({ onClose }) {
             <button className="fx-mini" onClick={() => setItems((a) => a.filter((_, j) => j !== i))}>Remove</button>
           </div>
           {x.check.blockers.map((m, k) => <div key={k} style={{ color: "crimson" }}>✖ {m}</div>)}
+          {bom && <LinkTable item={x} bom={bom} onLink={(j, rm) => setLink(i, j, rm)} />}
           {x.check.warnings.map((m, k) => <div key={k} style={{ color: "#b45309" }}>⚠ {m}</div>)}
           {x.check.infos.map((m, k) => <div key={k} className="small-muted">ℹ {m}</div>)}
           {!x.check.blockers.length && x.check.warnings.length > 0 && <label><input type="checkbox" checked={x.ok} onChange={(e) => upd(i, { ok: e.target.checked })} /> I have checked these and the formula is correct</label>}
         </div>))}
     </Modal>
   );
+}
+
+// Each ingredient with the BOM raw material it is linked to; unlinked ones get a search box and close-name suggestions.
+function LinkTable({ item, bom, onLink }) {
+  const byLabel = useMemo(() => new Map(bom.rms.map((r) => [rmLabel(r), r.id])), [bom]);
+  const name = (id) => bom.rms.find((r) => r.id === id)?.name || id;
+  const un = item.lines.map((l, j) => [l, j]).filter(([l]) => !l.rm_id);
+  const [open, setOpen] = useState(false);
+  return (<div style={{ margin: "6px 0" }}>
+    <button type="button" className="fx-mini" onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Show"} BOM links ({item.lines.length - un.length} of {item.lines.length} linked)</button>
+    {(open || un.length > 0) && <div className="table-wrap" style={{ marginTop: 6 }}><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>kg</th><th>BOM raw material</th></tr></thead><tbody>
+      {(open ? item.lines.map((l, j) => [l, j]) : un).map(([l, j]) => <tr key={j}><td>{j + 1}</td><td>{l.ingredient}</td><td>{l.qty}</td><td>
+        {l.rm_id ? <span><span style={{ color: "#166534" }}>✓ {l.rm_id} · {name(l.rm_id)}</span> <button type="button" className="fx-mini" onClick={() => onLink(j, null)}>Change</button></span>
+          : <div><input list="prod-rms" style={{ minWidth: 240 }} placeholder="Search the BOM list…" onChange={(e) => { const id = byLabel.get(e.target.value); if (id) onLink(j, id); }} />
+            <div>{suggest(l.ingredient, bom.rms).map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginRight: 4 }} onClick={() => onLink(j, r.id)}>{rmLabel(r)}</button>)}</div></div>}
+      </td></tr>)}</tbody></table>
+      <datalist id="prod-rms">{bom.rms.map((r) => <option key={r.id} value={rmLabel(r)} />)}</datalist></div>}
+  </div>);
 }
 
 function Access() {
