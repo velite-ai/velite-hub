@@ -168,10 +168,9 @@ export function Thumb({ path, size = 40 }) {
 
 // Orders (and the products on them) that need one packing material
 function UsedOn({ mat, lines, onClose }) {
-  const [showClosed, setShowClosed] = useState(false);
-  const open = lines.filter((x) => isOpen(x.o)), closed = lines.filter((x) => !isOpen(x.o));
+  const open = lines.filter((x) => isOpen(x.o));
   const byDate = (a, b) => String(b.o.actual_order_date || b.o.order_date || "").localeCompare(String(a.o.actual_order_date || a.o.order_date || ""));
-  const shown = [...open.sort(byDate), ...(showClosed ? closed.sort(byDate) : [])];
+  const shown = [...open.sort(byDate)]; // closed orders are not shown
   const need = open.filter((x) => !x.p.by_party).reduce((a, x) => a + Number(x.p.required_qty || 0), 0);
   const stock = mat.stock_qty != null ? Math.max(0, Number(mat.stock_qty)) : null;
   return (
@@ -188,7 +187,6 @@ function UsedOn({ mat, lines, onClose }) {
               <td>{fmtDate(o.actual_order_date || o.order_date) || "—"}</td>
               <td><span className="tp-chip" style={{ background: BATCH_COLOR[o.batch_status] || "#94a3b8" }}>{isOpen(o) ? o.batch_status : o.order_status === "Cancelled" ? "Cancelled" : "Closed"}</span></td>
             </tr>))}</tbody></table></div>)}
-      {closed.length > 0 && <div style={{ marginTop: 8 }}><button className="btn-ghost sm" onClick={() => setShowClosed(!showClosed)}>{showClosed ? "Hide" : "Show"} {closed.length} closed order{closed.length === 1 ? "" : "s"}</button></div>}
     </Modal>
   );
 }
@@ -224,7 +222,7 @@ export function PackingMaterials({ readOnly = false }) {
     {!readOnly && <NameFixes />}
     <List heading="packing materials" rows={tpoPackingMaterials.rows} total={tpoPackingMaterials.rows.length} search={(r) => `${r.material_name} ${r.material_type} ${r.supplier}`} onAdd={readOnly ? null : () => setEdit({})} onEdit={readOnly ? null : setEdit}
       note="Packing materials you buy. Names added here are offered when you add packing material to an order."
-      cols={[["Photo", (r) => <Thumb path={r.photo_path} />], ["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => { const u = used[String(r.material_name).toLowerCase()] || []; const open = u.filter((x) => isOpen(x.o)).length; return u.length ? <button className="btn-ghost sm" title="Show the orders and products" onClick={(e) => { e.stopPropagation(); setUsedFor(r); }}>{open} open{u.length > open ? ` · ${u.length - open} closed` : ""}</button> : 0; }]]} />
+      cols={[["Photo", (r) => <Thumb path={r.photo_path} />], ["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => { const u = used[String(r.material_name).toLowerCase()] || []; const open = u.filter((x) => isOpen(x.o)).length; return open ? <button className="btn-ghost sm" title="Show the open orders and products" onClick={(e) => { e.stopPropagation(); setUsedFor(r); }}>{open} open</button> : 0; }]]} />
     {usedFor && <UsedOn mat={usedFor} lines={used[String(usedFor.material_name).toLowerCase()] || []} onClose={() => setUsedFor(null)} />}
     {!readOnly && edit && <Editor title={edit.id ? edit.material_name : "New packing material"} table="tpo_packing_materials" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoPackingMaterials.reload} validate={(f) => (!String(f.material_name).trim() ? "Enter the material name." : null)} />}
   </>);
