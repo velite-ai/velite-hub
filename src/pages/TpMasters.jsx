@@ -5,6 +5,7 @@ import { fmtDate } from "../lib/dates";
 import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { Empty, Field, Modal, SearchBox } from "../components/ui";
+import { suggestMaster, unmatchedNames, exactMaster } from "../lib/packNames.js";
 
 // Third-party orders: the master lists (parties, products, agreed commercials, approvals). One small editor serves all four.
 const txt = (v) => { const s = String(v ?? "").trim(); return s || null; };
@@ -220,12 +221,41 @@ export function PackingMaterials({ readOnly = false }) {
       <span className="small-muted">{msg || (last ? `Last refreshed ${new Date(last).toLocaleString("en-IN")}` : "Not loaded from the Purchase app yet.")}</span>
     </div>
     <PmRequests readOnly={readOnly} />
+    {!readOnly && <NameFixes />}
     <List heading="packing materials" rows={tpoPackingMaterials.rows} total={tpoPackingMaterials.rows.length} search={(r) => `${r.material_name} ${r.material_type} ${r.supplier}`} onAdd={readOnly ? null : () => setEdit({})} onEdit={readOnly ? null : setEdit}
       note="Packing materials you buy. Names added here are offered when you add packing material to an order."
       cols={[["Photo", (r) => <Thumb path={r.photo_path} />], ["Material", (r) => <b>{r.material_name}</b>], ["Type", (r) => r.material_type || "—"], ["Printed?", (r) => r.print_kind || "—"], ["Supplier", (r) => r.supplier || "—"], ["Spec", (r) => r.specification || "—"], ["Stock", (r) => (r.stock_qty != null ? `${r.stock_qty} ${r.unit || ""}` : "—")], ["Low?", (r) => (r.stock_qty != null && r.reorder_level != null && Number(r.stock_qty) <= Number(r.reorder_level) ? <span className="npd-red">Reorder</span> : "")], ["On orders", (r) => { const u = used[String(r.material_name).toLowerCase()] || []; const open = u.filter((x) => isOpen(x.o)).length; return u.length ? <button className="btn-ghost sm" title="Show the orders and products" onClick={(e) => { e.stopPropagation(); setUsedFor(r); }}>{open} open{u.length > open ? ` · ${u.length - open} closed` : ""}</button> : 0; }]]} />
     {usedFor && <UsedOn mat={usedFor} lines={used[String(usedFor.material_name).toLowerCase()] || []} onClose={() => setUsedFor(null)} />}
     {!readOnly && edit && <Editor title={edit.id ? edit.material_name : "New packing material"} table="tpo_packing_materials" row={edit.id ? edit : null} fields={F} onClose={() => setEdit(null)} onSaved={tpoPackingMaterials.reload} validate={(f) => (!String(f.material_name).trim() ? "Enter the material name." : null)} />}
   </>);
+}
+
+// Packing names typed on open orders that are not in the master above: they are left out of each material's "needed for" count.
+// Pick the master name they mean; every open order line with that name is changed to it.
+function NameFixes() {
+  const { tpoPackingMaterials, tpoPacking, tpoOrders } = useData();
+  const [pick, setPick] = useState({}); const [busy, setBusy] = useState("");
+  const master = useMemo(() => tpoPackingMaterials.rows.map((r) => r.material_name).filter(Boolean), [tpoPackingMaterials.rows]);
+  const rows = useMemo(() => unmatchedNames(tpoPacking.rows, new Set(tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o)).map((o) => o.id)), master), [tpoPacking.rows, tpoOrders.rows, master]);
+  if (!rows.length) return null;
+  const apply = async (r) => {
+    const to = exactMaster(pick[r.name], master); if (!to) { toast("Choose a name from the list.", "err"); return; }
+    setBusy(r.name);
+    const x = await run(supabase.from("tpo_packing").update({ item_type: to }).eq("item_type", r.name).in("order_id", r.orderIds), `${r.lines} line${r.lines === 1 ? "" : "s"} now use “${to}”`);
+    setBusy(""); if (x.ok) tpoPacking.reload();
+  };
+  return (
+    <div className="card" style={{ margin: "8px 0", padding: 10 }}>
+      <b>Names on open orders that are not in this list ({rows.length})</b>
+      <div className="small-muted">These were typed or imported with a different name, so they are left out of the “needed for” counts. Choose the item each one means and press Use. Material the party supplies is not listed.</div>
+      {rows.map((r, ri) => { const sug = suggestMaster(r.name, master); const v = pick[r.name] ?? ""; return (
+        <div key={r.name} style={{ display: "flex", gap: 8, alignItems: "center", padding: "4px 0", flexWrap: "wrap" }}>
+          <b style={{ minWidth: 200 }}>{r.name}</b><span className="small-muted">{r.orders} open order{r.orders === 1 ? "" : "s"}</span>
+          <input className="form-inp" style={{ flex: 1, minWidth: 260 }} list={`nf-${ri}`} placeholder={sug[0] ? `e.g. ${sug[0]}` : "Search the list"} value={v} onChange={(e) => setPick((p) => ({ ...p, [r.name]: e.target.value }))} />
+          <datalist id={`nf-${ri}`}>{[...sug, ...master.filter((m) => !sug.includes(m))].map((m) => <option key={m} value={m} />)}</datalist>
+          <button className="btn-primary sm" disabled={busy === r.name || !exactMaster(v, master)} onClick={() => apply(r)}>Use</button>
+        </div>); })}
+    </div>);
 }
 
 // items the sales team asked Purchase to add (the order form only offers items that exist in the Purchase app)
