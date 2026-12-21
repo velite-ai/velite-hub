@@ -52,3 +52,11 @@ test("batch record escapes everything and shows the warning", () => {
   assert.ok(html.includes("Dispensed 1 of 1"));
   assert.ok(!html.includes(">3<"));
 });
+
+test("batch record groups ingredients under their phases", () => {
+  const b = { name: "S", batch_kg: 1, version: 1, plan_date: "2026-12-21", status: "done", phases: [{ id: "A", name: "Water <phase>", note: "heat" }],
+    lines: [{ sr: 1, ingredient: "Water", qty: 1, phase: "A" }, { sr: 2, ingredient: "Loose", qty: 1 }], entries: [] };
+  const html = recordHtml(b);
+  assert.ok(html.includes("Phase A — Water &lt;phase&gt; · heat"));
+  assert.ok(html.includes(">Other<"));
+});
