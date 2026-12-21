@@ -1,4 +1,5 @@
 import { groupLines } from "./prodPhases.js";
+import { runs } from "./prodSop.js";
 
 // Production batch sheet rules (no database): ticks, final readings, the pH check and the printable batch record.
 
@@ -56,6 +57,7 @@ export function recordHtml(b) {
 ${b.done_exceptions ? `<p class="warn">Finished with ingredients not ticked: ${esc(b.done_exceptions)}</p>` : ""}
 <table style="width:auto"><tbody>${reading("Final pH", b.final_ph)}${b.ph_min != null ? reading("Allowed pH range", `${b.ph_min} – ${b.ph_max}`) : ""}${reading("Batch temperature", b.batch_temp, " °C")}${reading("Room temperature", b.room_temp, " °C")}${reading("Humidity", b.humidity, " %")}${reading("Actual quantity made", b.actual_kg, " kg")}</tbody></table>
 ${ph === "out" ? `<p class="warn">Final pH is outside the allowed range.</p>` : ""}
+${b.sop ? `<h3>SOP (revision ${esc(b.sop.revision)}${b.sop.approved_by ? ", approved by " + esc(b.sop.approved_by) : ""})</h3>` + runs(b.sop.steps, b.phases).map((r) => `<p><b>${r.phase ? "Phase " + esc(r.phase) + " — " + esc(r.name) : "General"}</b></p><ol start="${esc(r.steps[0].n)}">` + r.steps.map((s) => `<li>${esc(s.text)}${s.done_at ? ` <span class="small">✓ ${esc(s.done_by)}</span>` : ""}</li>`).join("") + `</ol>`).join("") : ""}
 <h3>Notes / observations</h3>${notes ? `<ul>${notes}</ul>` : `<p class="small">None.</p>`}
 </body></html>`;
 }
