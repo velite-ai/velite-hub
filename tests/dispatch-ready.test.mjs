@@ -99,3 +99,16 @@ test("franchisee tick: one bill per order; a second open bill is refused", () =>
   assert.ok(buildFrTicks({ orders: rows, qty: { a: "1" }, how: "", names: [], day: "d", openBills: [{ fr_order_id: "a" }] }).error);
   assert.ok(buildFrTicks({ orders: rows, qty: { a: "0" }, how: "", names: [], day: "d" }).error);
 });
+
+import { balanceRows, waitLevel, daysBetween, reasonsOf } from "../src/lib/dispatchReady.js";
+test("waiting levels", () => { assert.equal(daysBetween("2026-12-20", "2026-12-23"), 3); assert.equal(daysBetween("2026-12-25", "2026-12-23"), 0); assert.deepEqual([2, 3, 6, 7].map(waitLevel), ["ok", "amber", "amber", "red"]); });
+test("balance rows: reasons in words, oldest first, only balance above 0", () => {
+  const rows = readyRows({ ...base, orders: [o("a", "ACME", { total_boxes: 20 }), o("b", "ZED"), o("c", "OLD")], packed: [{ order_id: "a", boxes: 10, packed_on: "2026-12-19" }, { order_id: "b", boxes: 4, packed_on: "2026-12-22" }, { order_id: "c", boxes: 1, packed_on: "2026-12-10" }],
+    entries: [{ id: "e", source: "tp", created_at: "2026-12-22T05:00:00Z", dispatched_on: "2026-12-22" }], lines: [{ entry_id: "e", order_id: "c", cases: 1 }], info: [{ order_id: "b", pi_state: "shared", received: 100000 }] });
+  const b = balanceRows(rows, "2026-12-23");
+  assert.deepEqual(b.map((x) => x.party), ["ACME", "ZED"]);           // OLD is fully sent
+  assert.equal(b[0].days, 4); assert.equal(b[0].level, "amber"); assert.equal(b[0].boxes, 10);
+  assert.ok(b[0].reasons.includes("Payment not received")); assert.ok(b[0].reasons.some((x) => x.startsWith("Rest of the order not packed yet (10 of 20")));
+  assert.deepEqual(b[1].reasons, []); assert.equal(b[1].level, "ok");
+  assert.equal(reasonsOf({ warnings: [], orderBoxes: null, packed: 3 }).length, 0);
+});
