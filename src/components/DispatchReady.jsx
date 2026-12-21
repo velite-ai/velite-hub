@@ -3,7 +3,8 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Empty, Field, Modal } from "./ui";
 import { fmtDate } from "../lib/dates";
-import { PI_LABEL, buildFrTicks, buildTick, byParty, frOpen, orderOpen, parseSlip } from "../lib/dispatchReady";
+import { PI_LABEL, balanceRows, buildFrTicks, buildTick, byParty, daysBetween, frOpen, orderOpen, parseSlip, waitLevel } from "../lib/dispatchReady";
+import { downloadCsv } from "../lib/csv";
 
 // Dispatch board, "Ready party-wise" tab: boxes packed against each third-party order (typed by Head Office from the store's slip),
 // what has gone, what is going today, and the balance. PI and payment are typed here and only warn; nothing is ever blocked.
@@ -44,17 +45,20 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
     dispatchEntries.reload(); dispatchEntryOrders.reload(); toast(`${t.row.cases} box${t.row.cases === 1 ? "" : "es"} of ${p.party} ticked for today's lorry`);
   };
   const fillAll = (p) => setQty((x) => { const n = { ...x }; p.orders.forEach((o) => { if (o.balance > 0) n[o.id] = String(o.balance); }); return n; });
+  // how long the oldest packed box of these orders has been waiting (amber from 3 days, red from 7)
+  const waitCell = (orders) => { const d = orders.filter((r) => r.balance > 0).flatMap((r) => r.slips.map((x) => x.packed_on)).sort()[0]; if (!d) return <span className="small-muted">—</span>; const n = daysBetween(d, day); const c = { ok: "#64748b", amber: "#b45309", red: "#b91c1c" }[waitLevel(n)]; return <span style={{ color: c, fontWeight: waitLevel(n) === "ok" ? 400 : 700 }}>{n} day{n === 1 ? "" : "s"}<div className="small-muted">{fmtDate(d)}</div></span>; };
+  const waitingCsv = () => { const g = balanceRows(rows, day); downloadCsv(`dispatch-waiting-${day}.csv`, [["Party", "Boxes waiting", "Orders", "Waiting since", "Days", "Invoice value", "Payment pending", "Why waiting"], ...g.map((x) => [x.party, x.boxes, x.orders, x.since || "", x.days, x.value || "", x.pending || "", x.reasons.join("; ")])]); };
   const cancelSlip = async (s) => { const why = window.prompt("Why is this packing slip being cancelled? (for example: typed against the wrong order)"); if (!why || !why.trim()) return; const res = await run(supabase.from("dispatch_packed").update({ cancelled_at: new Date().toISOString(), cancel_reason: why.trim() }).eq("id", s.id), "Packing slip cancelled"); if (res.ok) dispatchPacked.reload(); };
   return <div className="fx-card">
-    <div className="fx-card-h"><h3>① Ready &amp; plan — {fr ? "Franchisee (B)" : "Third-party (A)"}</h3><span className="fx-sp" /><button className="btn-primary sm" onClick={() => setSlip({})}>＋ Packing slip</button></div>
+    <div className="fx-card-h"><h3>① Ready &amp; plan — {fr ? "Franchisee (B)" : "Third-party (A)"}</h3><span className="fx-sp" /><button className="btn-ghost sm" onClick={waitingCsv} title="Packed boxes still waiting, party by party">📗 Excel</button><button className="btn-primary sm" onClick={() => setSlip({})}>＋ Packing slip</button></div>
     <div className="small-muted" style={{ margin: "0 0 8px" }}>Boxes appear here when a packing slip is typed against {fr ? "a franchisee order (the list comes from the console; orders it shows as dispatched are left out)" : "an order"}. Ready = packed − dispatched. Type the actual <b>invoice value</b> and the payment received; the app shows what is still pending. Warnings never block: you decide what goes.</div>
     {parties.length === 0 ? <Empty>No packed boxes yet. When the store hands over a packing slip, press “＋ Packing slip” and type it against the order.</Empty> :
-      <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>Party / product</th><th className="r">Boxes ready</th><th className="r">Invoice value</th><th>Proforma</th><th className="r">Payment received</th><th className="r">Payment pending</th><th className="r">Going today</th><th className="r">Send today</th><th className="r">Balance</th><th>Check</th><th /></tr></thead>
+      <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>Party / product</th><th className="r">Packed</th><th className="r">Invoice value</th><th>Proforma</th><th className="r">Payment received</th><th className="r">Payment pending</th><th className="r">On lorry</th><th className="r">Send today</th><th className="r">Still waiting</th><th>Waiting since</th><th>Check</th><th /></tr></thead>
         <tbody>{parties.map((p) => <Fragment key={p.key}>
           <tr className="dp-party" onClick={() => setOpen((x) => ({ ...x, [p.key]: !x[p.key] }))} style={{ cursor: "pointer", background: "#f8fafc" }}>
             <td><b>{open[p.key] ? "▾" : "▸"} {p.party}</b> <span className="small-muted">{p.orders.length} order{p.orders.length === 1 ? "" : "s"}</span></td>
             <td className="r"><b>{p.ready}</b></td><td className="r">{inr(p.value)}</td><td /><td className="r">{inr(p.received)}</td><td className="r">{inr(p.pending)}</td><td className="r">{p.toGo || "—"}</td><td />
-            <td className="r"><b>{p.balance}</b></td>
+            <td className="r"><b>{p.balance}</b></td><td>{waitCell(p.orders)}</td>
             <td>{p.warnings > 0 && <span className="dp-w" style={{ color: "#b45309", borderColor: "#b45309" }}>{p.warnings} to check</span>}</td><td /></tr>
           {open[p.key] && p.orders.map((r) => <tr key={r.id}>
             <td style={{ paddingLeft: 28 }}>{r.product || "—"}<div className="small-muted">packed {r.packed}{r.orderBoxes ? ` of ${r.orderBoxes} boxes` : ""}{r.sentBefore ? ` · sent earlier ${r.sentBefore}` : ""}</div>
@@ -65,10 +69,11 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
             <td className="r">{r.value > 0 ? inr(Math.max(0, r.value - r.received)) : <span className="small-muted">—</span>}</td>
             <td className="r">{r.toGo || "—"}</td>
             <td className="r"><input className="form-inp" style={{ width: 70, textAlign: "right" }} inputMode="numeric" placeholder="0" value={qty[r.id] ?? ""} onChange={(e) => setQty((x) => ({ ...x, [r.id]: e.target.value }))} /></td>
-            <td className="r">{r.balance}</td>
-            <td>{r.warnings.map((w) => <span key={w.key} className="dp-w" style={{ color: WARN_COL[w.key], borderColor: WARN_COL[w.key] }}>{w.text}</span>)}</td>
+            <td className="r">{r.balance}</td><td>{waitCell([r])}</td>
+            <td>{r.warnings.map((w) => <span key={w.key} className="dp-w" style={{ color: WARN_COL[w.key], borderColor: WARN_COL[w.key] }}>{w.text}</span>)}{r.orderBoxes && r.packed < r.orderBoxes ? <span className="dp-w" style={{ color: "#64748b", borderColor: "#94a3b8" }}>Rest of the order not packed yet ({r.packed} of {r.orderBoxes})</span> : null}</td>
+
             <td className="dp-act"><button className="fx-mini" onClick={() => setSlip({ ref: r.id })}>＋ Slip</button></td></tr>)}
-          {open[p.key] && <tr key={`${p.key}-send`} style={{ background: "#f0fdfa" }}><td colSpan={10} style={{ paddingLeft: 28 }}>
+          {open[p.key] && <tr key={`${p.key}-send`} style={{ background: "#f0fdfa" }}><td colSpan={12} style={{ paddingLeft: 28 }}>
             <span className="small-muted">③ How to send: </span><HowPick names={names} value={how[p.key] ?? p.orders.find((o) => o.order.dispatch_through)?.order.dispatch_through ?? ""} onChange={(v) => setHow((x) => ({ ...x, [p.key]: v }))} />
             <button className="fx-mini" style={{ marginLeft: 8 }} onClick={() => fillAll(p)}>Fill all balance</button>
             <button className="btn-primary sm" style={{ marginLeft: 8 }} disabled={busy === p.key} onClick={() => sendToday(p)}>{busy === p.key ? "Saving…" : "③ Send today"}</button>
