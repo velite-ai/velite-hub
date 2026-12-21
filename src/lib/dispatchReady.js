@@ -173,3 +173,33 @@ export function buildFrTicks({ orders, qty, how, names, day, by, openBills = [] 
   if (!out.length) return { error: "Type the boxes going today against at least one order." };
   return { rows: out, over };
 }
+
+// ---- Phase 4: the Balance tab (party-wise boxes not yet sent, and why) and the "waiting too long" reminder ----
+const dayNo = (iso) => Math.round(Date.parse(`${iso}T00:00:00Z`) / 86400000);
+export const daysBetween = (from, to) => Math.max(0, dayNo(to) - dayNo(from));
+// 0-2 days: fine, 3-6: amber, 7 or more: red
+export const waitLevel = (d) => (d >= 7 ? "red" : d >= 3 ? "amber" : "ok");
+
+// the reasons boxes are still waiting for one order (plain words; none = ready to go)
+export function reasonsOf(r) {
+  const w = [];
+  const pay = r.warnings.find((x) => x.key === "pay"); if (pay) w.push(pay.text);
+  const pi = r.warnings.find((x) => x.key === "pi"); if (pi) w.push(pi.text);
+  if (r.orderBoxes && r.packed < r.orderBoxes) w.push(`Rest of the order not packed yet (${r.packed} of ${r.orderBoxes} boxes)`);
+  return w;
+}
+
+// one row per party and type with boxes still to send (balance above 0), oldest waiting first
+export function balanceRows(rows, day) {
+  const m = new Map();
+  for (const r of rows) {
+    if (!(r.balance > 0)) continue;
+    const k = `${r.kind}|${r.partyId || String(r.party).trim().toUpperCase()}`;
+    if (!m.has(k)) m.set(k, { key: k, kind: r.kind, party: r.party, orders: 0, boxes: 0, value: 0, pending: 0, since: null, reasons: new Set() });
+    const g = m.get(k); g.orders += 1; g.boxes += r.balance; g.value += r.value; g.pending += Math.max(0, r.value - r.received);
+    for (const s of r.slips) if (!g.since || s.packed_on < g.since) g.since = s.packed_on;
+    reasonsOf(r).forEach((x) => g.reasons.add(x));
+  }
+  return [...m.values()].map((g) => { const days = g.since ? daysBetween(g.since, day) : 0; return { ...g, reasons: [...g.reasons], days, level: waitLevel(days) }; })
+    .sort((a, b) => b.days - a.days || b.boxes - a.boxes || a.party.localeCompare(b.party));
+}
