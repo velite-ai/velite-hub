@@ -172,7 +172,7 @@ function earlierOf(d, r, l) {
 // BOM cost build-up and earlier prices, shown to the approver before approving and kept with the approval
 export function CostBox({ cost, earlier, rate, src, kept, revisedFrom }) {
   const cell = { padding: "3px 8px", borderBottom: "1px solid #e2e8f0" }; const r = { ...cell, textAlign: "right" };
-  const p = cost?.parts;
+  const p = cost?.parts; const pkg = cost?.packing; const hasFull = !!pkg && (pkg.items?.length > 0 || pkg.box > 0);
   return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,300px),1fr))", gap: 12, marginTop: 8 }}>
     <div>
       <b>BOM cost (per piece)</b>
@@ -182,7 +182,7 @@ export function CostBox({ cost, earlier, rate, src, kept, revisedFrom }) {
         <tr><td style={cell}>Wastage ({p.wastePct}% on material)</td><td style={r}>₹{money(p.waste)}</td></tr>
         <tr style={{ fontWeight: 700 }}><td style={cell}>Making cost</td><td style={r}>₹{money(cost.nowMaking)}</td></tr>
         {cost.packing?.items?.map((x) => <tr key={x.id}><td style={cell}>{x.name}{x.qty !== 1 ? ` × ${x.qty}` : ""} <small className="small-muted">{x.rate > 0 ? "packing, BOM rate" : "no rate"}</small></td><td style={r}>₹{money(x.value)}</td></tr>)}
-        {cost.packing?.items?.length > 0 && <>
+        {hasFull && <>
           {cost.packing.extraWaste > 0.005 && <tr><td style={cell}>Wastage on packing ({p.wastePct}%)</td><td style={r}>₹{money(cost.packing.extraWaste)}</td></tr>}
           {cost.packing.box > 0 && <tr><td style={cell}>Box items (shrink, corrugated box)</td><td style={r}>₹{money(cost.packing.box)}</td></tr>}
           <tr style={{ fontWeight: 700 }}><td style={cell}>Full BOM cost (same as the BOM app)</td><td style={r}>₹{money(cost.packing.full)}</td></tr></>}
@@ -190,8 +190,8 @@ export function CostBox({ cost, earlier, rate, src, kept, revisedFrom }) {
         {cost.miscThen > 0 && <tr><td style={cell}>Other charges at the last quote</td><td style={r}>₹{money(cost.miscThen)}</td></tr>}
         <tr><td style={cell}>{src?.origin === "bom" ? "BOM sell price" : "Rate being approved"}</td><td style={{ ...r, fontWeight: 700 }}>₹{money(rate)}</td></tr>
         {revisedFrom != null && <tr><td style={cell}>Revised from</td><td style={r}>₹{money(revisedFrom)}</td></tr>}
-        <tr><td style={cell}>{cost.packing?.items?.length ? "Margin over full BOM cost" : "Margin over making cost"}</td><td style={r}>{cost.packing?.items?.length ? (cost.packing.full > 0 ? `${Math.round((num(rate) / cost.packing.full - 1) * 1000) / 10}%` : "—") : cost.nowMaking > 0 ? `${Math.round(((num(rate) - num(cost.extra)) / cost.nowMaking - 1) * 1000) / 10}%` : "—"}</td></tr></tbody></table>}
-      {p && cost.bomOnly && (cost.packing?.items?.length ? <div className="small-muted" style={{ fontSize: 12 }}>Packing is the BOM formula's packing at BOM rates (no earlier quote has a saved cost build-up).{cost.packing.missing?.length ? ` No rate for: ${cost.packing.missing.join(", ")}.` : ""}</div> : <div className="small-muted" style={{ fontSize: 12 }}>Packing is not included here: the BOM formula lists no packing and no earlier quote has a saved cost build-up.</div>)}
+        <tr><td style={cell}>{hasFull ? "Margin over full BOM cost" : "Margin over making cost"}</td><td style={r}>{hasFull ? (cost.packing.full > 0 ? `${Math.round((num(rate) / cost.packing.full - 1) * 1000) / 10}%` : "—") : cost.nowMaking > 0 ? `${Math.round(((num(rate) - num(cost.extra)) / cost.nowMaking - 1) * 1000) / 10}%` : "—"}</td></tr></tbody></table>}
+      {p && cost.bomOnly && (cost.packing?.items?.length ? <div className="small-muted" style={{ fontSize: 12 }}>Packing is the BOM formula's packing at BOM rates (no earlier quote has a saved cost build-up).{cost.packing.missing?.length ? ` No rate for: ${cost.packing.missing.join(", ")}.` : ""}</div> : <div className="small-muted" style={{ fontSize: 12 }}>Packing is not included here: the BOM formula lists no packing and no earlier quote has a saved cost build-up.{cost.packing?.box > 0 ? " The BOM's box cost is included." : ""}</div>)}
     </div>
     <div>
       <b>Earlier prices of this product</b>
@@ -243,7 +243,7 @@ export function SiblingPrices({ d, approval, list, formula, rate, pick }) {
           <td style={r}>{num(x.sell_price) > 0 ? `₹${money(x.sell_price)}` : "no price"}</td>
           <td style={r}>{me || dd == null ? "—" : `${dd > 0 ? "+" : ""}${dd}%`}</td>
           <td style={cell} title={pk?.names || ""}>{me ? (pk ? (pk.n ? `₹${money(pk.cost)}` : "none listed") : "—") : !pk || !mine ? "no packing data" : pk.sig === mine.sig ? <b style={{ color: "#0f766e" }}>Same packing</b> : <span style={{ color: "#b45309" }}><b>Different</b> · ₹{money(pk.cost)} ({pk.cost - mine.cost >= 0 ? "+" : "−"}₹{money(Math.abs(pk.cost - mine.cost))}) <span className="small-muted">so the rate without packing is ₹{money(num(x.sell_price) - pk.cost)} against ₹{money(num(rate) - mine.cost)}</span></span>}</td>
-          <td style={cell}>{x.last ? `₹${money(x.last.price)} · ${x.last.party} · ${dmy(x.last.date)}` : "—"}</td>{pick && <td style={cell}>{x.code === formula ? <span className="small-muted">linked</span> : parseFloat(pick.pack) > 0 && parseFloat(pick.pack) === Number(x.pack) ? (num(x.sell_price) > 0 ? <button type="button" className="btn-primary sm" disabled={pick.busy} onClick={() => pick.use(x.code)} title="Use this formula's BOM sell price for this line">Use this rate</button> : <button type="button" className="btn-ghost sm" disabled={pick.busy} onClick={() => pick.use(x.code)} title="The BOM has no sell price for it yet: link it so its cost shows, then type the price by hand">Link (cost only)</button>) : <span className="small-muted" title="Pack size differs">—</span>}</td>}</tr>; })}</tbody></table>}
+          <td style={cell}>{x.last ? `₹${money(x.last.price)} · ${x.last.party} · ${dmy(x.last.date)}` : "—"}</td>{pick && <td style={cell}>{x.code === formula ? (num(x.sell_price) > 0 ? <button type="button" className="btn-primary sm" disabled={pick.busy} onClick={() => pick.use(x.code)} title="The BOM now has a sell price for this linked formula">Use this rate</button> : <span className="small-muted">linked</span>) : parseFloat(pick.pack) > 0 && parseFloat(pick.pack) === Number(x.pack) ? (num(x.sell_price) > 0 ? <button type="button" className="btn-primary sm" disabled={pick.busy} onClick={() => pick.use(x.code)} title="Use this formula's BOM sell price for this line">Use this rate</button> : <button type="button" className="btn-ghost sm" disabled={pick.busy} onClick={() => pick.use(x.code)} title="The BOM has no sell price for it yet: link it so its cost shows, then type the price by hand">Link (cost only)</button>) : <span className="small-muted" title="Pack size differs">—</span>}</td>}</tr>; })}</tbody></table>}
     {others.length > 0 && <div className="small-muted" style={{ fontSize: 12 }}>Packing is the BOM formula's packing at BOM / Purchase rates, per piece (hover for the items). Other products: lowest ₹{money(Math.min(...prices))}, highest ₹{money(Math.max(...prices))}{num(rate) > 0 ? ` · this rate ₹${money(rate)}` : ""}.</div>}
   </div>;
 }
@@ -292,7 +292,7 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
         // packing from the BOM formula (bottle, cap, carton...) at BOM / Purchase rates
         const cat = d.catalog || { formulas: [], packing: [] }, fm = cat.formulas.find((x) => x.code === formula), pcs = Number(fm?.pcs) || 1, pb = Object.fromEntries((cat.packing || []).map((x) => [x.id, x]));
         const plist = (fm?.pack || []).map((q) => ({ id: q.id, name: pb[q.id]?.name || q.id, category: pb[q.id]?.category || "", qty_pc: Math.round((q.qty / pcs) * 10000) / 10000 }));
-        const pk = plist.length ? lineCost(row, plist, d.rates, true, d.purchase, 0) : null;
+        const pk = lineCost(row, plist, d.rates, true, d.purchase, 0);
         const packing = pk ? { items: pk.items, total: pk.parts.unprinted + pk.parts.printed, missing: pk.missing, extraWaste: Math.max(0, pk.parts.waste - (lc.wastePct / 100) * lc.parts.rm), box: pk.parts.box, full: pk.parts.rm + pk.parts.unprinted + pk.parts.printed + pk.parts.processing + pk.parts.waste + pk.parts.box } : null;
         cost = { bomOnly: true, packing, nowMaking, mNow: nowMaking > 0 ? Math.round(((num(l.proposed_price) - nowMaking) / nowMaking) * 1000) / 10 : null, parts: { rm: lc.parts.rm, processing: lc.parts.processing, wastePct: lc.wastePct, waste: (lc.wastePct / 100) * lc.parts.rm } }; }
       else if (src.origin !== "bom") warn.push("No cost build-up saved with the last quote: the cost cannot be compared.");
