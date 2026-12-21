@@ -699,7 +699,6 @@ function OrderForm({ row, onClose }) {
       {f.tm_registered === "No" && f.tm_affidavit_received === "No" && f.tm_party_informed === "No" && A("Reason (why the party was not informed)", "tm_reason")}
       {A("Remarks", "remarks")}
       {!isNew && <SuppliesList orderId={row.id} />}
-      {!isNew && <Consignments order={row} />}
       </div>
       <div className="ord-step" style={{ display: step === "production" ? "block" : "none" }}>
       <h4 className="tp-h">Production</h4>
@@ -710,6 +709,7 @@ function OrderForm({ row, onClose }) {
       </div>
       <div className="ord-step" style={{ display: step === "dispatch" ? "block" : "none" }}>
       <h4 className="tp-h">Dispatch</h4>
+      {!isNew && <Consignments order={row} />}
       <div className="form-grid">{T("Expected dispatch date", "expected_dispatch_date", { type: "date" })}<Field label="Remarks on dispatch"><input className="form-inp" value={f.dispatch_remarks} onChange={set("dispatch_remarks")} /></Field></div>
       <div className="small-muted" style={{ margin: "6px 0" }}>When the goods leave: fill these three before the order can be closed.</div>
       <div className="form-grid">{T("Dispatch date (actual)", "dispatch_date", { type: "date" })}{T("Invoice number", "invoice_no")}<Field label="Dispatched quantity (pcs)"><input className="form-inp" inputMode="numeric" value={f.dispatched_qty} onChange={(e) => { const v = e.target.value; if (/[^0-9.,\s]/.test(v)) return; set("dispatched_qty")({ target: { value: v } }); }} /></Field></div>
