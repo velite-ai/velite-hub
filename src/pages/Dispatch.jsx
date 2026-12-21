@@ -6,6 +6,7 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtDate } from "../lib/dates";
 import { Empty, Field, Modal } from "../components/ui";
+import { proofUrl, uploadOrderDoc } from "../lib/proofs";
 import { downloadCsv } from "../lib/csv";
 import { npdPdf } from "../lib/npdPdf";
 import { SRC, istDate, addDays, isGoing, isCarried, isBalance, dayStats, warnings, history, sortRows, frStatusNote, isConsoleLinked, needsLr, matchTransporter } from "../lib/dispatch";
@@ -132,6 +133,9 @@ export function EntryForm({ entry: e, seed, day, frOrders, entries, names, onNew
   const [fullRange, setFullRange] = useState(false);
   const [f, setF] = useState({ units: e?.units ?? "", ship_to: e?.ship_to || "", ship_label: e?.ship_to_label || "", payment_note: e?.payment_note || "", tpo_party_id: (e || seed)?.tpo_party_id || "", fr_partner_code: (e || seed)?.fr_partner_code || "", source: (e || seed)?.source || "tp", party_name: (e || seed)?.party_name || "", ref_no: e?.ref_no || "", product: (e || seed)?.product || "", cases: e?.cases ?? "", amount: e?.amount ?? "", received: e?.received ?? "", pi_shared: !!e?.pi_shared, instruction: e?.instruction || "", transporter: e?.transporter || "", note: e?.note || "", tick: e ? !!e.plan_date : true, fr_order_id: e?.fr_order_id || "", tpo_order_id: (e || seed)?.tpo_order_id || "" });
   const [newAddr, setNewAddr] = useState(null);
+  const [docs, setDocs] = useState({ invoice: null, bilty: null });
+  const openDoc = async (path) => { const u = await proofUrl(path); if (u) window.open(u, "_blank", "noopener"); else toast("Could not open the file.", "err"); };
+  const DOCS = [["invoice", "Invoice (PDF)", "application/pdf", e?.invoice_path], ["bilty", "Builty / LR copy", "application/pdf,image/jpeg,image/png,image/webp", e?.bilty_path]];
   const myLines = (e ? dispatchEntryOrders.rows.filter((l) => l.entry_id === e.id) : []);
   const [lines, setLines] = useState(() => { const o = {}; if (myLines.length) myLines.forEach((l) => { o[l.order_id] = { cases: String(l.cases), units: l.units ?? "" }; }); else if (e?.tpo_order_id) o[e.tpo_order_id] = { cases: String(e.cases ?? ""), units: e.units ?? "" }; else if (seed?.tpo_order_id) o[seed.tpo_order_id] = { cases: "", units: "" }; return o; });
   const setLine = (id, k, v) => setLines((x) => ({ ...x, [id]: { ...(x[id] || { cases: "", units: "" }), [k]: v } }));
@@ -182,6 +186,9 @@ export function EntryForm({ entry: e, seed, day, frOrders, entries, names, onNew
       if (useLines) { const ins = await supabase.from("dispatch_entry_orders").insert(lineIds.map((id) => ({ entry_id: entryId, order_id: id, cases: Math.round(num(lines[id].cases)), units: lines[id].units === "" ? null : num(lines[id].units) }))); if (ins.error) { setBusy(false); toast(`The bill is saved, but its items were not: ${ins.error.message}`, "err"); onSaved(); return; } }
       dispatchEntryOrders.reload(); tpoOrders.reload();
     }
+    for (const [kind] of DOCS) { const file = docs[kind]; if (!file) continue;
+      const up = await uploadOrderDoc(entryId, file, kind); if (up.error) { setBusy(false); toast(`Saved, but the ${kind === "invoice" ? "invoice" : "builty"} was not uploaded: ${up.error}`, "err"); onSaved(); return; }
+      const w = await supabase.from("dispatch_entries").update({ [kind === "invoice" ? "invoice_path" : "bilty_path"]: up.path }).eq("id", entryId); if (w.error) { setBusy(false); toast(w.error.message, "err"); onSaved(); return; } }
     setBusy(false); toast(e ? "Saved" : "Boxes added"); onSaved();
   };
   return (
@@ -233,6 +240,16 @@ export function EntryForm({ entry: e, seed, day, frOrders, entries, names, onNew
         {newAddr && !master && <div className="small-muted" style={{ color: "#b45309" }}>The party is not in the Party master, so this address is used for this consignment only.</div>}
       </Field>
       <div className="dp-checks"><label><input type="checkbox" checked={f.pi_shared} onChange={set("pi_shared")} /> Proforma shared with the party</label><label><input type="checkbox" checked={f.tick} onChange={set("tick")} disabled={!!e?.dispatched_on} /> Party approved: tick for dispatch {e?.plan_date ? "(already ticked)" : "on the day shown"}</label></div>
+      <Field label="Invoice and builty / LR copy (optional)" hint="Invoice: PDF. Builty / LR copy: PDF or photo. Up to 8 MB each. Saved with this consignment when you press the save button.">
+        <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
+          {DOCS.map(([k, t, acc, path]) => <div key={k} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            <b style={{ fontSize: 13 }}>{docs[k] || path ? "✔" : "○"} {t}</b>
+            {docs[k] && <span className="small-muted">{docs[k].name}</span>}
+            {path && !docs[k] && <button type="button" className="btn-ghost sm" onClick={() => openDoc(path)}>📎 Open</button>}
+            <label className="btn-ghost sm" style={{ cursor: "pointer" }}>{docs[k] || path ? "Replace" : "⬆ Upload"}<input type="file" accept={acc} style={{ display: "none" }} onChange={(ev) => { const fl = ev.target.files[0]; ev.target.value = ""; if (fl) setDocs((x) => ({ ...x, [k]: fl })); }} /></label>
+            {docs[k] && <button type="button" className="icon-btn" title="Remove the chosen file" onClick={() => setDocs((x) => ({ ...x, [k]: null }))}>✕</button>}
+          </div>)}
+        </div></Field>
       <Field label="Note (optional)"><input className="form-inp" value={f.note} onChange={set("note")} /></Field>
     </Modal>
   );
@@ -295,7 +312,7 @@ export function Consignments({ order }) {
   return (<>
     <h4 className="tp-h">Consignments (dispatch board)</h4>
     <div className="small-muted" style={{ marginBottom: 6 }}>{p.count ? `${progressText(p) || `${p.count} consignment${p.count === 1 ? "" : "s"}`}.` : "Nothing is booked for dispatch yet."} The order closes by itself when everything has been dispatched.</div>
-    {rows.map((x, i) => { const e = x.entry; return <div key={e.id} style={{ fontSize: 13, padding: "3px 0" }}>{e.dispatched_on ? "🚚" : "📦"} <b>#{i + 1}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : e.plan_date ? `ticked for ${fmtDate(e.plan_date)}` : "ready, not ticked"} · {x.cases} box{x.cases === 1 ? "" : "es"}{x.units ? ` · ${x.units} ${p.unit || "pcs"}` : ""}{e.ref_no ? ` · invoice ${e.ref_no}` : ""}{e.instruction || e.transporter ? ` · ${[e.instruction, e.transporter].filter(Boolean).join(" / ")}` : ""}{e.lr_no ? ` · LR ${e.lr_no}` : ""}{e.ship_to ? ` · to ${e.ship_to}` : ""}{e.payment_note ? ` · ${e.payment_note}` : ""} <button type="button" className="fx-mini" style={{ marginLeft: 6 }} onClick={() => setEditing(e)}>Edit</button> <button type="button" className="fx-mini" onClick={() => setDetails([e])}>{e.dispatched_on ? "Dispatch details" : "Mark dispatched…"}</button></div>; })}
+    {rows.map((x, i) => { const e = x.entry; return <div key={e.id} style={{ fontSize: 13, padding: "3px 0" }}>{e.dispatched_on ? "🚚" : "📦"} <b>#{i + 1}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : e.plan_date ? `ticked for ${fmtDate(e.plan_date)}` : "ready, not ticked"} · {x.cases} box{x.cases === 1 ? "" : "es"}{x.units ? ` · ${x.units} ${p.unit || "pcs"}` : ""}{e.ref_no ? ` · invoice ${e.ref_no}` : ""}{e.instruction || e.transporter ? ` · ${[e.instruction, e.transporter].filter(Boolean).join(" / ")}` : ""}{e.lr_no ? ` · LR ${e.lr_no}` : ""}{e.invoice_path && <> · <a href="#" onClick={(ev) => { ev.preventDefault(); proofUrl(e.invoice_path).then((u) => u && window.open(u, "_blank", "noopener")); }}>📎 Invoice</a></>}{e.bilty_path && <> · <a href="#" onClick={(ev) => { ev.preventDefault(); proofUrl(e.bilty_path).then((u) => u && window.open(u, "_blank", "noopener")); }}>📎 Builty</a></>}{e.ship_to ? ` · to ${e.ship_to}` : ""}{e.payment_note ? ` · ${e.payment_note}` : ""} <button type="button" className="fx-mini" style={{ marginLeft: 6 }} onClick={() => setEditing(e)}>Edit</button> <button type="button" className="fx-mini" onClick={() => setDetails([e])}>{e.dispatched_on ? "Dispatch details" : "Mark dispatched…"}</button></div>; })}
     <div className="small-muted" style={{ marginTop: 4 }}>After adding a consignment, use <b>Mark dispatched…</b> beside it to enter the transporter, LR number and date, vehicle and e-way bill.</div>
     <button type="button" className="btn-ghost sm" style={{ marginTop: 6 }} onClick={() => setForm({})}>＋ Add a consignment</button>
     {form && <EntryForm entry={null} seed={seed} day={istDate()} frOrders={frOrders.rows} entries={dispatchEntries.rows} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
