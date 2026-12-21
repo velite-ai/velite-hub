@@ -54,3 +54,22 @@ test("packing slip: whole boxes above zero", () => {
   assert.ok(parseSlip({ boxes: "9", packed_on: "" }).error);
   const ok = parseSlip({ boxes: "12", packed_on: "2026-12-22", slip_no: " S-5 " }); assert.equal(ok.row.boxes, 12); assert.equal(ok.row.slip_no, "S-5");
 });
+
+import { buildTick, lorryGroups, howOf } from "../src/lib/dispatchReady.js";
+const rw = (id, balance, pi = "shared") => ({ id, product: `P${id}`, party: "ACME", partyId: "p1", balance, pi, order: { brand_name: `B${id}` } });
+test("tick: one bill for the party, a line per order", () => {
+  const t = buildTick({ party: "ACME", orders: [rw("a", 10), rw("b", 5)], qty: { a: "6", b: "" }, how: "delhivery", names: ["DELHIVERY"], day: "2026-12-23", by: "X" });
+  assert.equal(t.row.cases, 6); assert.equal(t.lines.length, 1); assert.equal(t.row.transporter, "DELHIVERY"); assert.equal(t.row.instruction, null); assert.equal(t.row.plan_date, "2026-12-23"); assert.equal(t.row.pi_shared, true); assert.equal(t.over, false);
+});
+test("tick: free text goes to instruction; PI not shared on any line; more than balance is allowed but flagged", () => {
+  const t = buildTick({ party: "ACME", orders: [rw("a", 3), rw("b", 5, "none")], qty: { a: "4", b: "5" }, how: "BY HAND", names: ["DELHIVERY"], day: "d" });
+  assert.equal(t.row.cases, 9); assert.equal(t.row.instruction, "BY HAND"); assert.equal(t.row.pi_shared, false); assert.equal(t.over, true); assert.equal(t.lines.length, 2);
+});
+test("tick: refuses nothing typed, zero, fractions, text", () => {
+  for (const q of [{}, { a: "0" }, { a: "2.5" }, { a: "x" }, { a: "-1" }]) assert.ok(buildTick({ party: "A", orders: [rw("a", 5)], qty: q, how: "", names: [], day: "d" }).error);
+});
+test("lorry groups: by how to send, unwritten last", () => {
+  const g = lorryGroups([{ party_name: "A", cases: 5, transporter: "VRL" }, { party_name: "B", cases: 3, transporter: "vrl" }, { party_name: "C", cases: 2 }, { party_name: "A", cases: 1, instruction: "BY HAND" }]);
+  assert.deepEqual(g.map((x) => [x.label, x.boxes, x.bills]), [["BY HAND", 1, 1], ["VRL", 8, 2], ["How to send not written", 2, 1]]);
+  assert.deepEqual(g[1].parties, ["A", "B"]); assert.equal(howOf({ transporter: "X", instruction: "X" }), "X");
+});

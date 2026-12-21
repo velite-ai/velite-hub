@@ -82,3 +82,40 @@ export function parseSlip(v) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return { error: "Choose the date of the slip." };
   return { row: { boxes, packed_on: day, slip_no: String(v.slip_no || "").trim() || null, note: String(v.note || "").trim() || null } };
 }
+
+// ---- Phase 2: tick boxes for today's lorry, and group the day's bills by how they are sent ----
+
+// A tick for one party: quantities per order become ONE bill with one line per order (the party's single invoice / builty).
+// Quantities above the balance are allowed (a warning shows afterwards); only non-numbers, zero and fractions are refused.
+export function buildTick({ party, orders, qty, how, names, day, by }) {
+  const lines = [];
+  for (const r of orders) {
+    const raw = String(qty[r.id] ?? "").replace(/,/g, "").trim();
+    if (raw === "") continue;
+    const v = Number(raw);
+    if (!Number.isInteger(v) || v <= 0) return { error: `Boxes for “${r.product || r.party}” must be a whole number above 0.` };
+    lines.push({ order_id: r.id, cases: v, over: v > r.balance });
+  }
+  if (!lines.length) return { error: "Type the boxes going today against at least one order." };
+  const cases = lines.reduce((s, l) => s + l.cases, 0);
+  const h = String(how || "").trim().replace(/\s+/g, " ");
+  const hk = h.toLowerCase();
+  const carrier = (names || []).find((n) => String(n).trim().toLowerCase() === hk);
+  const picked = orders.filter((r) => lines.some((l) => l.order_id === r.id));
+  const row = { source: "tp", party_name: party, tpo_party_id: picked[0].partyId || null, tpo_order_id: picked[0].id, product: picked.map((r) => r.order.brand_name).filter(Boolean).join(", ") || null, cases,
+    pi_shared: picked.every((r) => r.pi === "shared"), instruction: carrier ? null : (h || null), transporter: carrier || null, plan_date: day, planned_by_name: by || null };
+  return { row, lines: lines.map(({ order_id, cases: c }) => ({ order_id, cases: c })), over: lines.some((l) => l.over) };
+}
+
+// the day's bills grouped by how they are sent (transporter, or what was written: BY HAND, DELHIVERY ...)
+export const howOf = (e) => [...new Set([e.transporter, e.instruction].map((x) => String(x || "").trim()).filter(Boolean))].join(" · ");
+export function lorryGroups(bills) {
+  const m = new Map();
+  for (const e of bills) {
+    const label = howOf(e) || "How to send not written";
+    const k = label.toUpperCase();
+    if (!m.has(k)) m.set(k, { label, bills: 0, boxes: 0, parties: new Set() });
+    const g = m.get(k); g.bills += 1; g.boxes += Number(e.cases) || 0; g.parties.add(String(e.party_name || "").trim());
+  }
+  return [...m.values()].map((g) => ({ ...g, parties: [...g.parties].sort() })).sort((a, b) => (a.label.startsWith("How to send not") - b.label.startsWith("How to send not")) || a.label.localeCompare(b.label));
+}

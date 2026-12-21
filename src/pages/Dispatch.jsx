@@ -3,7 +3,7 @@ import { partyProducts, partyOptions, linkedParty, matchByName, dispatchPrefill,
 import { norm, view } from "../lib/partyMaster.js";
 import { billItems, billRow, billGaps } from "../lib/dispatchBill.js";
 import DispatchReady from "../components/DispatchReady";
-import { readyRows, readyStats } from "../lib/dispatchReady.js";
+import { readyRows, readyStats, lorryGroups, howOf } from "../lib/dispatchReady.js";
 import TpSendToParty from "../components/TpSendToParty";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
@@ -58,7 +58,8 @@ export default function Dispatch() {
   const patch = async (ids, change, ok) => { const r = await run(supabase.from("dispatch_entries").update(change).in("id", ids), ok); if (r.ok) { dispatchEntries.reload(); setSel({}); } return r; };
   const plan = (rows, d) => rows.length && patch(rows.map((e) => e.id), { plan_date: d }, `${rows.length} bill${rows.length > 1 ? "s" : ""} ticked for ${fmtDate(d)}`);
   const how = (e) => [...new Set([e.instruction, e.transporter].map((x) => (x || "").trim()).filter(Boolean))].join(" · ");
-  const sheet = async (mode) => { const rows = sortRows(live.filter((e) => isGoing(e, day))); try { await npdPdf({ mode, footer: "Velite Hub · Dispatch", title: `Dispatch sheet: ${fmtDate(day)} (${dayName(day)})`, subtitle: `${stats.all.going} boxes · ${stats.all.bills} bill${stats.all.bills === 1 ? "" : "s"} · ${stats.all.parties} part${stats.all.parties === 1 ? "y" : "ies"} · franchisee ${stats.fr.going} boxes, third-party ${stats.tp.going} boxes`, fileName: `dispatch-${day}.pdf`, fontSize: 10, minRowHeight: 30, grid: true,
+  const byHow = (rows) => rows.slice().sort((a, b) => (howOf(a) || "~").localeCompare(howOf(b) || "~") || String(a.party_name || "").localeCompare(String(b.party_name || "")));
+  const sheet = async (mode) => { const rows = byHow(live.filter((e) => isGoing(e, day))); try { await npdPdf({ mode, footer: "Velite Hub · Dispatch", title: `Dispatch sheet: ${fmtDate(day)} (${dayName(day)})`, subtitle: `Grouped by how to send: ${lorryGroups(rows).map((g) => `${g.label} ${g.boxes} boxes`).join(" · ")}. ${stats.all.going} boxes · ${stats.all.bills} bill${stats.all.bills === 1 ? "" : "s"} · ${stats.all.parties} part${stats.all.parties === 1 ? "y" : "ies"} · franchisee ${stats.fr.going} boxes, third-party ${stats.tp.going} boxes`, fileName: `dispatch-${day}.pdf`, fontSize: 10, minRowHeight: 30, grid: true,
     head: ["#", "Type", "Party", "Invoice / PI", "Product", "Boxes", "How to send", "LR no.", "Sent", "Remarks", "Signature"],
     rows: rows.map((e, i) => [i + 1, SRC[e.source], e.ship_to ? `${e.party_name} (ship to: ${e.ship_to})` : e.party_name, e.ref_no || "", itemsOf(e).join("; ") || e.product || "", e.cases, how(e), e.lr_no || "", e.dispatched_on ? "Yes" : "[   ]", "", ""]),
     totalRow: ["", "", "Total", `${rows.length} bill${rows.length === 1 ? "" : "s"}`, "", stats.all.going, "", "", "", "", ""],
@@ -107,9 +108,11 @@ export default function Dispatch() {
         <select className="inp inp-filter" value={src} onChange={(e) => setSrc(e.target.value)}><option value="all">Franchisee + Third-party</option><option value="fr">Franchisee only</option><option value="tp">Third-party only</option></select>
         <span className="fx-sp" /><button className="btn-ghost sm" onClick={csv}>📗 Excel</button><button className="btn-ghost sm" onClick={() => sheet("print")}>🖨 Print</button><button className="btn-ghost sm" onClick={() => sheet("download")}>⬇ PDF</button></div>}
 
-      {tab === "readyp" && <DispatchReady rows={rr} day={day} q={q} onMakeBill={(r) => setForm({ seed: { source: "tp", party_name: r.party, tpo_party_id: r.partyId || "", tpo_order_id: r.id, product: r.order.brand_name || "" } })} />}
+      {tab === "readyp" && <DispatchReady rows={rr} day={day} q={q} names={names} onMakeBill={(r) => setForm({ seed: { source: "tp", party_name: r.party, tpo_party_id: r.partyId || "", tpo_order_id: r.id, product: r.order.brand_name || "" } })} />}
 
       {tab === "today" && <>
+        {going.length > 0 && <div className="fx-card"><div className="fx-card-h"><h3>By lorry / how to send</h3></div>
+          <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>How to send</th><th className="r">Boxes</th><th className="r">Bills</th><th>Parties</th></tr></thead><tbody>{lorryGroups(going).map((g) => <tr key={g.label}><td><b>{g.label}</b></td><td className="r"><b>{g.boxes}</b></td><td className="r">{g.bills}</td><td className="small-muted">{g.parties.join(" · ")}</td></tr>)}</tbody></table></div></div>}
         <div className="fx-card"><div className="fx-card-h"><h3>To dispatch ({tot(going)} boxes · {going.length} bill{going.length === 1 ? "" : "s"})</h3><span className="fx-sp" />
           {chosen(going).length > 0 && <><span className="small-muted">{chosen(going).length} selected</span>{chosen(going).some(isConsoleLinked) && <span className="small-muted">{chosen(going).filter(isConsoleLinked).length} wait for the console</span>}{chosen(going).some((e) => !isConsoleLinked(e)) && <button className="btn-primary sm" onClick={() => setDispatching(chosen(going).filter((e) => !isConsoleLinked(e)))}>Mark dispatched</button>}<button className="btn-ghost sm" onClick={() => patch(chosen(going).map((e) => e.id), { plan_date: null }, "Taken off the day")}>Untick</button></>}</div>
           {going.length === 0 ? <Empty>Nothing ticked for dispatch. Tick bills in the “Ready, not ticked” tab once the party has approved the proforma.</Empty> :
