@@ -28,6 +28,7 @@ import { Who } from "../components/Avatar";
 import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLines } from "../lib/tpReadiness";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
+import { lineNote } from "../lib/packLineNote.js";
 
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
 const txt = (v) => { const s = String(v ?? "").trim(); return s || null; };
@@ -603,6 +604,7 @@ function OrderForm({ row, onClose }) {
           <input className="form-inp" type="date" title="Expected on (when the material is due to arrive)" style={{ maxWidth: 140 }} value={m.expected_date || ""} onChange={(e) => setMat(key, "expected_date", e.target.value)} />
           <label className="small-muted" style={{ display: "flex", gap: 4, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={!!m.by_party} onChange={(e) => setMat(key, "by_party", e.target.checked)} />Supplied by the party</label>
           <button className="icon-btn" onClick={() => setMats((x) => x.filter((y) => (y.id || y.key) !== key))} title="Remove">✕</button>
+          {(() => { const note = lineNote(m, f.order_qty); return note ? <div className="rg-note amber" style={{ gridColumn: "1 / -1", margin: 0, padding: "2px 8px" }}>⚠ {note}</div> : null; })()}
         </div>); })}
       <button className="btn-ghost sm" onClick={() => addMat(kind)}>＋ Add another</button>{kind === "unprinted" && <button className="btn-ghost sm" style={{ marginLeft: 6 }} onClick={fillFromFormula}>Fill packing lines from the formula</button>}
     </>);
