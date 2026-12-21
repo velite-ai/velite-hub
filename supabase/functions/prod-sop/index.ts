@@ -22,9 +22,9 @@ Deno.serve(async (req) => {
     if (!b.formula_id || !Number.isInteger(b.version)) return reply(400, { error: "Say which formula and version." });
     const ctx = await asUser.rpc("prod_sop_context", { p_formula: b.formula_id, p_version: b.version });
     if (ctx.error) return reply(400, { error: ctx.error.message });
-    const c = ctx.data as { name: string; kind: string; ph_min: number | null; ph_max: number | null; lines: { sr: number; ingredient: string; kg_per_100kg: number }[]; phases: { id: string; name: string; note?: string; sr: number[] }[] };
-    const byPhase = (c.phases || []).map((p) => ({ phase_id: p.id, phase_name: p.name, owner_note: p.note || "", ingredients: (p.sr || []).map((s) => c.lines.find((l) => l.sr === s)?.ingredient).filter(Boolean) }));
-    const placed = new Set((c.phases || []).flatMap((p) => p.sr || []));
+    const c = ctx.data as { name: string; kind: string; ph_min: number | null; ph_max: number | null; lines: { sr: number; ingredient: string; kg_per_100kg: number }[]; phases: { id: string; name: string; note?: string; sr: number[]; parts?: { sr: number; qty: number }[] }[] };
+    const byPhase = (c.phases || []).map((p) => ({ phase_id: p.id, phase_name: p.name, owner_note: p.note || "", ingredients: (p.sr || []).map((s) => c.lines.find((l) => l.sr === s)?.ingredient).filter(Boolean), portions_of_ingredients_shared_with_other_phases: (p.parts || []).map((x) => ({ ingredient: c.lines.find((l) => l.sr === x.sr)?.ingredient, kg_per_100kg: x.qty })).filter((x) => x.ingredient) }));
+    const placed = new Set((c.phases || []).flatMap((p) => [...(p.sr || []), ...(p.parts || []).map((x) => x.sr)]));
     const loose = c.lines.filter((l) => !placed.has(l.sr)).map((l) => l.ingredient);
     const brief = { product: c.name, allowed_final_ph: c.ph_min != null ? `${c.ph_min} to ${c.ph_max}` : "not set", phases: byPhase, ingredients_not_in_any_phase: loose, all_ingredients_kg_per_100kg: c.lines.map((l) => ({ ingredient: l.ingredient, kg: l.kg_per_100kg })) };
     const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 100000);

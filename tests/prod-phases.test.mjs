@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextPhaseId, groupLines, checkPhases, carryForward, phaseOf, assign } from "../src/lib/prodPhases.js";
+import { nextPhaseId, groupLines, checkPhases, carryForward, phaseOf, assign, portionsOf, setSplit, leftToSplit } from "../src/lib/prodPhases.js";
 
 const phases = [{ id: "A", name: "Water", sr: [1, 2] }, { id: "B", name: "Oil", sr: [3] }];
 
@@ -46,4 +46,32 @@ test("moving an ingredient keeps it in one phase only", () => {
   assert.deepEqual(moved[0].sr, [1, 2, 3]);
   assert.deepEqual(moved[1].sr, []);
   assert.deepEqual(assign(moved, 1, "")[0].sr, [2, 3]);
+});
+
+test("a split ingredient: portions, checks, grouping, carry-forward", () => {
+  const lines = [{ sr: 1, ingredient: "Water", qty: 50 }, { sr: 2, ingredient: "Gum", qty: 1 }];
+  let ph = [{ id: "A", name: "Main", sr: [2], parts: [] }, { id: "C", name: "Actives", sr: [], parts: [] }];
+  ph = setSplit(ph, 1, [{ id: "A", qty: 44 }, { id: "C", qty: 6 }]);
+  assert.deepEqual(portionsOf(ph, 1), [{ id: "A", qty: 44 }, { id: "C", qty: 6 }]);
+  assert.equal(phaseOf(ph, 1), "__split");
+  assert.deepEqual(checkPhases(ph, lines), { errors: [], unassigned: [] });
+  assert.ok(checkPhases(setSplit(ph, 1, [{ id: "A", qty: 44 }, { id: "C", qty: 5 }]), lines).errors[0].includes("add up"));
+  assert.ok(checkPhases(setSplit(ph, 1, [{ id: "A", qty: 50 }]), lines).errors[0].includes("only one portion"));
+  assert.ok(checkPhases([{ id: "A", name: "x", sr: [1], parts: [{ sr: 1, qty: 25 }] }, { id: "B", name: "y", sr: [], parts: [{ sr: 1, qty: 25 }] }], lines).errors.some((e) => e.includes("both whole")));
+  assert.equal(leftToSplit(50, { A: "44", C: "" }), 6);
+  assert.equal(leftToSplit(0.7, { A: "0.2", C: "0.5" }), 0);
+  // going whole again removes the portions
+  const whole = assign(ph, 1, "A"); assert.deepEqual(portionsOf(whole, 1), []); assert.equal(phaseOf(whole, 1), "A");
+  // batch sheet: the split line shows in both phases, the first one is marked, and not under Other
+  const sheet = [{ sr: 1, qty: 12, parts: [{ phase: "A", qty: 10.5, added_at: "t" }, { phase: "C", qty: 1.5 }], phase: null }, { sr: 2, qty: 1, phase: "A" }];
+  const g = groupLines(sheet, [{ id: "A", name: "Main" }, { id: "C", name: "Actives" }]);
+  assert.deepEqual(g.map((x) => x.id), ["A", "C"]);
+  assert.deepEqual(g[0].lines.map((l) => [l.sr, l.qty, !!l.portion, !!l.first]), [[1, 10.5, true, true], [2, 1, false, false]]);
+  assert.deepEqual(g[1].lines.map((l) => [l.sr, l.qty, l.total, l.first, l.added_at]), [[1, 1.5, 12, false, undefined]]);
+  // new version: carried over only when the total is unchanged
+  const prev = [{ id: "A", name: "Main", sr: [], parts: [{ sr: 1, qty: 44 }] }, { id: "C", name: "Act", sr: [], parts: [{ sr: 1, qty: 6 }] }];
+  const same = carryForward(prev, [{ sr: 1, ingredient: "Water" }], [{ sr: 5, ingredient: "water", qty: 50 }]);
+  assert.deepEqual(same[0].parts, [{ sr: 5, qty: 44 }]);
+  const changed = carryForward(prev, [{ sr: 1, ingredient: "Water" }], [{ sr: 5, ingredient: "water", qty: 48 }]);
+  assert.deepEqual(changed.map((p) => p.parts), [[], []]);
 });
