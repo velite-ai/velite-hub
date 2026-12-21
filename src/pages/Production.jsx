@@ -4,6 +4,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
+import { phState, tickProgress, checkFinish, recordHtml } from "../lib/prodBatch";
 import { downloadCsv } from "../lib/csv";
 import { buildProducts, findProduct, baseProduct, productKey } from "../lib/prodProduct";
 import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
@@ -18,8 +19,8 @@ const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 1
 
 export default function Production() {
   const { isOwner, me } = useData();
-  const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access;
-  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
+  const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access, store = !!me.production_store_access;
+  const tabs = [...((batch || store) ? [["today", isOwner ? "Today's batches" : "My batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
   const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
@@ -42,59 +43,147 @@ export default function Production() {
 
 function Today() {
   const { isOwner } = useData();
-  const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [open, setOpen] = useState(null);
-  const load = useCallback(async () => { const r = await rpc("prod_plan_list", { p_date: day }); setRows(r.ok ? r.data : []); }, [day]);
+  const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [open, setOpen] = useState(null); const [assign, setAssign] = useState(null);
+  const load = useCallback(async () => { const r = isOwner ? await rpc("prod_plan_list", { p_date: day }) : await rpc("prod_my_list"); setRows(r.ok ? r.data : []); }, [day, isOwner]);
   useEffect(() => { load(); }, [load]);
+  const extend = async (p) => { const r = await run(supabase.rpc("prod_assign_extend", { p_plan: p.id, p_days: 1 }), "Extended by one day"); if (r.ok) load(); };
   return (
     <div>
       {isOwner && <div style={{ marginBottom: 10 }}><input type="date" value={day} onChange={(e) => setDay(e.target.value)} /></div>}
-      {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>No batch is planned for today.</Empty> : (
-        <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>Batch kg</th><th>Batch no.</th><th>Machine</th><th>Status</th><th></th></tr></thead>
-          <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name}{p.kind === "third_party" ? <span className="small-muted"> · {p.party_name}</span> : null}</td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.machine || "—"}</td><td>{p.status.replace("_", " ")}</td>
-            <td>{p.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(p.id)}>Open</button>}</td></tr>)}</tbody></table></div>)}
+      {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>{isOwner ? "No batch is planned for this day." : "No batch is open for you right now."}</Empty> : (
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>Batch kg</th><th>Batch no.</th>{!isOwner && <th>Planned for</th>}<th>Status</th>{isOwner && <th>Chemist · period</th>}<th>Dispensed</th><th>Added</th>{isOwner && <th>Final pH</th>}<th></th></tr></thead>
+          <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name}{p.kind === "third_party" ? <span className="small-muted"> · {p.party_name}</span> : null}</td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td>{!isOwner && <td>{p.plan_date}</td>}<td>{p.status.replace("_", " ")}</td>
+            {isOwner && <td>{p.operator_name ? <>{p.operator_name}<div className="small-muted">{p.visible_from} → {p.visible_to}{p.store_visible ? "" : " · hidden from store"}</div></> : <span className="small-muted">Not assigned{p.store_visible ? "" : " · hidden from store"}</span>}</td>}
+            <td>{p.dispensed}/{p.total}</td><td>{p.added}/{p.total}</td>
+            {isOwner && <td>{p.final_ph != null ? <span style={p.ph_out ? { color: "#b45309", fontWeight: 700 } : undefined}>{p.final_ph}{p.ph_out ? " ⚠ out of range" : ""}</span> : "—"}</td>}
+            <td style={{ whiteSpace: "nowrap" }}>{p.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(p.id)}>Open</button>}
+              {isOwner && ["planned", "in_progress"].includes(p.status) && <> <button className="fx-mini" onClick={() => setAssign(p)}>Assign</button></>}
+              {isOwner && p.operator_name && ["planned", "in_progress"].includes(p.status) && <> <button className="fx-mini" onClick={() => extend(p)}>+1 day</button></>}</td></tr>)}</tbody></table></div>)}
       {open && <BatchSheet id={open} onClose={() => { setOpen(null); load(); }} />}
+      {assign && <AssignDialog p={assign} onClose={(done) => { setAssign(null); if (done) load(); }} />}
     </div>
   );
 }
 
+// Owners: who works on this batch, for which dates, and whether the store sees it.
+function AssignDialog({ p, onClose }) {
+  const [people, setPeople] = useState(null);
+  const [f, setF] = useState({ who: "", from: p.visible_from || today(), to: p.visible_to || today(), store: p.store_visible !== false }); const [busy, setBusy] = useState(false);
+  useEffect(() => { rpc("prod_access_list").then((r) => { const on = r.ok ? r.data.filter((x) => x.on) : []; setPeople(on); const me = on.find((x) => x.full_name === p.operator_name); if (me) setF((x) => ({ ...x, who: me.id })); }); }, []); // eslint-disable-line
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  const save = async () => {
+    setBusy(true);
+    const r = await run(supabase.rpc("prod_assign", { p_plan: p.id, p_operator: f.who || null, p_from: f.who ? f.from : null, p_to: f.who ? f.to : null, p_store: f.store }), "Saved");
+    setBusy(false); if (r.ok) onClose(true);
+  };
+  const current = people && p.operator_name && !people.some((x) => x.full_name === p.operator_name);
+  return (
+    <Modal title={`Assign — ${p.name} · ${p.batch_kg} kg`} onClose={() => onClose(false)} actions={<><button className="btn-ghost" onClick={() => onClose(false)}>Cancel</button><button className="btn-primary" disabled={busy || (f.who && (!f.from || !f.to))} onClick={save}>Save</button></>}>
+      {people === null ? <Empty>Loading…</Empty> : <div style={{ display: "grid", gap: 10 }}>
+        <Field label="Chemist (works on this batch)">
+          <select style={FIT} value={f.who} onChange={(e) => set("who", e.target.value)}>
+            <option value="">— nobody —</option>
+            {people.map((x) => <option key={x.id} value={x.id}>{x.full_name}</option>)}
+          </select>
+          {current && <div className="small-muted">{p.operator_name} no longer has Batches access (Access & audit).</div>}
+        </Field>
+        {f.who && <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <Field label="Can see it from"><input type="date" value={f.from} onChange={(e) => set("from", e.target.value)} /></Field>
+          <Field label="until (including)"><input type="date" value={f.to} onChange={(e) => set("to", e.target.value)} /></Field>
+        </div>}
+        <label><input type="checkbox" checked={f.store} onChange={(e) => set("store", e.target.checked)} /> Store people can see this batch (from its planned date, {p.plan_date}) and tick “Dispensed”</label>
+        <p className="small-muted">The chemist sees the batch only inside this period. After it ends it disappears from her screen; use “+1 day” on the list to extend. A new assignment sends her a notification, and the store people too when it becomes visible to them.</p>
+      </div>}
+    </Modal>
+  );
+}
+
+const hhmm = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+// The batch sheet. The store ticks "Dispensed" (optional weight and lot), the chemist ticks "Added", writes notes and finishes the batch with the final readings.
 function BatchSheet({ id, onClose }) {
   const { me } = useData();
-  const [b, setB] = useState(null); const [ent, setEnt] = useState([]); const [ticks, setTicks] = useState({}); const [out, setOut] = useState(""); const [note, setNote] = useState("");
-  const load = useCallback(async () => { const r = await rpc("prod_plan_open", { p_plan: id }); if (!r.ok) { onClose(); return; } setB(r.data); const e = await rpc("prod_entries", { p_plan: id }); if (e.ok) setEnt(e.data); }, [id]); // eslint-disable-line
+  const [b, setB] = useState(null); const [dr, setDr] = useState({}); const [note, setNote] = useState(""); const [fin, setFin] = useState(false);
+  const load = useCallback(async () => { const r = await rpc("prod_sheet_open", { p_plan: id }); if (!r.ok) { onClose(); return; } setB(r.data); }, [id]); // eslint-disable-line
   useEffect(() => { load(); }, [load]);
   if (!b) return <Modal title="Opening…" onClose={onClose}><Empty>Loading…</Empty></Modal>;
-  const started = b.status === "in_progress", done = b.status === "done";
-  const setT = (sr, k, v) => setTicks((t) => ({ ...t, [sr]: { ...(t[sr] || {}), [k]: v } }));
-  const save = async (entry, msg) => { const r = await rpc("prod_entry_add", { p_plan: id, p_entry: entry }); if (r.ok) { toast(msg); load(); } return r.ok; };
-  const saveWeighing = async () => {
-    const lines = b.lines.map((l) => ({ sr: l.sr, ingredient: l.ingredient, required: l.qty, actual: ticks[l.sr]?.actual ?? "", lot: ticks[l.sr]?.lot ?? "" }));
-    if (lines.some((l) => l.actual === "")) { toast("Enter the weight taken for every ingredient", "err"); return; }
-    if (await save({ type: "weighing", lines }, "Weighing saved")) setTicks({});
+  const tp = tickProgress(b.lines); const ph = phState(b.final_ph, b.ph_min, b.ph_max);
+  const setD = (sr, k, v) => setDr((t) => ({ ...t, [sr]: { ...(t[sr] || {}), [k]: v } }));
+  const tick = async (l, kind, done) => {
+    let reason = null;
+    if (!done) { reason = window.prompt(`Why take the tick back for ${l.ingredient}?`); if (!reason || !reason.trim()) return; }
+    const d = dr[l.sr] || {};
+    const r = await rpc("prod_check_set", { p_plan: id, p_sr: l.sr, p_kind: kind, p_done: done, p_kg: kind === "dispensed" && done && d.kg !== undefined && d.kg !== "" ? Number(d.kg) : null, p_lot: kind === "dispensed" && done ? (d.lot || null) : null, p_reason: reason });
+    if (r.ok) load();
   };
-  const mark = async (s) => { const r = await rpc("prod_plan_status", { p_plan: id, p_status: s }); if (r.ok) load(); };
+  const start = async () => { const r = await rpc("prod_plan_status", { p_plan: id, p_status: "in_progress" }); if (r.ok) load(); };
+  const addNote = async () => { const r = await rpc("prod_note_add", { p_plan: id, p_text: note }); if (r.ok) { setNote(""); load(); } };
+  const printIt = () => { const w = window.open("", "_blank"); if (!w) { toast("Allow pop-ups to print the record", "err"); return; } w.document.write(recordHtml(b)); w.document.close(); w.focus(); setTimeout(() => w.print(), 300); };
   const wm = (me?.full_name || "") + " · " + new Date().toLocaleDateString();
+  const dis = { minHeight: 40, minWidth: 110, fontSize: 15 };
   return (
     <Modal title={`${b.name} — ${b.batch_kg} kg${b.batch_no ? " · " + b.batch_no : ""}`} onClose={onClose} xl cls="prod-sheet">
       <div style={{ position: "relative", userSelect: "none" }} onCopy={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
         <style>{`@media print{.prod-sheet{display:none!important}} .prod-wm{position:absolute;inset:0;pointer-events:none;opacity:.07;font-size:28px;transform:rotate(-20deg);display:flex;flex-wrap:wrap;gap:60px;overflow:hidden}`}</style>
         <div className="prod-wm" aria-hidden>{Array.from({ length: 24 }).map((_, i) => <span key={i}>{wm}</span>)}</div>
-        <p className="small-muted">{FLOORS[b.floor]} · formula version {b.version} · {b.kind === "third_party" ? "Third-party: " + b.party_name : "Velite"} · Weigh in total {b.weigh_total} kg to make {b.batch_kg} kg{b.weigh_total > b.batch_kg ? " (extra is water lost by evaporation)" : ""}</p>
-        <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM code</th><th>Required (kg)</th>{started && <><th>Weight taken (kg)</th><th>Lot / batch</th></>}</tr></thead>
-          <tbody>{b.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td className="small-muted">{l.rm_id || "—"}</td><td><b>{l.qty}</b></td>
-            {started && <><td><input type="number" step="0.001" style={{ width: 100 }} value={ticks[l.sr]?.actual ?? ""} onChange={(e) => setT(l.sr, "actual", e.target.value)} /></td><td><input style={{ width: 120 }} value={ticks[l.sr]?.lot ?? ""} onChange={(e) => setT(l.sr, "lot", e.target.value)} /></td></>}</tr>)}</tbody></table></div>
-        {!started && !done && <button className="btn-primary" onClick={() => mark("in_progress")}>Start this batch</button>}
-        {started && <div style={{ marginTop: 10 }}><button className="btn-primary" onClick={saveWeighing}>Save weighing</button></div>}
-        {(started || done) && <>
-          <h4 style={{ marginTop: 16 }}>Notes and output</h4>
-          {started && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input placeholder="Remark (process step, issue, time…)" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1, minWidth: 220 }} />
-            <button className="btn-ghost" disabled={!normName(note)} onClick={async () => { if (await save({ type: "note", text: note }, "Saved")) setNote(""); }}>Add remark</button>
-            <input type="number" step="0.1" placeholder="Output kg" value={out} onChange={(e) => setOut(e.target.value)} style={{ width: 110 }} />
-            <button className="btn-ghost" disabled={!out} onClick={async () => { if (await save({ type: "output", kg: Number(out) }, "Output saved")) setOut(""); }}>Save output</button>
-            <button className="btn-primary" onClick={() => { if (window.confirm("Finish this batch? It cannot be reopened.")) mark("done"); }}>Finish batch</button>
-          </div>}
-          {ent.length > 0 && <ul className="small-muted" style={{ marginTop: 8 }}>{ent.map((e) => <li key={e.id}>{new Date(e.at).toLocaleTimeString()} · {e.by_name} · {e.entry.type === "weighing" ? `weighing of ${e.entry.lines.length} ingredients` : e.entry.type === "output" ? `output ${e.entry.kg} kg` : e.entry.text}</li>)}</ul>}
+        <p className="small-muted">{FLOORS[b.floor]} · formula version {b.version} · {b.kind === "third_party" ? "Third-party: " + b.party_name : "Velite"} · planned {b.plan_date} · Weigh in total {b.weigh_total} kg to make {b.batch_kg} kg{b.weigh_total > b.batch_kg ? " (extra is water lost by evaporation)" : ""}{b.operator_name ? ` · chemist ${b.operator_name}` : ""}</p>
+        <p><b>Dispensed {tp.dispensed} of {tp.total}</b> · <b>Added {tp.added} of {tp.total}</b>{b.status === "done" && <> · <b>Finished</b></>}</p>
+        {b.status === "planned" && b.can_start && <div style={{ margin: "8px 0" }}><button className="btn-primary" style={dis} onClick={start}>Start this batch</button></div>}
+        {b.status === "planned" && !b.can_start && <p className="small-muted">{b.can_dispense ? "Dispense the ingredients below; the chemist starts the batch." : "Waiting to start."}</p>}
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM code</th><th>Required (kg)</th><th>Dispensed (store)</th><th>Added to the batch</th></tr></thead>
+          <tbody>{b.lines.map((l) => { const d = dr[l.sr] || {}; return <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td className="small-muted">{l.rm_id || "—"}</td><td><b>{l.qty}</b></td>
+            <td>{l.dispensed_at ? <div>✅ <b>{l.dispensed_by}</b> · {hhmm(l.dispensed_at)}{l.dispensed_kg != null ? ` · ${l.dispensed_kg} kg` : ""}{l.lot ? ` · lot ${l.lot}` : ""}{b.can_dispense && !l.added_at && <> <button className="fx-mini" onClick={() => tick(l, "dispensed", false)}>Undo</button></>}</div>
+              : b.can_dispense ? <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <input type="number" step="0.001" placeholder="kg (optional)" style={{ width: 110 }} value={d.kg ?? ""} onChange={(e) => setD(l.sr, "kg", e.target.value)} />
+                <input placeholder="lot (optional)" style={{ width: 120 }} value={d.lot ?? ""} onChange={(e) => setD(l.sr, "lot", e.target.value)} />
+                <button className="btn-primary" style={dis} onClick={() => tick(l, "dispensed", true)}>Dispensed</button></div> : <span className="small-muted">Not yet</span>}</td>
+            <td>{l.added_at ? <div>✅ <b>{l.added_by}</b> · {hhmm(l.added_at)}{b.can_add && <> <button className="fx-mini" onClick={() => tick(l, "added", false)}>Undo</button></>}</div>
+              : b.can_add ? <button className="btn-primary" style={dis} disabled={!l.dispensed_at} title={l.dispensed_at ? "" : "The store has not dispensed this yet"} onClick={() => tick(l, "added", true)}>Added</button> : <span className="small-muted">—</span>}</td></tr>; })}</tbody></table></div>
+        {b.status === "done" && <div style={{ margin: "12px 0", padding: 10, border: "1px solid #ccc", borderRadius: 8 }}>
+          <b>Finished{b.done_by_name ? ` by ${b.done_by_name}` : ""}{b.finished_at ? ` · ${hhmm(b.finished_at)}` : ""}</b>
+          <div>Final pH <b style={ph === "out" ? { color: "#b45309" } : undefined}>{b.final_ph}</b>{ph === "out" && <span style={{ color: "#b45309", fontWeight: 700 }}> ⚠ outside the allowed range {b.ph_min} – {b.ph_max}</span>} · Room temperature {b.room_temp} °C · Humidity {b.humidity} %{b.batch_temp != null ? ` · Batch temperature ${b.batch_temp} °C` : ""}{b.actual_kg != null ? ` · Made ${b.actual_kg} kg` : ""}</div>
+          {b.done_exceptions && <div style={{ color: "#b45309" }}>Finished with ingredients not ticked: {b.done_exceptions}</div>}
+        </div>}
+        {(b.status !== "planned" && (b.can_note || b.entries.length > 0)) && <>
+          <h4 style={{ marginTop: 16 }}>Notes / observations</h4>
+          {b.can_note && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input placeholder="What did you see? (colour, smell, foam, temperature, any problem…)" value={note} onChange={(e) => setNote(e.target.value)} style={{ flex: 1, minWidth: 240 }} />
+            <button className="btn-ghost" disabled={!note.trim()} onClick={addNote}>Add note</button></div>}
+          {b.entries.length > 0 && <ul className="small-muted" style={{ marginTop: 8 }}>{b.entries.filter((e) => e.entry.type === "note").map((e) => <li key={e.id}>{hhmm(e.at)} · {e.by_name} · {e.entry.text}</li>)}</ul>}
         </>}
+        <div style={{ marginTop: 14, display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {b.status === "in_progress" && b.can_add && <button className="btn-primary" style={dis} onClick={() => setFin(true)}>Done — finish this batch</button>}
+          {b.owner && <button className="btn-ghost" onClick={printIt}>🖨 Print batch record</button>}
+        </div>
+      </div>
+      {fin && <FinishBatch b={b} missing={tp.missing} onClose={(done) => { setFin(false); if (done) load(); }} />}
+    </Modal>
+  );
+}
+
+// Final readings. Room temperature, humidity and pH are needed; batch temperature and the actual kg are optional.
+function FinishBatch({ b, missing, onClose }) {
+  const [f, setF] = useState({ room: "", humidity: "", ph: "", batchTemp: "", actualKg: "", reason: "" }); const [busy, setBusy] = useState(false);
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v })); const live = phState(f.ph, b.ph_min, b.ph_max);
+  const go = async () => {
+    const c = checkFinish(f, missing); if (!c.ok) { toast(c.error, "err"); return; }
+    if (!window.confirm("Finish this batch? It cannot be reopened by you.")) return;
+    setBusy(true);
+    const r = await rpc("prod_batch_done", { p_plan: b.id, p_room_temp: c.values.room, p_humidity: c.values.humidity, p_ph: c.values.ph, p_batch_temp: c.values.batchTemp, p_actual_kg: c.values.actualKg, p_reason: c.values.reason });
+    setBusy(false);
+    if (r.ok) { toast(r.data?.ph_out ? "Batch finished — the pH is outside the allowed range" : "Batch finished", r.data?.ph_out ? "err" : undefined); onClose(true); }
+  };
+  const num = (k, label, ph, req) => <Field label={label + (req ? " *" : " (optional)")}><input type="number" step="0.1" inputMode="decimal" placeholder={ph} style={{ ...FIT, minHeight: 40, fontSize: 16 }} value={f[k]} onChange={(e) => set(k, e.target.value)} /></Field>;
+  return (
+    <Modal title="Finish this batch — final readings" onClose={() => onClose(false)} actions={<><button className="btn-ghost" onClick={() => onClose(false)}>Cancel</button><button className="btn-primary" disabled={busy} onClick={go}>Done</button></>}>
+      <div style={{ display: "grid", gap: 10 }}>
+        {num("room", "Room temperature (°C)", "e.g. 24", true)}
+        {num("humidity", "Humidity (%)", "e.g. 55", true)}
+        {num("ph", "Final pH" + (b.ph_min != null ? ` (allowed ${b.ph_min} – ${b.ph_max})` : ""), "e.g. 5.6", true)}
+        {live === "out" && <div style={{ color: "#b45309", fontWeight: 700 }}>⚠ This pH is outside the allowed range. You can still finish; Sangeeta will be told.</div>}
+        {num("batchTemp", "Batch temperature (°C)", "", false)}
+        {num("actualKg", "Actual quantity made (kg)", "", false)}
+        {missing > 0 && <Field label={`${missing} ingredient(s) are not ticked as dispensed and added. Why? *`}><textarea style={FIT} rows={2} value={f.reason} onChange={(e) => set("reason", e.target.value)} /></Field>}
       </div>
     </Modal>
   );
@@ -231,11 +320,21 @@ function Formulas() {
       {add && <Upload onClose={() => { setAdd(false); load(); }} />}
       {view && <Modal title={`${view.name} — v${view.version}`} onClose={() => setView(null)}>
         <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM raw material</th><th>kg per 100 kg</th></tr></thead><tbody>{view.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.rm_id ? `${l.rm_id} · ${l.rm_name}` : "—"}{l.rm_name && isJunkRm({ name: l.rm_name }) && <div style={{ color: "#b45309" }}>⚠ not a real raw material: use Edit links</div>}</td><td>{l.qty}</td></tr>)}<tr><td></td><td><b>Total</b></td><td></td><td><b>{view.total}</b></td></tr></tbody></table></div>
+        <PhRange id={view.id} />
         <div style={{ margin: "8px 0" }}><button className="btn-ghost" onClick={() => setEdit(view)}>✎ Edit BOM links</button> <span className="small-muted">Changing a link saves a new version; quantities stay as they are.</span></div>
         <p className="small-muted">Versions: {view.versions.map((v) => `v${v.version} (${new Date(v.at).toLocaleDateString()}, ${v.by})`).join(" · ")}</p>
       </Modal>}
     </div>
   );
+}
+
+// Allowed final pH of a formula (optional). A batch finished outside it shows an amber warning; it never blocks Done.
+function PhRange({ id }) {
+  const [v, setV] = useState(null);
+  useEffect(() => { rpc("prod_formula_ph_get", { p_formula: id }).then((r) => setV(r.ok ? { min: r.data?.ph_min ?? "", max: r.data?.ph_max ?? "" } : { min: "", max: "" })); }, [id]);
+  if (!v) return null;
+  const save = async () => { const r = await run(supabase.rpc("prod_formula_ph", { p_formula: id, p_min: v.min === "" ? null : Number(v.min), p_max: v.max === "" ? null : Number(v.max) }), "pH range saved"); return r.ok; };
+  return <div style={{ margin: "8px 0", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><b>Allowed final pH</b> from <input type="number" step="0.1" style={{ width: 80 }} value={v.min} onChange={(e) => setV({ ...v, min: e.target.value })} /> to <input type="number" step="0.1" style={{ width: 80 }} value={v.max} onChange={(e) => setV({ ...v, max: e.target.value })} /> <button className="fx-mini" onClick={save}>Save</button> <span className="small-muted">Optional; leave both empty for no range.</span></div>;
 }
 
 // Correct the BOM links of a saved formula. Only the links can change; saving makes the next version.
@@ -438,8 +537,8 @@ function Access() {
   const set = async (p, on, kind = "batch") => { const r = await run(supabase.rpc("prod_access_set", { p_user: p.id, p_on: on, p_kind: kind }), on ? "Access given" : "Access removed"); if (r.ok) load(); };
   return (
     <div>
-      <p className="small-muted">Batches access: people see only the batches planned for the day (with the formula scaled to the batch size). Switch access off when it is no longer needed.</p>
-      {people === null ? <Empty>Loading…</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Person</th><th>Batches (see today's formula, enter data)</th><th>Plan (plan the day)</th></tr></thead><tbody>{people.map((p) => <tr key={p.id}><td>{p.full_name}</td><td><label><input type="checkbox" checked={p.on} onChange={(e) => set(p, e.target.checked)} /> {p.on ? "On" : "Off"}</label></td><td><label><input type="checkbox" checked={p.plan} onChange={(e) => set(p, e.target.checked, "plan")} /> {p.plan ? "On" : "Off"}</label></td></tr>)}</tbody></table></div>}
+      <p className="small-muted">Batches access (the chemist): sees only the batches an owner assigns to them, only for the period set there, with the formula scaled to the batch size. Store access: sees a batch from its planned date to tick “Dispensed”, unless an owner hides it. Switch access off when it is no longer needed.</p>
+      {people === null ? <Empty>Loading…</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Person</th><th>Batches (see today's formula, enter data)</th><th>Plan (plan the day)</th><th>Store (tick “Dispensed”)</th></tr></thead><tbody>{people.map((p) => <tr key={p.id}><td>{p.full_name}</td><td><label><input type="checkbox" checked={p.on} onChange={(e) => set(p, e.target.checked)} /> {p.on ? "On" : "Off"}</label></td><td><label><input type="checkbox" checked={p.plan} onChange={(e) => set(p, e.target.checked, "plan")} /> {p.plan ? "On" : "Off"}</label></td><td><label><input type="checkbox" checked={!!p.store} onChange={(e) => set(p, e.target.checked, "store")} /> {p.store ? "On" : "Off"}</label></td></tr>)}</tbody></table></div>}
       <h4 style={{ marginTop: 18 }}>Audit log (latest 300)</h4>
       <div className="table-wrap" style={{ maxHeight: 360, overflow: "auto" }}><table className="tbl"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Detail</th></tr></thead><tbody>{log.map((l) => <tr key={l.id}><td>{new Date(l.at).toLocaleString()}</td><td>{l.actor_name}</td><td>{l.action}</td><td>{l.detail}</td></tr>)}</tbody></table></div>
     </div>
