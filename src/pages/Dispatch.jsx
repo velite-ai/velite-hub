@@ -3,7 +3,7 @@ import { partyProducts, partyOptions, linkedParty, matchByName, dispatchPrefill,
 import { norm, view } from "../lib/partyMaster.js";
 import { billItems, billRow, billGaps } from "../lib/dispatchBill.js";
 import DispatchReady from "../components/DispatchReady";
-import { readyRows, readyStats, lorryGroups, howOf } from "../lib/dispatchReady.js";
+import { readyRows, frReadyRows, readyStats, lorryGroups, howOf } from "../lib/dispatchReady.js";
 import TpSendToParty from "../components/TpSendToParty";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
@@ -35,7 +35,9 @@ export default function Dispatch() {
   const stats = useMemo(() => dayStats(entries, day), [entries, day]);
   const { tpoOrders } = useData();
   const rr = useMemo(() => readyRows({ orders: tpoOrders.rows, packed: dispatchPacked.rows, entries, lines, info: dispatchOrderInfo.rows, day }), [tpoOrders.rows, dispatchPacked.rows, entries, lines, dispatchOrderInfo.rows, day]);
-  const rs = useMemo(() => readyStats(rr), [rr]);
+  const rf = useMemo(() => frReadyRows({ frOrders: frOrders.rows, packed: dispatchPacked.rows, entries, info: dispatchOrderInfo.rows, day }), [frOrders.rows, dispatchPacked.rows, entries, dispatchOrderInfo.rows, day]);
+  const [kind, setKind] = useState("tp");
+  const rs = useMemo(() => readyStats([...rr, ...rf]), [rr, rf]); const rsT = useMemo(() => readyStats(rr), [rr]); const rsF = useMemo(() => readyStats(rf), [rf]);
   const prog = useMemo(() => { const m = {}; for (const l of lines) if (!m[l.order_id]) m[l.order_id] = orderProgress(tpoOrders.rows.find((o) => o.id === l.order_id), entries, lines); return m; }, [entries, lines, tpoOrders.rows]);
   const itemsOf = (e) => itemsText(e, lines, tpoOrders.rows);
   const splitOrder = (e) => lines.filter((l) => l.entry_id === e.id).map((l) => prog[l.order_id]).find((p) => p && p.count > 1);
@@ -96,19 +98,20 @@ export default function Dispatch() {
       </div>
       <div className="dp-day">{dayName(day)}, {fmtDate(day)}{isToday ? " · Today" : ""}</div>
       <div className="dp-kpis">
-        <div className="dp-k main"><small>Ready (packed, not yet dispatched)</small><b>{rs.ready}</b><span>boxes · {rs.parties} part{rs.parties === 1 ? "y" : "ies"} waiting</span><i>Third-party (A) · Franchisee (B) comes next</i></div>
-        <div className="dp-k"><small>Going {isToday ? "today" : "this day"}</small><b>{rs.toGo}</b><span>boxes ticked, still to go</span></div>
-        <div className="dp-k"><small>Dispatched {isToday ? "today" : "this day"}</small><b>{rs.dispatched}</b><span>boxes</span></div>
-        <div className="dp-k"><small>Balance (not yet sent)</small><b>{rs.balance}</b><span>boxes · Ready = Going + Dispatched + Balance</span></div>
+        <div className="dp-k main"><small>Ready (packed, not yet dispatched)</small><b>{rs.ready}</b><span>boxes · {rs.parties} part{rs.parties === 1 ? "y" : "ies"} waiting</span><i>Third-party (A) {rsT.ready} · Franchisee (B) {rsF.ready}</i></div>
+        <div className="dp-k"><small>Going {isToday ? "today" : "this day"}</small><b>{rs.toGo}</b><span>boxes ticked, still to go</span><i>A {rsT.toGo} · B {rsF.toGo}</i></div>
+        <div className="dp-k"><small>Dispatched {isToday ? "today" : "this day"}</small><b>{rs.dispatched}</b><span>boxes</span><i>A {rsT.dispatched} · B {rsF.dispatched}</i></div>
+        <div className="dp-k"><small>Balance (not yet sent)</small><b>{rs.balance}</b><span>boxes · Ready = Going + Dispatched + Balance</span><i>A {rsT.balance} · B {rsF.balance}</i></div>
       </div>
-      <div className="fx-tabs"><button className={tab === "readyp" ? "on" : ""} onClick={() => setTab("readyp")}>Ready party-wise ({rr.filter((r) => r.balance > 0).length})</button><button className={tab === "today" ? "on" : ""} onClick={() => setTab("today")}>{isToday ? "Today" : "This day"} ({going.length + gone.length})</button><button className={tab === "ready" ? "on" : ""} onClick={() => setTab("ready")}>Bills not ticked ({ready.length})</button><button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>History</button></div>
+      <div className="fx-tabs"><button className={tab === "readyp" ? "on" : ""} onClick={() => setTab("readyp")}>Ready party-wise ({[...rr, ...rf].filter((r) => r.balance > 0).length})</button><button className={tab === "today" ? "on" : ""} onClick={() => setTab("today")}>{isToday ? "Today" : "This day"} ({going.length + gone.length})</button><button className={tab === "ready" ? "on" : ""} onClick={() => setTab("ready")}>Bills not ticked ({ready.length})</button><button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>History</button></div>
       {tab !== "history" && tab !== "readyp" && unlinkedCount(entries, tpoParties.rows, frPartners.rows) > 0 && <div className="small-muted" style={{ color: "#b45309", margin: "4px 0" }}>{unlinkedCount(entries, tpoParties.rows, frPartners.rows)} open bill(s) are not linked to the Party master (marked “unlinked”). Open the bill and choose the party from the list.</div>}
       {tab === "readyp" && <div className="dp-filter"><input className="form-inp" placeholder="Search party or product" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
       {tab !== "history" && tab !== "readyp" && <div className="dp-filter"><input className="form-inp" placeholder="Search party, invoice or product" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="inp inp-filter" value={src} onChange={(e) => setSrc(e.target.value)}><option value="all">Franchisee + Third-party</option><option value="fr">Franchisee only</option><option value="tp">Third-party only</option></select>
         <span className="fx-sp" /><button className="btn-ghost sm" onClick={csv}>📗 Excel</button><button className="btn-ghost sm" onClick={() => sheet("print")}>🖨 Print</button><button className="btn-ghost sm" onClick={() => sheet("download")}>⬇ PDF</button></div>}
 
-      {tab === "readyp" && <DispatchReady rows={rr} day={day} q={q} names={names} onMakeBill={(r) => setForm({ seed: { source: "tp", party_name: r.party, tpo_party_id: r.partyId || "", tpo_order_id: r.id, product: r.order.brand_name || "" } })} />}
+      {tab === "readyp" && <div className="fx-tabs" style={{ marginTop: 0 }}><button className={kind === "tp" ? "on" : ""} onClick={() => setKind("tp")}>Third-party (A) · {rsT.ready} boxes</button><button className={kind === "fr" ? "on" : ""} onClick={() => setKind("fr")}>Franchisee (B) · {rsF.ready} boxes</button></div>}
+      {tab === "readyp" && <DispatchReady key={kind} kind={kind} rows={kind === "fr" ? rf : rr} day={day} q={q} names={names} onMakeBill={(r) => setForm({ seed: { source: "tp", party_name: r.party, tpo_party_id: r.partyId || "", tpo_order_id: r.id, product: r.order.brand_name || "" } })} />}
 
       {tab === "today" && <>
         {going.length > 0 && <div className="fx-card"><div className="fx-card-h"><h3>By lorry / how to send</h3></div>
