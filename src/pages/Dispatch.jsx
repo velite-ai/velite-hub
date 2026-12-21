@@ -6,7 +6,7 @@ import DispatchReady from "../components/DispatchReady";
 import DispatchBalance from "../components/DispatchBalance";
 import { readyRows, frReadyRows, readyStats, balanceRows, lorryGroups, howOf } from "../lib/dispatchReady.js";
 import TpSendToParty from "../components/TpSendToParty";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtDate } from "../lib/dates";
@@ -24,13 +24,32 @@ const inr = (v) => (v == null || v === "" ? "—" : `₹${Number(v).toLocaleStri
 const dayName = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", timeZone: "UTC" });
 const WARN_COL = { pi: "#b45309", pay: "#b91c1c", how: "#6b7280" };
 
+// the four steps, always on top of the page; can be hidden and brought back
+const HELP_KEY = "dispatch_help_hidden";
+function HowTo() {
+  const [hide, setHide] = useState(() => { try { return localStorage.getItem(HELP_KEY) === "1"; } catch { return false; } });
+  const set = (v) => { setHide(v); try { localStorage.setItem(HELP_KEY, v ? "1" : "0"); } catch { /* the page still works without it */ } };
+  if (hide) return <div style={{ margin: "0 0 8px" }}><button className="fx-mini" onClick={() => set(false)}>? How to use this page</button></div>;
+  const step = (n, t, d) => <div style={{ flex: "1 1 210px", minWidth: 200 }}><div style={{ fontWeight: 700 }}><span style={{ display: "inline-block", width: 22, height: 22, lineHeight: "22px", textAlign: "center", borderRadius: 11, background: "#0d9488", color: "#fff", marginRight: 6, fontSize: 13 }}>{n}</span>{t}</div><div className="small-muted" style={{ marginTop: 2 }}>{d}</div></div>;
+  return <div className="dp-beta" style={{ background: "#f0fdfa", borderColor: "#99f6e4", color: "#0f172a" }}>
+    <div style={{ display: "flex", alignItems: "center", marginBottom: 6 }}><b>How to use this page</b><span className="fx-sp" /><button className="fx-mini" onClick={() => set(true)}>Hide</button></div>
+    <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+      {step(1, "Store packs the boxes", "The store gives the packing slip to Head Office.")}
+      {step(2, "Type the packing slip", "In “① Ready & plan” press “＋ Packing slip”. Choose Third-party or Franchisee, the party, the order, and type the boxes. Save.")}
+      {step(3, "Plan the lorry", "Open the party. Type today's boxes against each order, choose how to send, press “Send today”. Part quantity is fine.")}
+      {step(4, "When it leaves", "In “② Today's lorry” press “Dispatched” and add the LR number. Franchisee orders are marked by the console.")}
+    </div>
+    <div className="small-muted" style={{ marginTop: 6 }}>Boxes not yet sent show in <b>Balance</b>. Past days are in <b>History</b>. Payment and proforma only show yellow warnings; you decide what goes.</div>
+  </div>;
+}
+
 export default function Dispatch() {
   const { dispatchEntries, frOrders, dispatchTransporters, me, tpoParties, frPartners, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo } = useData();
   const lines = dispatchEntryOrders.rows;
   const names = useMemo(() => dispatchTransporters.rows.filter((r) => r.active !== false).map((r) => r.name), [dispatchTransporters.rows]);
   const entries = dispatchEntries.rows;
   const today = istDate();
-  const [day, setDay] = useState(today); const [tab, setTab] = useState("readyp");
+  const [histOpen, setHistOpen] = useState({}); const [day, setDay] = useState(today); const [tab, setTab] = useState("readyp");
   const [form, setForm] = useState(null); const [dispatching, setDispatching] = useState(null); const [cancelling, setCancelling] = useState(null); const [sel, setSel] = useState({});
   const [q, setQ] = useState(""); const [src, setSrc] = useState("all");
   const stats = useMemo(() => dayStats(entries, day), [entries, day]);
@@ -48,7 +67,7 @@ export default function Dispatch() {
   const going = sortRows(live.filter((e) => isGoing(e, day) && !e.dispatched_on && match(e)));
   const gone = sortRows(live.filter((e) => e.dispatched_on === day && match(e)));
   const ready = sortRows(live.filter((e) => isBalance(e, day) && match(e)));
-  const hist = useMemo(() => history(entries, addDays(today, -60), today), [entries, today]);
+  const hist = useMemo(() => history(entries, addDays(today, -90), today), [entries, today]);
   const isToday = day === today;
   const [syncing, setSyncing] = useState(false); const [lastSync, setLastSync] = useState(null);
   const syncConsole = async (silent) => { setSyncing(true); try { const r = await supabase.functions.invoke("dispatch-sync", { body: {} }); let msg = r.error?.message; try { const j = await r.error?.context?.json?.(); if (j?.error) msg = j.error; } catch { /* keep message */ }
@@ -89,14 +108,13 @@ export default function Dispatch() {
 
   return (
     <div className="fx dp">
-      <div className="dp-beta"><b>BETA</b> This board is being tried by Head Office before it goes to the team. Tell Sanjiv what is missing or wrong. Franchisee orders and their dispatch details (transporter, LR, vehicle, e-way bill) come from the console by themselves; pick the order in <i>Add boxes</i>. Third-party dispatch details are typed here.</div>
+      <HowTo />
       <div className="fx-bar">
         <div><h3 style={{ margin: 0 }}>Dispatch</h3><div className="small-muted">Boxes and bills going out · franchisee and third-party together</div></div>
         <span className="fx-sp" />
         <div className="dp-date"><button className="fx-mini" onClick={() => setDay(addDays(day, -1))}>◀</button><input type="date" className="form-inp" value={day} onChange={(e) => e.target.value && setDay(e.target.value)} /><button className="fx-mini" onClick={() => setDay(addDays(day, 1))}>▶</button>{!isToday && <button className="fx-mini" onClick={() => setDay(today)}>Today</button>}</div>
         {lastSync && <span className="small-muted" title="The board reads the console by itself every 5 minutes">Console read {lastSync.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false })}</span>}
         <button className="btn-ghost sm" onClick={() => syncConsole(false)} disabled={syncing} title="Reads the franchisee orders and their dispatch details from the console">{syncing ? "Reading…" : "↻ Franchisee orders"}</button>
-        <button className="btn-primary sm" onClick={() => setForm({})}>＋ Add boxes</button>
       </div>
       <div className="dp-day">{dayName(day)}, {fmtDate(day)}{isToday ? " · Today" : ""}</div>
       <div className="dp-kpis">
@@ -105,7 +123,8 @@ export default function Dispatch() {
         <div className="dp-k"><small>Dispatched {isToday ? "today" : "this day"}</small><b>{rs.dispatched}</b><span>boxes</span><i>A {rsT.dispatched} · B {rsF.dispatched}</i></div>
         <div className="dp-k"><small>Balance (not yet sent)</small><b>{rs.balance}</b><span>boxes · Ready = Going + Dispatched + Balance</span><i>A {rsT.balance} · B {rsF.balance}</i></div>
       </div>
-      <div className="fx-tabs"><button className={tab === "readyp" ? "on" : ""} onClick={() => setTab("readyp")}>Ready party-wise ({[...rr, ...rf].filter((r) => r.balance > 0).length})</button><button className={tab === "balance" ? "on" : ""} onClick={() => setTab("balance")}>Balance ({balParties.length}{balParties.some((g) => g.level !== "ok") ? " ⚠" : ""})</button><button className={tab === "today" ? "on" : ""} onClick={() => setTab("today")}>{isToday ? "Today" : "This day"} ({going.length + gone.length})</button><button className={tab === "ready" ? "on" : ""} onClick={() => setTab("ready")}>Bills not ticked ({ready.length})</button><button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>History</button></div>
+      <div className="fx-tabs"><button className={tab === "readyp" ? "on" : ""} onClick={() => setTab("readyp")}>① Ready &amp; plan ({[...rr, ...rf].filter((r) => r.balance > 0).length})</button><button className={tab === "today" ? "on" : ""} onClick={() => setTab("today")}>② {isToday ? "Today's lorry" : "Lorry of this day"} ({going.length + gone.length})</button><button className={tab === "balance" ? "on" : ""} onClick={() => setTab("balance")}>Balance ({balParties.length}{balParties.some((g) => g.level !== "ok") ? " ⚠" : ""})</button><button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>History</button></div>
+      <div className="small-muted" style={{ margin: "2px 0 8px" }}>{{ readyp: "Boxes packed and waiting. Type the boxes going today against each order and press “Send today”.", today: "The bills ticked for this day. When a lorry leaves, press “Dispatched” and add the LR number.", balance: "Boxes packed but not yet sent, with the reason they are waiting.", history: "Every day's dispatch. Press a day to see which bills went." }[tab]}</div>
       {tab !== "history" && tab !== "readyp" && tab !== "balance" && unlinkedCount(entries, tpoParties.rows, frPartners.rows) > 0 && <div className="small-muted" style={{ color: "#b45309", margin: "4px 0" }}>{unlinkedCount(entries, tpoParties.rows, frPartners.rows)} open bill(s) are not linked to the Party master (marked “unlinked”). Open the bill and choose the party from the list.</div>}
       {(tab === "readyp" || tab === "balance") && <div className="dp-filter"><input className="form-inp" placeholder="Search party or product" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
       {tab !== "history" && tab !== "readyp" && tab !== "balance" && <div className="dp-filter"><input className="form-inp" placeholder="Search party, invoice or product" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -114,7 +133,7 @@ export default function Dispatch() {
 
       {tab === "readyp" && balParties.some((g) => g.level !== "ok") && <div className="small-muted" style={{ color: "#b45309", margin: "4px 0" }}>⚠ {balParties.filter((g) => g.level !== "ok").length} part{balParties.filter((g) => g.level !== "ok").length === 1 ? "y has" : "ies have"} boxes waiting 3 days or more — see the Balance tab.</div>}
       {tab === "readyp" && <div className="fx-tabs" style={{ marginTop: 0 }}><button className={kind === "tp" ? "on" : ""} onClick={() => setKind("tp")}>Third-party (A) · {rsT.ready} boxes</button><button className={kind === "fr" ? "on" : ""} onClick={() => setKind("fr")}>Franchisee (B) · {rsF.ready} boxes</button></div>}
-      {tab === "readyp" && <DispatchReady key={kind} kind={kind} rows={kind === "fr" ? rf : rr} day={day} q={q} names={names} onMakeBill={(r) => setForm({ seed: { source: "tp", party_name: r.party, tpo_party_id: r.partyId || "", tpo_order_id: r.id, product: r.order.brand_name || "" } })} />}
+      {tab === "readyp" && <DispatchReady key={kind} kind={kind} rows={kind === "fr" ? rf : rr} day={day} q={q} names={names} />}
 
       {tab === "balance" && <DispatchBalance rows={[...rr, ...rf]} day={day} q={q} />}
 
@@ -123,7 +142,7 @@ export default function Dispatch() {
           <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>How to send</th><th className="r">Boxes</th><th className="r">Bills</th><th>Parties</th></tr></thead><tbody>{lorryGroups(going).map((g) => <tr key={g.label}><td><b>{g.label}</b></td><td className="r"><b>{g.boxes}</b></td><td className="r">{g.bills}</td><td className="small-muted">{g.parties.join(" · ")}</td></tr>)}</tbody></table></div></div>}
         <div className="fx-card"><div className="fx-card-h"><h3>To dispatch ({tot(going)} boxes · {going.length} bill{going.length === 1 ? "" : "s"})</h3><span className="fx-sp" />
           {chosen(going).length > 0 && <><span className="small-muted">{chosen(going).length} selected</span>{chosen(going).some(isConsoleLinked) && <span className="small-muted">{chosen(going).filter(isConsoleLinked).length} wait for the console</span>}{chosen(going).some((e) => !isConsoleLinked(e)) && <button className="btn-primary sm" onClick={() => setDispatching(chosen(going).filter((e) => !isConsoleLinked(e)))}>Mark dispatched</button>}<button className="btn-ghost sm" onClick={() => patch(chosen(going).map((e) => e.id), { plan_date: null }, "Taken off the day")}>Untick</button></>}</div>
-          {going.length === 0 ? <Empty>Nothing ticked for dispatch. Tick bills in the “Ready, not ticked” tab once the party has approved the proforma.</Empty> :
+          {going.length === 0 ? <Empty>Nothing is ticked for this day. Go to “① Ready &amp; plan”, open a party, type today's boxes and press “Send today”.</Empty> :
             <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{going.map((e) => <Row key={e.id} e={e} check actions={<>{edit(e)}{isConsoleLinked(e) ? <span className="small-muted" title="Franchisee dispatch is entered in the console; it appears here by itself">waits for console</span> : <button className="fx-mini" onClick={() => setDispatching([e])}>Dispatched</button>}</>} />)}</tbody>
               <tfoot><tr><td /><td><b>Total</b></td><td /><td>{going.length} bill{going.length === 1 ? "" : "s"}</td><td className="r"><b>{tot(going)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>
         <div className="fx-card"><div className="fx-card-h"><h3>Dispatched ({tot(gone)} boxes · {gone.length} bill{gone.length === 1 ? "" : "s"})</h3></div>
@@ -131,15 +150,10 @@ export default function Dispatch() {
             <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{gone.map((e) => <Row key={e.id} e={e} actions={isConsoleLinked(e) ? <span className="small-muted">from the console</span> : <><button className="fx-mini" onClick={() => setDispatching([e])}>Details</button><BillSend entry={e} /><button className="fx-mini" onClick={() => { if (window.confirm("Put this bill back to “still to dispatch”?")) patch([e.id], { dispatched_on: null, lr_no: null, lr_date: null, vehicle_no: null, eway_no: null }, "Put back"); }}>Undo</button></>} />)}</tbody></table></div>}</div>
       </>}
 
-      {tab === "ready" && <div className="fx-card"><div className="fx-card-h"><h3>Ready, not ticked ({tot(ready)} boxes · {ready.length} bill{ready.length === 1 ? "" : "s"})</h3><span className="fx-sp" />
-        {chosen(ready).length > 0 && <><span className="small-muted">{chosen(ready).length} selected</span><button className="btn-primary sm" onClick={() => plan(chosen(ready), day)}>Tick for {isToday ? "today" : fmtDate(day)}</button>{day === today && <button className="btn-ghost sm" onClick={() => plan(chosen(ready), addDays(today, 1))}>Tick for tomorrow</button>}</>}</div>
-        {ready.length === 0 ? <Empty>No other boxes are waiting.</Empty> :
-          <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{ready.map((e) => <Row key={e.id} e={e} check actions={<>{edit(e)}<button className="fx-mini" onClick={() => plan([e], day)}>Tick</button></>} />)}</tbody>
-            <tfoot><tr><td /><td><b>Total</b></td><td /><td>{ready.length} bill{ready.length === 1 ? "" : "s"}</td><td className="r"><b>{tot(ready)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>}
-
-      {tab === "history" && <div className="fx-card"><div className="fx-card-h"><h3>Last 60 days: what went out</h3><span className="fx-sp" /><button className="btn-ghost sm" onClick={histCsv}>📗 Excel</button></div>
+      {tab === "history" && <div className="fx-card"><div className="fx-card-h"><h3>Last 90 days: what went out, day by day</h3><span className="fx-sp" /><button className="btn-ghost sm" onClick={histCsv}>📗 Excel</button></div>
         {hist.length === 0 ? <Empty>Nothing has been dispatched on this board yet.</Empty> : <div className="table-wrap"><table className="tbl"><thead><tr><th>Day</th><th className="r">Boxes</th><th className="r">Bills</th><th className="r">Parties</th><th className="r">Franchisee boxes</th><th className="r">Third-party boxes</th><th /></tr></thead>
-          <tbody>{hist.map((h) => <tr key={h.day}><td><b>{fmtDate(h.day)}</b> <span className="small-muted">{dayName(h.day)}</span></td><td className="r"><b>{h.boxes}</b></td><td className="r">{h.bills}</td><td className="r">{h.parties}</td><td className="r">{h.fr} <span className="small-muted">({h.frBills})</span></td><td className="r">{h.tp} <span className="small-muted">({h.tpBills})</span></td><td><button className="fx-mini" onClick={() => { setDay(h.day); setTab("today"); }}>Open day</button></td></tr>)}</tbody></table></div>}</div>}
+          <tbody>{hist.map((h) => <Fragment key={h.day}><tr onClick={() => setHistOpen((x) => ({ ...x, [h.day]: !x[h.day] }))} style={{ cursor: "pointer" }}><td><b>{histOpen[h.day] ? "▾" : "▸"} {fmtDate(h.day)}</b> <span className="small-muted">{dayName(h.day)}</span></td><td className="r"><b>{h.boxes}</b></td><td className="r">{h.bills}</td><td className="r">{h.parties}</td><td className="r">{h.fr} <span className="small-muted">({h.frBills})</span></td><td className="r">{h.tp} <span className="small-muted">({h.tpBills})</span></td><td><button className="fx-mini" onClick={(ev) => { ev.stopPropagation(); setDay(h.day); setTab("today"); }}>Open day</button></td></tr>
+            {histOpen[h.day] && <tr><td colSpan={7} style={{ background: "#f8fafc", paddingLeft: 24 }}><table className="tbl dp-t"><thead><tr><th>Party</th><th>Type</th><th className="r">Boxes</th><th>How sent</th><th>LR no.</th><th>Invoice / PI</th></tr></thead><tbody>{sortRows(live.filter((e) => e.dispatched_on === h.day)).map((e) => <tr key={e.id}><td><b>{e.party_name}</b><div className="small-muted">{e.product || ""}</div></td><td><span className={`dp-src ${e.source}`}>{SRC[e.source]}</span></td><td className="r"><b>{e.cases}</b></td><td>{how(e) || "—"}</td><td className="mono">{e.lr_no || "—"}</td><td className="mono">{e.ref_no || "—"}</td></tr>)}</tbody></table></td></tr>}</Fragment>)}</tbody></table></div>}</div>}
 
       {form && <EntryForm entry={form.id ? form : null} seed={form.seed} day={day} frOrders={frOrders.rows} entries={entries} me={me} names={names} onNewCarrier={() => dispatchTransporters.reload()} onAnother={form.id && form.tpo_order_id ? () => setForm({ seed: form }) : null} onCancel={form.id ? () => { setCancelling(form); setForm(null); } : null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); }} />}
       {dispatching && <DispatchForm rows={dispatching} names={names} onNewCarrier={() => dispatchTransporters.reload()} onClose={() => setDispatching(null)} onSaved={() => { setDispatching(null); setSel({}); dispatchEntries.reload(); }} />}
