@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtD, todayISO, addDays } from "../lib/qc";
@@ -19,7 +19,9 @@ export default function TemplateReport({ spec, title }) {
   const [mine, setMine] = useState([]);
   const [auto, setAuto] = useState({});
   const [products, setProducts] = useState([]);
-  const [st, setSt] = useState(() => stateFromAnswers(spec, []));
+  const [st, setStRaw] = useState(() => stateFromAnswers(spec, []));
+  const dirty = useRef(false); const shown = useRef(date); // true once the person has typed on this day: a late reply from the server must never wipe it
+  const setSt = (f) => { dirty.current = true; setStRaw(f); };
   const [autoL, setAutoL] = useState(null);
   const [busy, setBusy] = useState(false);
   const current = mine.find((r) => r.report_date === date);
@@ -30,11 +32,11 @@ export default function TemplateReport({ spec, title }) {
   const hasProducts = (spec.sections || []).some((s) => s.type === "lines" && s.product !== false);
   useEffect(() => { if (hasProducts) loadProducts().then(setProducts); }, [hasProducts]);
   useEffect(() => { let live = true; setAuto({}); if (autoKeys.length) loadAuto(autoKeys, me, dayRange(date)).then((a) => { if (live) setAuto(a); }); return () => { live = false; }; }, [date, autoKeys, me.id]); // eslint-disable-line
-  useEffect(() => { setSt(stateFromAnswers(spec, current?.answers)); }, [date, current?.id, current?.updated_at, spec]); // eslint-disable-line
+  useEffect(() => { if (shown.current !== date) { shown.current = date; dirty.current = false; } if (dirty.current) return; setStRaw(stateFromAnswers(spec, current?.answers)); }, [date, current?.id, current?.updated_at, spec]); // eslint-disable-line
   // packing numbers filled from Production → Packing for that day (only into sections still empty, and never over a saved report)
   const autoSecs = useMemo(() => (spec.sections || []).filter((x) => x.type === "lines" && x.auto), [spec]);
   useEffect(() => { let live = true; setAutoL(null); if (autoSecs.length) loadPackDay(date).then((a) => { if (live) setAutoL(a || {}); }); return () => { live = false; }; }, [date, autoSecs]);
-  const fillAuto = (force) => setSt((s) => { const lines = { ...s.lines }; for (const sec of autoSecs) { const rows = autoL?.[sec.auto] || []; if (rows.length && (force || !(lines[sec.id] || []).some((r) => (r.product || "").trim() || String(r.qty ?? "").trim()))) lines[sec.id] = rows; } return { ...s, lines }; });
+  const fillAuto = (force) => setStRaw((s) => { const lines = { ...s.lines }; for (const sec of autoSecs) { const rows = autoL?.[sec.auto] || []; if (rows.length && (force || !(lines[sec.id] || []).some((r) => (r.product || "").trim() || String(r.qty ?? "").trim()))) lines[sec.id] = rows; } return { ...s, lines }; });
   useEffect(() => { if (autoL && !current) fillAuto(false); }, [autoL, current?.id, date]); // eslint-disable-line
 
   const countOf = (it) => (st.counts[it.key] !== undefined ? st.counts[it.key] : it.auto && auto[it.auto]?.length ? String(auto[it.auto].length) : "");
@@ -49,7 +51,7 @@ export default function TemplateReport({ spec, title }) {
     const answers = buildAnswers(spec, { ...st, counts, names });
     if (!answers.length) { setBusy(false); return toast("Nothing to report yet. Tick or fill at least one thing.", "err"); }
     const r = await run(supabase.from("hub_daily_reports").upsert({ user_id: me.id, report_date: date, answers }, { onConflict: "user_id,report_date" }), current ? "Report updated" : "Report submitted. Thank you!");
-    setBusy(false); if (r.ok) loadMine();
+    setBusy(false); if (r.ok) { dirty.current = false; loadMine(); }
   };
 
   const seg = { display: "flex", flexWrap: "wrap", gap: 8 };
