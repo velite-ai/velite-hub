@@ -121,8 +121,9 @@ function Bell({ alerts, go }) {
     if (n.entity_type === "holiday") window.location.hash = "myday";
     if (n.entity_type === "quote") window.location.hash = "quotes";
     if (n.entity_type === "tpo") window.location.hash = "tpo";
+    if (n.entity_type === "production") window.location.hash = "production";
   };
-  const icon = { holiday: "🎉", assigned: "📌", helper: "🤝", moved: "↪️", status: "🔄", done: "✅", comment: "💬", due: "⏰", overdue: "🔴", escalated: "⬆️", material: "📦", goal: "🧭", qc: "🧪", report_due: "📝", quote_followup: "📑", report_missed: "⏰", report_thanks: "🌟", thanks: "👏" };
+  const icon = { holiday: "🎉", assigned: "📌", helper: "🤝", moved: "↪️", status: "🔄", done: "✅", comment: "💬", due: "⏰", overdue: "🔴", escalated: "⬆️", material: "📦", goal: "🧭", qc: "🧪", report_due: "📝", quote_followup: "📑", production_assigned: "🏭", production_dispense: "⚖️", production_done: "✅", report_missed: "⏰", report_thanks: "🌟", thanks: "👏" };
   const n = unread.length + alerts;
   return (
     <div className="bell-wrap">
