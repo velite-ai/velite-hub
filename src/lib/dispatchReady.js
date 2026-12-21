@@ -44,7 +44,7 @@ export function readyRows({ orders, packed, entries, lines, info, day, from = RE
     if (!packedBoxes && !sentBefore && !dispatchedDay && !planned) continue;
     const ready = packedBoxes - sentBefore;
     const i = infoOf.get(o.id);
-    const r = { order: o, id: o.id, party: o.company_name || "", partyId: o.party_id || null, product: [o.brand_name, o.pack_size].filter(Boolean).join(" "), orderBoxes: n(o.total_boxes) || null,
+    const r = { kind: "tp", order: o, id: o.id, party: o.company_name || "", partyId: o.party_id || null, product: [o.brand_name, o.pack_size].filter(Boolean).join(" "), orderBoxes: n(o.total_boxes) || null,
       packed: packedBoxes, slips, sentBefore, ready, dispatched: dispatchedDay, toGo: planned, balance: ready - dispatchedDay - planned, bills,
       value: n(o.order_value), received: n(i?.received), pi: i?.pi_state || "none" };
     r.warnings = orderWarnings(r);
@@ -118,4 +118,58 @@ export function lorryGroups(bills) {
     const g = m.get(k); g.bills += 1; g.boxes += Number(e.cases) || 0; g.parties.add(String(e.party_name || "").trim());
   }
   return [...m.values()].map((g) => ({ ...g, parties: [...g.parties].sort() })).sort((a, b) => (a.label.startsWith("How to send not") - b.label.startsWith("How to send not")) || a.label.localeCompare(b.label));
+}
+
+// ---- Phase 3: franchisee orders (read from the console into fr_orders; the console only supplies the list of orders) ----
+// Every order the console does not show as dispatched can be picked; Head Office decides by typing a packing slip.
+const FR_GONE = /cancel|reject|deliver|transit|dispatch/i;
+export const frDispatched = (f) => !!f.dispatched_at || !!String(f.builty_no || "").trim() || FR_GONE.test(String(f.status || ""));
+export const frOpen = (f) => !frDispatched(f);
+const frPiDefault = (f) => (/proforma (sent|accepted)|payment received|processing/i.test(String(f.status || "")) ? "shared" : String(f.proforma_no || "").trim() ? "made" : "none");
+
+export function frReadyRows({ frOrders, packed, entries, info, day, from = READY_FROM }) {
+  const infoOf = new Map(info.filter((i) => i.fr_order_id).map((i) => [i.fr_order_id, i]));
+  const rows = [];
+  for (const f of frOrders) {
+    const slips = packed.filter((p) => p.fr_order_id === f.id && !p.cancelled_at && p.packed_on <= day);
+    const packedBoxes = slips.reduce((t, p) => t + n(p.boxes), 0);
+    let sentBefore = 0, dispatchedDay = 0, planned = 0, bills = 0;
+    for (const e of entries) {
+      if (e.source !== "fr" || e.fr_order_id !== f.id || e.cancelled_at || String(e.created_at || "") < from) continue;
+      const c = n(e.cases);
+      if (e.dispatched_on) { if (e.dispatched_on < day) sentBefore += c; else if (e.dispatched_on === day) dispatchedDay += c; }
+      else if (e.plan_date && e.plan_date <= day) { planned += c; bills += 1; }
+    }
+    // the console says it has gone and no bill of ours is active today: nothing is left to plan
+    if (frDispatched(f) && !dispatchedDay && !planned) continue;
+    if (!packedBoxes && !sentBefore && !dispatchedDay && !planned) continue;
+    const ready = packedBoxes - sentBefore;
+    const i = infoOf.get(f.id);
+    const r = { kind: "fr", order: f, id: f.id, party: f.party_name || "", partyId: f.party_code || null, product: `Order ${f.id}${String(f.proforma_no || "").trim() ? ` · PI ${f.proforma_no}` : ""}`, orderBoxes: n(f.cases) || null,
+      packed: packedBoxes, slips, sentBefore, ready, dispatched: dispatchedDay, toGo: planned, balance: ready - dispatchedDay - planned, bills,
+      value: n(f.net_payable), received: i ? n(i.received) : n(f.payment_amount), pi: i?.pi_state || frPiDefault(f) };
+    r.warnings = orderWarnings(r);
+    rows.push(r);
+  }
+  return rows;
+}
+
+// franchisee: the console dispatches a whole order as one bill, so a tick makes ONE bill per order (and an order that already has an open bill is refused)
+export function buildFrTicks({ orders, qty, how, names, day, by, openBills = [] }) {
+  const out = []; let over = false;
+  for (const r of orders) {
+    const raw = String(qty[r.id] ?? "").replace(/,/g, "").trim();
+    if (raw === "") continue;
+    const v = Number(raw);
+    if (!Number.isInteger(v) || v <= 0) return { error: `Boxes for ${r.product} must be a whole number above 0.` };
+    if (openBills.some((e) => e.fr_order_id === r.id)) return { error: `${r.product} already has a bill waiting to be dispatched. Open it in the Today tab (Edit) instead of making another.` };
+    if (v > r.balance) over = true;
+    const h = String(how || "").trim().replace(/\s+/g, " ");
+    const carrier = (names || []).find((x) => String(x).trim().toLowerCase() === h.toLowerCase());
+    const f = r.order;
+    out.push({ source: "fr", party_name: r.party, fr_order_id: r.id, ref_no: String(f.invoice_no || f.proforma_no || "").trim() || null, product: null, cases: v, amount: r.value || null, received: r.received || null,
+      pi_shared: r.pi === "shared", instruction: carrier ? null : (h || null), transporter: carrier || null, plan_date: day, planned_by_name: by || null });
+  }
+  if (!out.length) return { error: "Type the boxes going today against at least one order." };
+  return { rows: out, over };
 }

@@ -73,3 +73,29 @@ test("lorry groups: by how to send, unwritten last", () => {
   assert.deepEqual(g.map((x) => [x.label, x.boxes, x.bills]), [["BY HAND", 1, 1], ["VRL", 8, 2], ["How to send not written", 2, 1]]);
   assert.deepEqual(g[1].parties, ["A", "B"]); assert.equal(howOf({ transporter: "X", instruction: "X" }), "X");
 });
+
+import { frReadyRows, buildFrTicks, frOpen, frDispatched } from "../src/lib/dispatchReady.js";
+const fo = (id, extra = {}) => ({ id, party_name: "FRP", party_code: "F1", status: "Proforma Sent", net_payable: 50000, payment_amount: 0, proforma_no: "PI-1", cases: 0, ...extra });
+test("franchisee picker: everything not dispatched in the console", () => {
+  assert.equal(frOpen(fo("a")), true);
+  for (const x of [{ status: "Delivered" }, { status: "In Transit" }, { dispatched_at: "2026-12-01" }, { builty_no: "LR1" }, { status: "Cancelled" }]) assert.equal(frDispatched(fo("a", x)), true);
+});
+test("franchisee ready rows: packed - sent, console-dispatched orders drop out", () => {
+  const packed = [{ fr_order_id: "a", boxes: 6, packed_on: "2026-12-20" }, { fr_order_id: "g", boxes: 4, packed_on: "2026-12-20" }];
+  const entries = [{ id: "e", source: "fr", fr_order_id: "a", cases: 2, created_at: "2026-12-22T05:00:00Z", plan_date: "2026-12-23" }];
+  const r = frReadyRows({ frOrders: [fo("a"), fo("g", { status: "Delivered" })], packed, entries, info: [], day: "2026-12-23" });
+  assert.equal(r.length, 1); assert.equal(r[0].ready, 6); assert.equal(r[0].toGo, 2); assert.equal(r[0].balance, 4); assert.equal(r[0].kind, "fr"); assert.equal(r[0].pi, "shared");
+});
+test("franchisee: PI and payment typed here win over the console's", () => {
+  const packed = [{ fr_order_id: "a", boxes: 3, packed_on: "2026-12-20" }];
+  const r = frReadyRows({ frOrders: [fo("a", { payment_amount: 50000 })], packed, entries: [], info: [{ fr_order_id: "a", pi_state: "none", received: 100 }], day: "2026-12-23" })[0];
+  assert.equal(r.pi, "none"); assert.equal(r.received, 100); assert.deepEqual(r.warnings.map((w) => w.key), ["pi", "pay"]);
+  assert.equal(frReadyRows({ frOrders: [fo("a", { payment_amount: 50000 })], packed, entries: [], info: [], day: "2026-12-23" })[0].warnings.length, 0);
+});
+test("franchisee tick: one bill per order; a second open bill is refused", () => {
+  const rows = frReadyRows({ frOrders: [fo("a"), fo("b")], packed: [{ fr_order_id: "a", boxes: 5, packed_on: "2026-12-20" }, { fr_order_id: "b", boxes: 3, packed_on: "2026-12-20" }], entries: [], info: [], day: "2026-12-23" });
+  const t = buildFrTicks({ orders: rows, qty: { a: "5", b: "3" }, how: "VRL", names: ["VRL"], day: "2026-12-23", by: "X" });
+  assert.equal(t.rows.length, 2); assert.equal(t.rows[0].fr_order_id, "a"); assert.equal(t.rows[0].transporter, "VRL"); assert.equal(t.over, false);
+  assert.ok(buildFrTicks({ orders: rows, qty: { a: "1" }, how: "", names: [], day: "d", openBills: [{ fr_order_id: "a" }] }).error);
+  assert.ok(buildFrTicks({ orders: rows, qty: { a: "0" }, how: "", names: [], day: "d" }).error);
+});
