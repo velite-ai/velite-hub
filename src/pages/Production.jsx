@@ -6,7 +6,7 @@ import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, s
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
 import { phState, tickProgress, checkFinish, recordHtml } from "../lib/prodBatch";
 import { nextPhaseId, groupLines, checkPhases, carryForward, phaseOf, assign, portionsOf, setSplit, leftToSplit } from "../lib/prodPhases";
-import { tbcCount, tbcParts, runs, moveStep, checkSteps } from "../lib/prodSop";
+import { tbcCount, tbcParts, runs, moveStep, checkSteps, sopHtml } from "../lib/prodSop";
 import { downloadCsv } from "../lib/csv";
 import { buildProducts, findProduct, baseProduct, productKey } from "../lib/prodProduct";
 import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
@@ -446,6 +446,12 @@ function SopEditor({ f, onClose }) {
     setBusy(true); const r = await rpc("prod_sop_save", { p_formula: f.id, p_version: d.version, p_steps: steps.map((s) => ({ phase: s.phase, text: s.text.trim() })), p_approve: approve, p_source: src }); setBusy(false);
     if (r.ok) { toast(r.data.status === "unchanged" ? "No change" : approve ? `Approved (revision ${r.data.revision})` : `Draft saved (revision ${r.data.revision})`); load(); }
   };
+  const printIt = () => {
+    const w = window.open("", "_blank"); if (!w) { toast("Allow pop-ups to print", "err"); return; }
+    const dirty = JSON.stringify(steps.map((x) => [x.phase, x.text.trim()])) !== JSON.stringify((latest?.steps || []).map((x) => [x.phase || "", x.text.trim()]));
+    w.document.write(sopHtml(steps, ph, { name: f.name, version: d.version, status: latest?.status === "approved" && !dirty ? "approved" : dirty ? "unsaved" : "draft", revision: latest?.revision, approvedBy: latest?.approved_by, by: latest?.by, date: new Date().toLocaleDateString("en-IN") }));
+    w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+  };
   const statusText = !latest ? "No SOP yet" : latest.status === "approved" ? `Approved — revision ${latest.revision}, by ${latest.approved_by}` : `Draft — revision ${latest.revision}${d.approved_revision ? ` (revision ${d.approved_revision} is the approved one the chemist sees)` : " (not visible to the chemist yet)"}`;
   return (
     <Modal title={`SOP — ${f.name} · v${d.version}`} onClose={onClose} xl actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-ghost" disabled={busy} onClick={() => save(false)}>Save draft</button><button className="btn-primary" disabled={busy || steps.length === 0} onClick={() => save(true)}>Approve</button></>}>
@@ -453,6 +459,7 @@ function SopEditor({ f, onClose }) {
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
         <button className="btn-ghost" disabled={ai} onClick={generate}>{ai ? "Writing… (up to a minute)" : "✨ Generate with AI"}</button>
         <button className="btn-ghost" onClick={() => setSteps((a) => [...a, { phase: "", text: "" }])}>＋ Add step</button>
+        <button className="btn-ghost" disabled={steps.length === 0} onClick={printIt}>🖨 Print</button>
         {gaps > 0 && <span style={{ color: "#b45309", fontWeight: 700 }}>{gaps} gap(s) marked [TBC] to fill in</span>}
       </div>
       <p className="small-muted">The AI never invents temperatures, speeds or times: it writes [TBC: …] where your data does not say. Read every step. Each save is a new revision with history; the chemist sees only an approved SOP, and a batch keeps the SOP revision it started with.</p>
