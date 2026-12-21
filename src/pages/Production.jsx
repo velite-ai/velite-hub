@@ -6,6 +6,7 @@ import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, s
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
 import { phState, tickProgress, checkFinish, recordHtml } from "../lib/prodBatch";
 import { nextPhaseId, groupLines, checkPhases, carryForward, phaseOf, assign } from "../lib/prodPhases";
+import { tbcCount, tbcParts, runs, moveStep, checkSteps } from "../lib/prodSop";
 import { downloadCsv } from "../lib/csv";
 import { buildProducts, findProduct, baseProduct, productKey } from "../lib/prodProduct";
 import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
@@ -117,6 +118,7 @@ function BatchSheet({ id, onClose }) {
     const r = await rpc("prod_check_set", { p_plan: id, p_sr: l.sr, p_kind: kind, p_done: done, p_kg: kind === "dispensed" && done && d.kg !== undefined && d.kg !== "" ? Number(d.kg) : null, p_lot: kind === "dispensed" && done ? (d.lot || null) : null, p_reason: reason });
     if (r.ok) load();
   };
+  const tickStep = async (n, done) => { const r = await rpc("prod_sop_tick", { p_plan: id, p_step: n, p_done: done }); if (r.ok) load(); };
   const start = async () => { const r = await rpc("prod_plan_status", { p_plan: id, p_status: "in_progress" }); if (r.ok) load(); };
   const addNote = async () => { const r = await rpc("prod_note_add", { p_plan: id, p_text: note }); if (r.ok) { setNote(""); load(); } };
   const printIt = () => { const w = window.open("", "_blank"); if (!w) { toast("Allow pop-ups to print the record", "err"); return; } w.document.write(recordHtml(b)); w.document.close(); w.focus(); setTimeout(() => w.print(), 300); };
@@ -125,12 +127,13 @@ function BatchSheet({ id, onClose }) {
   return (
     <Modal title={`${b.name} — ${b.batch_kg} kg${b.batch_no ? " · " + b.batch_no : ""}`} onClose={onClose} xl cls="prod-sheet">
       <div style={{ position: "relative", userSelect: "none" }} onCopy={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
-        <style>{`@media print{.prod-sheet{display:none!important}} .prod-wm{position:absolute;inset:0;pointer-events:none;opacity:.07;font-size:28px;transform:rotate(-20deg);display:flex;flex-wrap:wrap;gap:60px;overflow:hidden}`}</style>
+        <style>{`@media print{.prod-sheet{display:none!important}} .prod-split{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}@media(min-width:1100px){.prod-split.has-sop{grid-template-columns:minmax(0,3fr) minmax(300px,2fr)}} .prod-wm{position:absolute;inset:0;pointer-events:none;opacity:.07;font-size:28px;transform:rotate(-20deg);display:flex;flex-wrap:wrap;gap:60px;overflow:hidden}`}</style>
         <div className="prod-wm" aria-hidden>{Array.from({ length: 24 }).map((_, i) => <span key={i}>{wm}</span>)}</div>
         <p className="small-muted">{FLOORS[b.floor]} · formula version {b.version} · {b.kind === "third_party" ? "Third-party: " + b.party_name : "Velite"} · planned {b.plan_date} · Weigh in total {b.weigh_total} kg to make {b.batch_kg} kg{b.weigh_total > b.batch_kg ? " (extra is water lost by evaporation)" : ""}{b.operator_name ? ` · chemist ${b.operator_name}` : ""}</p>
         <p><b>Dispensed {tp.dispensed} of {tp.total}</b> · <b>Added {tp.added} of {tp.total}</b>{b.status === "done" && <> · <b>Finished</b></>}</p>
         {b.status === "planned" && b.can_start && <div style={{ margin: "8px 0" }}><button className="btn-primary" style={dis} onClick={start}>Start this batch</button></div>}
         {b.status === "planned" && !b.can_start && <p className="small-muted">{b.can_dispense ? "Dispense the ingredients below; the chemist starts the batch." : "Waiting to start."}</p>}
+        <div className={`prod-split${b.sop ? " has-sop" : ""}`}>
         <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM code</th><th>Required (kg)</th><th>Dispensed (store)</th><th>Added to the batch</th></tr></thead>
           <tbody>{groupLines(b.lines, b.phases).map((g) => <Fragment key={g.id ?? "all"}>{g.name != null && <tr><td colSpan={6} style={{ background: "#eef2ff", fontWeight: 700 }}>{g.id ? `Phase ${g.id} — ` : ""}{g.name}{g.note ? <span className="small-muted" style={{ fontWeight: 400 }}> · {g.note}</span> : null}</td></tr>}{g.lines.map((l) => { const d = dr[l.sr] || {}; return <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td className="small-muted">{l.rm_id || "—"}</td><td><b>{l.qty}</b></td>
             <td>{l.dispensed_at ? <div>✅ <b>{l.dispensed_by}</b> · {hhmm(l.dispensed_at)}{l.dispensed_kg != null ? ` · ${l.dispensed_kg} kg` : ""}{l.lot ? ` · lot ${l.lot}` : ""}{b.can_dispense && !l.added_at && <> <button className="fx-mini" onClick={() => tick(l, "dispensed", false)}>Undo</button></>}</div>
@@ -140,6 +143,8 @@ function BatchSheet({ id, onClose }) {
                 <button className="btn-primary" style={dis} onClick={() => tick(l, "dispensed", true)}>Dispensed</button></div> : <span className="small-muted">Not yet</span>}</td>
             <td>{l.added_at ? <div>✅ <b>{l.added_by}</b> · {hhmm(l.added_at)}{b.can_add && <> <button className="fx-mini" onClick={() => tick(l, "added", false)}>Undo</button></>}</div>
               : b.can_add ? <button className="btn-primary" style={dis} disabled={!l.dispensed_at} title={l.dispensed_at ? "" : "The store has not dispensed this yet"} onClick={() => tick(l, "added", true)}>Added</button> : <span className="small-muted">—</span>}</td></tr>; })}</Fragment>)}</tbody></table></div>
+        {b.sop && <SopPanel sop={b.sop} phases={b.phases} canTick={b.can_add} onTick={tickStep} />}
+        </div>
         {b.status === "done" && <div style={{ margin: "12px 0", padding: 10, border: "1px solid #ccc", borderRadius: 8 }}>
           <b>Finished{b.done_by_name ? ` by ${b.done_by_name}` : ""}{b.finished_at ? ` · ${hhmm(b.finished_at)}` : ""}</b>
           <div>Final pH <b style={ph === "out" ? { color: "#b45309" } : undefined}>{b.final_ph}</b>{ph === "out" && <span style={{ color: "#b45309", fontWeight: 700 }}> ⚠ outside the allowed range {b.ph_min} – {b.ph_max}</span>} · Room temperature {b.room_temp} °C · Humidity {b.humidity} %{b.batch_temp != null ? ` · Batch temperature ${b.batch_temp} °C` : ""}{b.actual_kg != null ? ` · Made ${b.actual_kg} kg` : ""}</div>
@@ -159,6 +164,23 @@ function BatchSheet({ id, onClose }) {
       </div>
       {fin && <FinishBatch b={b} missing={tp.missing} onClose={(done) => { setFin(false); if (done) load(); }} />}
     </Modal>
+  );
+}
+
+// The approved SOP beside the formula. The chemist may tick each step (optional; finishing the batch never needs it).
+function SopPanel({ sop, phases, canTick, onTick }) {
+  const done = sop.steps.filter((s) => s.done_at).length;
+  return (
+    <div style={{ border: "1px solid #c7d2fe", borderRadius: 8, padding: 10, background: "#f8faff" }}>
+      <b>SOP</b> <span className="small-muted">revision {sop.revision}{sop.approved_by ? ` · approved by ${sop.approved_by}` : ""} · {done} of {sop.steps.length} steps ticked{canTick ? " (ticking is optional)" : ""}</span>
+      {runs(sop.steps, phases).map((r, i) => <div key={i} style={{ marginTop: 8 }}>
+        {r.phase ? <div style={{ fontWeight: 700 }}>Phase {r.phase} — {r.name}</div> : <div style={{ fontWeight: 700 }}>General</div>}
+        {r.steps.map((s) => <label key={s.n} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "4px 0", fontSize: 15, opacity: s.done_at ? 0.6 : 1 }}>
+          {canTick ? <input type="checkbox" style={{ width: 20, height: 20, marginTop: 2 }} checked={!!s.done_at} onChange={(e) => onTick(s.n, e.target.checked)} /> : <b>{s.n}.</b>}
+          <span>{canTick && <b>{s.n}. </b>}{tbcParts(s.text).map((p, k) => p.tbc ? <mark key={k} style={{ background: "#fde68a" }}>{p.t}</mark> : <Fragment key={k}>{p.t}</Fragment>)}{s.done_at && <span className="small-muted"> ✓ {s.done_by}</span>}</span>
+        </label>)}
+      </div>)}
+    </div>
   );
 }
 
@@ -301,7 +323,7 @@ function PlanWeek() {
 }
 
 function Formulas() {
-  const [list, setList] = useState(null); const [add, setAdd] = useState(false); const [view, setView] = useState(null); const [edit, setEdit] = useState(null); const [ren, setRen] = useState(null); const [ph, setPh] = useState(null); const [q, setQ] = useState(""); const [kind, setKind] = useState("all");
+  const [list, setList] = useState(null); const [add, setAdd] = useState(false); const [view, setView] = useState(null); const [edit, setEdit] = useState(null); const [ren, setRen] = useState(null); const [ph, setPh] = useState(null); const [sop, setSop] = useState(null); const [q, setQ] = useState(""); const [kind, setKind] = useState("all");
   const load = useCallback(async () => { const r = await rpc("prod_formula_list"); setList(r.ok ? r.data : []); }, []);
   useEffect(() => { load(); }, [load]);
   const shown = (list || []).filter((x) => (kind === "all" || x.kind === kind) && (x.name + " " + (x.party_name || "")).toLowerCase().includes(q.toLowerCase()));
@@ -318,12 +340,13 @@ function Formulas() {
           <tbody>{shown.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.kind === "third_party" ? "Third-party · " + x.party_name : "Velite"}</td><td>v{x.version}</td><td>{x.ingredients}</td><td>{x.total}</td><td>{new Date(x.updated).toLocaleDateString()}</td><td><button className="fx-mini" onClick={() => open(x)}>View</button> <button className="fx-mini" onClick={() => setRen(x)}>Rename</button></td></tr>)}</tbody></table></div>}
       {edit && <EditLinks f={edit} onClose={(done) => { setEdit(null); if (done) { setView(null); load(); } }} />}
       {ph && <PhaseEditor f={ph} onClose={() => setPh(null)} />}
+      {sop && <SopEditor f={sop} onClose={() => setSop(null)} />}
       {ren && <RenameFormula f={ren} onClose={(done) => { setRen(null); if (done) load(); }} />}
       {add && <Upload onClose={() => { setAdd(false); load(); }} />}
       {view && <Modal title={`${view.name} — v${view.version}`} onClose={() => setView(null)}>
         <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM raw material</th><th>kg per 100 kg</th></tr></thead><tbody>{view.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.rm_id ? `${l.rm_id} · ${l.rm_name}` : "—"}{l.rm_name && isJunkRm({ name: l.rm_name }) && <div style={{ color: "#b45309" }}>⚠ not a real raw material: use Edit links</div>}</td><td>{l.qty}</td></tr>)}<tr><td></td><td><b>Total</b></td><td></td><td><b>{view.total}</b></td></tr></tbody></table></div>
         <PhRange id={view.id} />
-        <div style={{ margin: "8px 0" }}><button className="btn-ghost" onClick={() => setEdit(view)}>✎ Edit BOM links</button> <button className="btn-ghost" onClick={() => setPh(view)}>🧪 Phases</button> <span className="small-muted">Changing a link saves a new version; quantities stay as they are. Phases do not change the formula.</span></div>
+        <div style={{ margin: "8px 0" }}><button className="btn-ghost" onClick={() => setEdit(view)}>✎ Edit BOM links</button> <button className="btn-ghost" onClick={() => setPh(view)}>🧪 Phases</button> <button className="btn-ghost" onClick={() => setSop(view)}>📋 SOP</button> <span className="small-muted">Changing a link saves a new version; quantities stay as they are. Phases do not change the formula.</span></div>
         <p className="small-muted">Versions: {view.versions.map((v) => `v${v.version} (${new Date(v.at).toLocaleDateString()}, ${v.by})`).join(" · ")}</p>
       </Modal>}
     </div>
@@ -369,6 +392,59 @@ function PhaseEditor({ f, onClose }) {
         <tbody>{d.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.qty}</td><td><select value={phaseOf(phases, l.sr)} onChange={(e) => setPhases((ps) => assign(ps, l.sr, e.target.value))} style={!phaseOf(phases, l.sr) ? { borderColor: "#b45309" } : undefined}><option value="">— not placed —</option>{phases.map((p) => <option key={p.id} value={p.id}>{p.id} — {p.name || "(name it)"}</option>)}</select></td></tr>)}</tbody></table></div>
       {chk.unassigned.length > 0 && phases.length > 0 && <p style={{ color: "#b45309" }}>{chk.unassigned.length} ingredient(s) are not in a phase; they will show under “Other” on the batch sheet.</p>}
       {chk.errors.length > 0 && <p style={{ color: "crimson" }}>{chk.errors[0]}</p>}
+    </Modal>
+  );
+}
+
+// The SOP of a formula version: drafted by AI, edited by an owner, then approved. Only an approved SOP reaches the chemist's batch sheet.
+function SopEditor({ f, onClose }) {
+  const [d, setD] = useState(null); const [ph, setPh] = useState([]); const [steps, setSteps] = useState([]); const [src, setSrc] = useState("edited"); const [busy, setBusy] = useState(false); const [ai, setAi] = useState(false);
+  const load = useCallback(async () => {
+    const a = await rpc("prod_sop_get", { p_formula: f.id, p_version: f.version }); if (!a.ok) { onClose(); return; }
+    const p = await rpc("prod_phases_get", { p_formula: f.id, p_version: f.version });
+    setD(a.data); setPh(p.ok && p.data.source === "this" ? p.data.phases : []); setSteps((a.data.latest?.steps || []).map((x) => ({ phase: x.phase || "", text: x.text })));
+  }, [f.id, f.version]); // eslint-disable-line
+  useEffect(() => { load(); }, [load]);
+  if (!d) return <Modal title="SOP" onClose={onClose}><Empty>Loading…</Empty></Modal>;
+  const edit = (i, k, v) => { setSteps((a) => a.map((s, j) => (j === i ? { ...s, [k]: v } : s))); if (src === "ai") setSrc("edited"); };
+  const gaps = tbcCount(steps); const latest = d.latest;
+  const generate = async () => {
+    if (steps.length && !window.confirm("This replaces the steps on the screen with a new AI draft. Nothing is saved until you press Save. Continue?")) return;
+    setAi(true);
+    const { data, error } = await supabase.functions.invoke("prod-sop", { body: { formula_id: f.id, version: d.version } });
+    setAi(false);
+    let msg = error ? error.message : data?.error;
+    if (error?.context?.json) { try { msg = (await error.context.json()).error || msg; } catch { /* keep message */ } }
+    if (msg) { toast(msg, "err"); return; }
+    setSteps(data.steps); setSrc("ai"); toast(`AI draft ready: ${data.steps.length} steps. Read it, edit it, then Save or Approve.`);
+  };
+  const save = async (approve) => {
+    const bad = checkSteps(steps); if (bad) { toast(bad, "err"); return; }
+    if (approve) {
+      if (gaps > 0 && !window.confirm(`${gaps} gap(s) marked [TBC] are still in the steps. The chemist would see them. Approve anyway?`)) return;
+      if (!window.confirm("Approve this SOP? The chemist will see it on the batch sheet of every batch started from now on.")) return;
+    }
+    setBusy(true); const r = await rpc("prod_sop_save", { p_formula: f.id, p_version: d.version, p_steps: steps.map((s) => ({ phase: s.phase, text: s.text.trim() })), p_approve: approve, p_source: src }); setBusy(false);
+    if (r.ok) { toast(r.data.status === "unchanged" ? "No change" : approve ? `Approved (revision ${r.data.revision})` : `Draft saved (revision ${r.data.revision})`); load(); }
+  };
+  const statusText = !latest ? "No SOP yet" : latest.status === "approved" ? `Approved — revision ${latest.revision}, by ${latest.approved_by}` : `Draft — revision ${latest.revision}${d.approved_revision ? ` (revision ${d.approved_revision} is the approved one the chemist sees)` : " (not visible to the chemist yet)"}`;
+  return (
+    <Modal title={`SOP — ${f.name} · v${d.version}`} onClose={onClose} xl actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-ghost" disabled={busy} onClick={() => save(false)}>Save draft</button><button className="btn-primary" disabled={busy || steps.length === 0} onClick={() => save(true)}>Approve</button></>}>
+      <p><b>{statusText}</b>{ph.length === 0 && <span style={{ color: "#b45309" }}> · No phases are set for this version. The AI works better with phases (🧪 Phases), but you can still draft.</span>}</p>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+        <button className="btn-ghost" disabled={ai} onClick={generate}>{ai ? "Writing… (up to a minute)" : "✨ Generate with AI"}</button>
+        <button className="btn-ghost" onClick={() => setSteps((a) => [...a, { phase: "", text: "" }])}>＋ Add step</button>
+        {gaps > 0 && <span style={{ color: "#b45309", fontWeight: 700 }}>{gaps} gap(s) marked [TBC] to fill in</span>}
+      </div>
+      <p className="small-muted">The AI never invents temperatures, speeds or times: it writes [TBC: …] where your data does not say. Read every step. Each save is a new revision with history; the chemist sees only an approved SOP, and a batch keeps the SOP revision it started with.</p>
+      {steps.length === 0 ? <Empty>No steps yet. Press “Generate with AI” or “Add step”.</Empty> : steps.map((s, i) => (
+        <div key={i} style={{ display: "flex", gap: 6, alignItems: "flex-start", marginBottom: 6 }}>
+          <b style={{ width: 26, paddingTop: 8 }}>{i + 1}</b>
+          <select value={s.phase} onChange={(e) => edit(i, "phase", e.target.value)} style={{ width: 160 }}><option value="">General</option>{ph.map((p) => <option key={p.id} value={p.id}>{p.id} — {p.name}</option>)}</select>
+          <textarea rows={2} maxLength={600} value={s.text} onChange={(e) => edit(i, "text", e.target.value)} style={{ flex: 1, minWidth: 240, ...(/\[TBC/i.test(s.text) ? { borderColor: "#b45309", background: "#fffbeb" } : {}) }} />
+          <button className="fx-mini" disabled={i === 0} onClick={() => setSteps((a) => moveStep(a, i, -1))}>▲</button><button className="fx-mini" disabled={i === steps.length - 1} onClick={() => setSteps((a) => moveStep(a, i, 1))}>▼</button>
+          <button className="fx-mini" onClick={() => setSteps((a) => a.filter((_, j) => j !== i))}>Remove</button>
+        </div>))}
     </Modal>
   );
 }

@@ -60,3 +60,13 @@ test("batch record groups ingredients under their phases", () => {
   assert.ok(html.includes("Phase A — Water &lt;phase&gt; · heat"));
   assert.ok(html.includes(">Other<"));
 });
+
+test("batch record includes the SOP, escaped, with ticked steps", () => {
+  const b = { name: "S", batch_kg: 1, version: 1, plan_date: "2026-12-21", status: "done", phases: [{ id: "A", name: "Water" }], lines: [], entries: [],
+    sop: { revision: 2, approved_by: "Sangeeta <x>", steps: [{ n: 1, phase: "", text: "Clean <b>vessel</b>" }, { n: 2, phase: "A", text: "Heat", done_at: "2026-12-21T05:00:00Z", done_by: "Shiwani" }] } };
+  const html = recordHtml(b);
+  assert.ok(html.includes("SOP (revision 2, approved by Sangeeta &lt;x&gt;)"));
+  assert.ok(html.includes("Clean &lt;b&gt;vessel&lt;/b&gt;"));
+  assert.ok(html.includes("✓ Shiwani"));
+  assert.ok(html.includes("Phase A — Water"));
+});
