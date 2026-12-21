@@ -3,7 +3,6 @@ import { partyProducts, partyOptions, linkedParty, matchByName, dispatchPrefill,
 import { norm, view } from "../lib/partyMaster.js";
 import { billItems, billRow, billGaps } from "../lib/dispatchBill.js";
 import DispatchReady from "../components/DispatchReady";
-import DispatchBalance from "../components/DispatchBalance";
 import { readyRows, frReadyRows, readyStats, balanceRows, lorryGroups, howOf } from "../lib/dispatchReady.js";
 import TpSendToParty from "../components/TpSendToParty";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -39,7 +38,7 @@ function HowTo() {
       {step(3, "Plan the lorry", "Open the party. Type today's boxes against each order, choose how to send, press “Send today”. Part quantity is fine.")}
       {step(4, "When it leaves", "In “② Today's lorry” press “Dispatched” and add the LR number. Franchisee orders are marked by the console.")}
     </div>
-    <div className="small-muted" style={{ marginTop: 6 }}>Boxes not yet sent show in <b>Balance</b>. Past days are in <b>History</b>. Payment and proforma only show yellow warnings; you decide what goes.</div>
+    <div className="small-muted" style={{ marginTop: 6 }}>Packed boxes still waiting are shown party by party in step ①. Past days are in <b>History</b>. Payment and proforma only show yellow warnings; you decide what goes.</div>
   </div>;
 }
 
@@ -117,25 +116,22 @@ export default function Dispatch() {
         <button className="btn-ghost sm" onClick={() => syncConsole(false)} disabled={syncing} title="Reads the franchisee orders and their dispatch details from the console">{syncing ? "Reading…" : "↻ Franchisee orders"}</button>
       </div>
       <div className="dp-day">{dayName(day)}, {fmtDate(day)}{isToday ? " · Today" : ""}</div>
-      <div className="dp-kpis">
-        <div className="dp-k main"><small>Ready (packed, not yet dispatched)</small><b>{rs.ready}</b><span>boxes · {rs.parties} part{rs.parties === 1 ? "y" : "ies"} waiting</span><i>Third-party (A) {rsT.ready} · Franchisee (B) {rsF.ready}</i></div>
-        <div className="dp-k"><small>Going {isToday ? "today" : "this day"}</small><b>{rs.toGo}</b><span>boxes ticked, still to go</span><i>A {rsT.toGo} · B {rsF.toGo}</i></div>
-        <div className="dp-k"><small>Dispatched {isToday ? "today" : "this day"}</small><b>{rs.dispatched}</b><span>boxes</span><i>A {rsT.dispatched} · B {rsF.dispatched}</i></div>
-        <div className="dp-k"><small>Balance (not yet sent)</small><b>{rs.balance}</b><span>boxes · Ready = Going + Dispatched + Balance</span><i>A {rsT.balance} · B {rsF.balance}</i></div>
+      <div className="dp-kpis" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))" }}>
+        <div className="dp-k main"><small>Packed boxes</small><b>{rs.ready}</b><span>{rs.parties} part{rs.parties === 1 ? "y" : "ies"} · boxes packed and not yet sent</span><i>Third-party {rsT.ready} · Franchisee {rsF.ready}</i></div>
+        <div className="dp-k"><small>Going out {isToday ? "today" : "this day"}</small><b>{rs.toGo + rs.dispatched}</b><span>{rs.dispatched} already gone · {rs.toGo} still to send</span><i>Third-party {rsT.toGo + rsT.dispatched} · Franchisee {rsF.toGo + rsF.dispatched}</i></div>
+        <div className="dp-k"><small>Waiting (not planned yet)</small><b>{Math.max(0, rs.balance)}</b><span>packed boxes not on any lorry</span>{rs.balance < 0 ? <i style={{ color: "#b91c1c" }}>More boxes are on bills than were packed. Check the packing slips.</i> : <i>Third-party {rsT.balance} · Franchisee {rsF.balance}</i>}</div>
       </div>
-      <div className="fx-tabs"><button className={tab === "readyp" ? "on" : ""} onClick={() => setTab("readyp")}>① Ready &amp; plan ({[...rr, ...rf].filter((r) => r.balance > 0).length})</button><button className={tab === "today" ? "on" : ""} onClick={() => setTab("today")}>② {isToday ? "Today's lorry" : "Lorry of this day"} ({going.length + gone.length})</button><button className={tab === "balance" ? "on" : ""} onClick={() => setTab("balance")}>Balance ({balParties.length}{balParties.some((g) => g.level !== "ok") ? " ⚠" : ""})</button><button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>History</button></div>
-      <div className="small-muted" style={{ margin: "2px 0 8px" }}>{{ readyp: "Boxes packed and waiting. Type the boxes going today against each order and press “Send today”.", today: "The bills ticked for this day. When a lorry leaves, press “Dispatched” and add the LR number.", balance: "Boxes packed but not yet sent, with the reason they are waiting.", history: "Every day's dispatch. Press a day to see which bills went." }[tab]}</div>
-      {tab !== "history" && tab !== "readyp" && tab !== "balance" && unlinkedCount(entries, tpoParties.rows, frPartners.rows) > 0 && <div className="small-muted" style={{ color: "#b45309", margin: "4px 0" }}>{unlinkedCount(entries, tpoParties.rows, frPartners.rows)} open bill(s) are not linked to the Party master (marked “unlinked”). Open the bill and choose the party from the list.</div>}
-      {(tab === "readyp" || tab === "balance") && <div className="dp-filter"><input className="form-inp" placeholder="Search party or product" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
-      {tab !== "history" && tab !== "readyp" && tab !== "balance" && <div className="dp-filter"><input className="form-inp" placeholder="Search party, invoice or product" value={q} onChange={(e) => setQ(e.target.value)} />
+      <div className="fx-tabs"><button className={tab === "readyp" ? "on" : ""} onClick={() => setTab("readyp")}>① Packed &amp; plan ({[...rr, ...rf].filter((r) => r.balance > 0).length})</button><button className={tab === "today" ? "on" : ""} onClick={() => setTab("today")}>② {isToday ? "Today's lorry" : "Lorry of this day"} ({going.length + gone.length})</button><button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>History</button></div>
+      <div className="small-muted" style={{ margin: "2px 0 8px" }}>{{ readyp: "Packed boxes, party by party. Type the boxes going on the lorry and press “Send today”. The last columns show what is still waiting and why.", today: "The bills planned for this lorry. When it leaves, press “Dispatched” and add the LR number.", history: "Every day's dispatch. Press a day to see which bills went." }[tab]}</div>
+      {tab !== "history" && tab !== "readyp" && unlinkedCount(entries, tpoParties.rows, frPartners.rows) > 0 && <div className="small-muted" style={{ color: "#b45309", margin: "4px 0" }}>{unlinkedCount(entries, tpoParties.rows, frPartners.rows)} open bill(s) are not linked to the Party master (marked “unlinked”). Open the bill and choose the party from the list.</div>}
+      {tab === "readyp" && <div className="dp-filter"><input className="form-inp" placeholder="Search party or product" value={q} onChange={(e) => setQ(e.target.value)} /></div>}
+      {tab !== "history" && tab !== "readyp" && <div className="dp-filter"><input className="form-inp" placeholder="Search party, invoice or product" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="inp inp-filter" value={src} onChange={(e) => setSrc(e.target.value)}><option value="all">Franchisee + Third-party</option><option value="fr">Franchisee only</option><option value="tp">Third-party only</option></select>
         <span className="fx-sp" /><button className="btn-ghost sm" onClick={csv}>📗 Excel</button><button className="btn-ghost sm" onClick={() => sheet("print")}>🖨 Print</button><button className="btn-ghost sm" onClick={() => sheet("download")}>⬇ PDF</button></div>}
 
-      {tab === "readyp" && balParties.some((g) => g.level !== "ok") && <div className="small-muted" style={{ color: "#b45309", margin: "4px 0" }}>⚠ {balParties.filter((g) => g.level !== "ok").length} part{balParties.filter((g) => g.level !== "ok").length === 1 ? "y has" : "ies have"} boxes waiting 3 days or more — see the Balance tab.</div>}
+      {tab === "readyp" && balParties.some((g) => g.level !== "ok") && <div className="small-muted" style={{ color: "#b45309", margin: "4px 0" }}>⚠ {balParties.filter((g) => g.level !== "ok").length} part{balParties.filter((g) => g.level !== "ok").length === 1 ? "y has" : "ies have"} boxes waiting 3 days or more — see the “Waiting” column below.</div>}
       {tab === "readyp" && <div className="fx-tabs" style={{ marginTop: 0 }}><button className={kind === "tp" ? "on" : ""} onClick={() => setKind("tp")}>Third-party (A) · {rsT.ready} boxes</button><button className={kind === "fr" ? "on" : ""} onClick={() => setKind("fr")}>Franchisee (B) · {rsF.ready} boxes</button></div>}
       {tab === "readyp" && <DispatchReady key={kind} kind={kind} rows={kind === "fr" ? rf : rr} day={day} q={q} names={names} />}
-
-      {tab === "balance" && <DispatchBalance rows={[...rr, ...rf]} day={day} q={q} />}
 
       {tab === "today" && <>
         {going.length > 0 && <div className="fx-card"><div className="fx-card-h"><h3>By lorry / how to send</h3></div>
