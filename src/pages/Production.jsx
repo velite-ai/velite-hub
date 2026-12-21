@@ -4,7 +4,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
-import { autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo } from "../lib/rmMatch";
+import { autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
 // Formulas are kept per 100 kg. Only owners see the formula list; the chemist sees only what is planned for today, while access is on.
@@ -331,6 +331,7 @@ function DupPanel({ bom, same, onChanged }) {
       <div className="small-muted">Two items that are the same material can be marked as one. Formulas then use the item you keep. This does not change the BOM app: costing there still uses both items until they are merged there.</div>
       {groups.map((g) => <div key={g[0].id} style={{ margin: "6px 0" }}>{g.map((r) => rmLabel(r)).join("  =  ")} {g.slice(1).map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginLeft: 6 }} onClick={() => mark(g[0].id, r.id)}>Keep {g[0].id}, treat {r.id} as the same</button>)}</div>)}
       {groups.length === 0 && <div className="small-muted" style={{ margin: "6px 0" }}>No look-alike names left to check.</div>}
+      {bom.rms.some(isJunkRm) && <div className="small-muted" style={{ margin: "6px 0" }}>Stray items in the BOM app (a name with no letters, never suggested here): {bom.rms.filter(isJunkRm).map((r) => rmLabel(r)).join(", ")}. Please check them in the BOM app.</div>}
       <div style={{ marginTop: 8 }}><b>Mark any two as the same</b>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
           <input list="prod-rms2" placeholder="Keep this one…" value={a} onChange={(e) => setA(e.target.value)} /><input list="prod-rms2" placeholder="…and treat this as the same" value={b} onChange={(e) => setB(e.target.value)} />
