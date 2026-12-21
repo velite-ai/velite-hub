@@ -5,6 +5,7 @@ import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
 import { downloadCsv } from "../lib/csv";
+import { buildProducts, findProduct, baseProduct, productKey } from "../lib/prodProduct";
 import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -145,6 +146,7 @@ function PlanDay() {
         <BatchPick compact value={f.batch} onPick={(b) => setF({ ...f, batch: b, kg: b && !f.kg && b.batch_size && /kg/i.test(b.batch_size_unit || "") ? String(b.batch_size) : f.kg })} />
         <button className="btn-primary" disabled={!f.formula || !(Number(f.kg) > 0)} onClick={add}>Add to plan</button>
       </div>
+      {(() => { const fm = forms.find((x) => x.id === f.formula); return fm && f.batch && productKey(baseProduct(f.batch.product_name)) !== productKey(fm.name) ? <div className="rg-note amber" style={{ marginBottom: 8 }}>⚠ Batch {f.batch.batch_no} in Batch Detail is for “{f.batch.product_name}”, but the formula chosen is “{fm.name}”. Check before adding.</div> : null; })()}
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>Nothing planned for this day.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>kg</th><th>Batch no.</th><th>Machine</th><th>Status</th><th>Planned by</th><th></th></tr></thead>
           <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name} <span className="small-muted">v{p.version}</span></td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.machine || "—"}</td><td>{p.status.replace("_", " ")}{p.cancel_reason ? " — " + p.cancel_reason : ""}</td><td>{p.planned_by_name}</td>
@@ -209,7 +211,7 @@ function PlanWeek() {
 }
 
 function Formulas() {
-  const [list, setList] = useState(null); const [add, setAdd] = useState(false); const [view, setView] = useState(null); const [q, setQ] = useState(""); const [kind, setKind] = useState("all");
+  const [list, setList] = useState(null); const [add, setAdd] = useState(false); const [view, setView] = useState(null); const [ren, setRen] = useState(null); const [q, setQ] = useState(""); const [kind, setKind] = useState("all");
   const load = useCallback(async () => { const r = await rpc("prod_formula_list"); setList(r.ok ? r.data : []); }, []);
   useEffect(() => { load(); }, [load]);
   const shown = (list || []).filter((x) => (kind === "all" || x.kind === kind) && (x.name + " " + (x.party_name || "")).toLowerCase().includes(q.toLowerCase()));
@@ -223,7 +225,8 @@ function Formulas() {
       </div>
       {list === null ? <Empty>Loading…</Empty> : shown.length === 0 ? <Empty>No formulas yet.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Product</th><th>Type</th><th>Version</th><th>Ingredients</th><th>Total / 100 kg</th><th>Updated</th><th></th></tr></thead>
-          <tbody>{shown.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.kind === "third_party" ? "Third-party · " + x.party_name : "Velite"}</td><td>v{x.version}</td><td>{x.ingredients}</td><td>{x.total}</td><td>{new Date(x.updated).toLocaleDateString()}</td><td><button className="fx-mini" onClick={() => open(x)}>View</button></td></tr>)}</tbody></table></div>}
+          <tbody>{shown.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.kind === "third_party" ? "Third-party · " + x.party_name : "Velite"}</td><td>v{x.version}</td><td>{x.ingredients}</td><td>{x.total}</td><td>{new Date(x.updated).toLocaleDateString()}</td><td><button className="fx-mini" onClick={() => open(x)}>View</button> <button className="fx-mini" onClick={() => setRen(x)}>Rename</button></td></tr>)}</tbody></table></div>}
+      {ren && <RenameFormula f={ren} onClose={(done) => { setRen(null); if (done) load(); }} />}
       {add && <Upload onClose={() => { setAdd(false); load(); }} />}
       {view && <Modal title={`${view.name} — v${view.version}`} onClose={() => setView(null)}>
         <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM raw material</th><th>kg per 100 kg</th></tr></thead><tbody>{view.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.rm_id ? `${l.rm_id} · ${l.rm_name}` : "—"}</td><td>{l.qty}</td></tr>)}<tr><td></td><td><b>Total</b></td><td></td><td><b>{view.total}</b></td></tr></tbody></table></div>
@@ -233,11 +236,28 @@ function Formulas() {
   );
 }
 
+function RenameFormula({ f, onClose }) {
+  const [prods, setProds] = useState(null); const [name, setName] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { supabase.rpc("prod_products").then(({ data, error }) => { if (error) toast(error.message, "err"); else setProds(data); }); }, []);
+  const list = useMemo(() => (prods ? buildProducts(prods.batch, prods.tpo, f.kind === "third_party") : []), [prods, f.kind]);
+  const m = findProduct(name, list);
+  const go = async () => { setBusy(true); const r = await run(supabase.rpc("prod_formula_rename", { p_formula: f.id, p_name: m.name }), "Renamed"); setBusy(false); if (r.ok) onClose(true); };
+  return (<Modal title={`Rename “${f.name}”`} onClose={() => onClose(false)} actions={<><button className="btn-ghost" onClick={() => onClose(false)}>Cancel</button><button className="btn-primary" disabled={!m || busy || m.name === f.name} onClick={go}>Rename</button></>}>
+    <p className="small-muted">Pick the product from Batch Detail (without the pack size). Plans made with this formula show the new name.</p>
+    <input list="prod-names2" style={{ width: "100%" }} placeholder="Search Batch Detail products…" value={name} onChange={(e) => setName(e.target.value)} />
+    <datalist id="prod-names2">{list.map((p) => <option key={p.key} value={p.name} />)}</datalist>
+    {name && (m ? <div style={{ color: "#166534", marginTop: 6 }}>✓ {m.name}{m.n ? ` · ${m.n} batches in Batch Detail` : ""}</div> : <div style={{ color: "crimson", marginTop: 6 }}>✖ not a Batch Detail product: pick one from the list</div>)}
+  </Modal>);
+}
+
 // Single paste or bulk file upload. Each product is checked first; blocked ones cannot be saved, flagged ones need a tick.
 function Upload({ onClose }) {
   const [kind, setKind] = useState("velite"); const [party, setParty] = useState(""); const [parties, setParties] = useState([]);
   const [items, setItems] = useState([]); const [text, setText] = useState(""); const [busy, setBusy] = useState(false); const [res, setRes] = useState({});
   const [bom, setBom] = useState(null); // { rms, aliases, synced }
+  const [prods, setProds] = useState(null); // Batch Detail products
+  useEffect(() => { supabase.rpc("prod_products").then(({ data, error }) => { if (error) toast(error.message, "err"); else setProds(data); }); }, []);
+  const plist = useMemo(() => (prods ? buildProducts(prods.batch, prods.tpo, kind === "third_party") : []), [prods, kind]);
   useEffect(() => { supabase.rpc("prod_rm_list").then(({ data, error }) => { if (error) toast(error.message, "err"); else setBom(data); }); }, []);
   const same = useMemo(() => sameMap(bom?.same), [bom]);
   const reloadBom = async () => { const { data, error } = await supabase.rpc("prod_rm_list"); if (error) { toast(error.message, "err"); return null; } setBom(data); return data; };
@@ -246,7 +266,7 @@ function Upload({ onClose }) {
   const afterMerge = (data) => { const sm = sameMap(data.same); setItems((a) => a.map((x) => { const lines = x.lines.map((l) => ({ ...l, rm_id: l.rm_id && sm.get(l.rm_id) ? sm.get(l.rm_id) : l.rm_id || autoLink(l.ingredient, data.rms, data.aliases, sm).rm_id })); return { ...x, lines, check: checkFormula({ ...x, lines }, { requireLinks: true }) }; })); };
   const added = (rm, i, j) => { setBom((b) => ({ ...b, rms: [...b.rms, rm].sort((x, y) => x.id.localeCompare(y.id)) })); setLink(i, j, rm.id); };
   useEffect(() => { supabase.rpc("zq_parties").then(({ data }) => setParties((data || []).map((p) => p.name || p.display_name).filter(Boolean))); }, []);
-  const addItems = (arr) => { if (!bom) { toast("The BOM raw materials list is still loading. Try again in a moment.", "err"); return; } setItems((cur) => [...cur, ...arr.map(linkAll).map((p) => ({ ...p, check: checkFormula(p, { requireLinks: true }), ok: false }))]); };
+  const addItems = (arr) => { if (!bom || !prods) { toast("The BOM and Batch Detail lists are still loading. Try again in a moment.", "err"); return; } setItems((cur) => [...cur, ...arr.map(linkAll).map((p) => { const m = findProduct(p.name, plist); const q = { ...p, name: m ? m.name : "", hint: p.name }; return { ...q, check: checkFormula(q, { requireLinks: true }), ok: false }; })]); };
   const setLink = (i, j, rm) => setItems((a) => a.map((x, k) => { if (k !== i) return x; const lines = x.lines.map((l, m) => (m === j ? { ...l, rm_id: rm } : l)); return { ...x, lines, check: checkFormula({ ...x, lines }, { requireLinks: true }) }; }));
   const fromText = () => { const p = parseText(text); if (!p.lines.length) { toast(p.notes[0] || "Nothing found. Paste the rows including the heading", "err"); return; } addItems([p]); setText(""); };
   const fromFile = async (file) => {
@@ -260,7 +280,7 @@ function Upload({ onClose }) {
   const save = async () => {
     if (kind === "third_party" && !normName(party)) { toast("Type the party name for third-party formulas", "err"); return; }
     setBusy(true); const out = {};
-    for (let i = 0; i < items.length; i++) { const x = items[i]; if (x.check.blockers.length || (x.check.warnings.length && !x.ok)) { out[i] = "skipped"; continue; }
+    for (let i = 0; i < items.length; i++) { const x = items[i]; if (x.check.blockers.length || !findProduct(x.name, plist) || (x.check.warnings.length && !x.ok)) { out[i] = "skipped"; continue; }
       const { data, error } = await supabase.rpc("prod_formula_save", { p_kind: kind, p_party: party, p_name: x.name, p_lines: x.check.lines, p_note: "Uploaded" }); out[i] = error ? error.message : data.status; }
     setRes(out); setBusy(false); const n = Object.values(out).filter((v) => ["created", "new_version", "unchanged"].includes(v)).length; toast(`${n} of ${items.length} saved`);
   };
@@ -272,6 +292,8 @@ function Upload({ onClose }) {
         {kind === "third_party" && <><input list="prod-parties" placeholder="Party name" value={party} onChange={(e) => setParty(e.target.value)} /><datalist id="prod-parties">{parties.map((p) => <option key={p} value={p} />)}</datalist></>}
       </div>
       {bom && <div className="small-muted" style={{ margin: "8px 0" }}>Every ingredient must be linked to a raw material of the BOM app ({bom.rms.length} items, list updated {bom.synced ? new Date(bom.synced).toLocaleString() : "never"}). Same names are linked by themselves; close names are only suggested. A material that is not in the list has to be added in the BOM app first.</div>}
+      <datalist id="prod-names">{plist.map((p) => <option key={p.key} value={p.name} />)}</datalist>
+      <div className="small-muted" style={{ margin: "6px 0" }}>One formula per product: the name is picked from Batch Detail without the pack size ({plist.length} products{kind === "third_party" ? ", with Third-Party brands" : ""}). A product that is not in Batch Detail has to be added there first.</div>
       {bom && <DupPanel bom={bom} same={same} onChanged={async () => { const d = await reloadBom(); if (d) afterMerge(d); }} />}
       <Field label="One formula: paste from Excel (include the Ingredient heading row)"><textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Face Gel\nSr No\tIngredient\tUnit\tRequired\n1\tWater\tKG\t60"} style={{ width: "100%" }} /></Field>
       <button className="btn-ghost" disabled={!text.trim()} onClick={fromText}>Read pasted formula</button>
@@ -279,11 +301,13 @@ function Upload({ onClose }) {
       {items.map((x, i) => (
         <div key={i} style={{ border: "1px solid #ddd", borderRadius: 8, padding: 10, margin: "10px 0" }}>
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <input value={x.name} placeholder="Product name" onChange={(e) => upd(i, { name: e.target.value })} style={{ minWidth: 260 }} />
+            <input list="prod-names" value={x.name} placeholder="Choose the product from Batch Detail…" onChange={(e) => { const m = findProduct(e.target.value, plist); upd(i, { name: m ? m.name : e.target.value }); }} style={{ minWidth: 300 }} />
+            {findProduct(x.name, plist) ? <span style={{ color: "#166534" }}>✓ in Batch Detail{findProduct(x.name, plist).n ? ` (${findProduct(x.name, plist).n} batches)` : " (Third-Party brand)"}</span> : normName(x.name) ? <span style={{ color: "crimson" }}>✖ not a Batch Detail product: pick one from the list</span> : null}
             <span>{x.lines.length} ingredients · total <b>{x.check.total}</b></span>
             {res[i] && <b style={{ color: ["created", "new_version", "unchanged"].includes(res[i]) ? "green" : "crimson" }}>{res[i]}</b>}
             <button className="fx-mini" onClick={() => setItems((a) => a.filter((_, j) => j !== i))}>Remove</button>
           </div>
+          {x.hint && !findProduct(x.name, plist) && <div className="small-muted">Name found in the sheet: “{x.hint}”(not used: it is not a Batch Detail product).</div>}
           {x.check.blockers.map((m, k) => <div key={k} style={{ color: "crimson" }}>✖ {m}</div>)}
           {bom && <LinkTable item={x} bom={bom} same={same} onMarkSame={async (keep, other, j) => { const r = await run(supabase.rpc("prod_rm_mark_same", { p_keep: keep, p_other: other }), "Marked as the same material"); if (!r.ok) return; const d = await reloadBom(); if (d) { afterMerge(d); setLink(i, j, keep); } }} onLink={(j, rm) => setLink(i, j, rm)} onAdded={(rm, j) => added(rm, i, j)} />}
           {x.check.warnings.map((m, k) => <div key={k} style={{ color: "#b45309" }}>⚠ {m}</div>)}
