@@ -4,6 +4,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
+import { downloadCsv } from "../lib/csv";
 import { autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -17,7 +18,7 @@ const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 1
 export default function Production() {
   const { isOwner, me } = useData();
   const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access;
-  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["actual", "Plan vs actual"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
+  const tabs = [...(batch ? [["today", "Today's batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
   const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
@@ -29,6 +30,7 @@ export default function Production() {
       {tab === "plan" && planner && <Plan />}
       {tab === "packing" && <Packing planner={planner} batch={batch} />}
       {tab === "downtime" && <Downtime />}
+      {tab === "need" && planner && <Need />}
       {tab === "actual" && planner && <Actual />}
       {tab === "formulas" && isOwner && <Formulas />}
       {tab === "machines" && isOwner && <Machines />}
@@ -76,8 +78,8 @@ function BatchSheet({ id, onClose }) {
         <style>{`@media print{.prod-sheet{display:none!important}} .prod-wm{position:absolute;inset:0;pointer-events:none;opacity:.07;font-size:28px;transform:rotate(-20deg);display:flex;flex-wrap:wrap;gap:60px;overflow:hidden}`}</style>
         <div className="prod-wm" aria-hidden>{Array.from({ length: 24 }).map((_, i) => <span key={i}>{wm}</span>)}</div>
         <p className="small-muted">{FLOORS[b.floor]} · formula version {b.version} · {b.kind === "third_party" ? "Third-party: " + b.party_name : "Velite"} · Weigh in total {b.weigh_total} kg to make {b.batch_kg} kg{b.weigh_total > b.batch_kg ? " (extra is water lost by evaporation)" : ""}</p>
-        <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>Required (kg)</th>{started && <><th>Weight taken (kg)</th><th>Lot / batch</th></>}</tr></thead>
-          <tbody>{b.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td><b>{l.qty}</b></td>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM code</th><th>Required (kg)</th>{started && <><th>Weight taken (kg)</th><th>Lot / batch</th></>}</tr></thead>
+          <tbody>{b.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td className="small-muted">{l.rm_id || "—"}</td><td><b>{l.qty}</b></td>
             {started && <><td><input type="number" step="0.001" style={{ width: 100 }} value={ticks[l.sr]?.actual ?? ""} onChange={(e) => setT(l.sr, "actual", e.target.value)} /></td><td><input style={{ width: 120 }} value={ticks[l.sr]?.lot ?? ""} onChange={(e) => setT(l.sr, "lot", e.target.value)} /></td></>}</tr>)}</tbody></table></div>
         {!started && !done && <button className="btn-primary" onClick={() => mark("in_progress")}>Start this batch</button>}
         {started && <div style={{ marginTop: 10 }}><button className="btn-primary" onClick={saveWeighing}>Save weighing</button></div>}
@@ -147,6 +149,36 @@ function PlanDay() {
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>kg</th><th>Batch no.</th><th>Machine</th><th>Status</th><th>Planned by</th><th></th></tr></thead>
           <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name} <span className="small-muted">v{p.version}</span></td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.machine || "—"}</td><td>{p.status.replace("_", " ")}{p.cancel_reason ? " — " + p.cancel_reason : ""}</td><td>{p.planned_by_name}</td>
             <td>{p.status === "planned" && <button className="fx-mini" onClick={async () => { if (await moveDate("this batch", p.id, p.plan_date, "prod_plan_move", "p_plan")) load(); }}>Move</button>} {p.status === "planned" && p.latest_version > p.version && <button className="fx-mini" title="A newer formula version exists" onClick={async () => { if (window.confirm(`Use formula version ${p.latest_version} instead of ${p.version} for this batch?`) && await useLatest(p.id)) load(); }}>⚠ Use v{p.latest_version}</button>} {(p.status === "planned" || p.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(p)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
+    </div>
+  );
+}
+
+// Raw material needed for the batches planned in a date range, added up by BOM raw material (a duplicate marked as the same material counts as one).
+function Need() {
+  const [from, setFrom] = useState(today()); const [to, setTo] = useState(istDate(new Date(Date.now() + 6 * 86400e3))); const [all, setAll] = useState(false);
+  const [data, setData] = useState(null); const [open, setOpen] = useState({}); const [q, setQ] = useState("");
+  const load = useCallback(async () => { setData(null); const r = await rpc("prod_rm_need", { p_from: from, p_to: to, p_open_only: !all }); setData(r.ok ? r.data : { items: [], batches: 0, total_kg: 0 }); }, [from, to, all]);
+  useEffect(() => { load(); }, [load]);
+  const range = (n) => { setFrom(today()); setTo(istDate(new Date(Date.now() + n * 86400e3))); };
+  const items = (data?.items || []).filter((x) => (x.name + " " + (x.rm_id || "")).toLowerCase().includes(q.toLowerCase()));
+  const dn = (d) => new Date(d + "T12:00:00+05:30").toLocaleDateString([], { day: "numeric", month: "short" });
+  const csv = () => downloadCsv(`raw-material-needed-${from}-to-${to}.csv`, [["BOM code", "Raw material", "Needed (kg)", "Batches"], ...items.map((x) => [x.rm_id || "not linked", x.name, x.kg, x.batches])]);
+  return (
+    <div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+        <label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label>To <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
+        <button className="btn-ghost" onClick={() => range(0)}>Today</button><button className="btn-ghost" onClick={() => range(6)}>Next 7 days</button><button className="btn-ghost" onClick={() => range(13)}>Next 14 days</button>
+        <label><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Include batches already done</label>
+        <input placeholder="Search material…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className="btn-ghost" disabled={!items.length} onClick={csv}>Download for Excel</button>
+      </div>
+      {data === null ? <Empty>Loading…</Empty> : data.batches === 0 ? <Empty>No batches planned in these dates.</Empty> : <>
+        <p className="small-muted">{data.batches} batch{data.batches === 1 ? "" : "es"} · {data.total_kg} kg of raw material in all · {(data.items || []).length} raw materials{all ? "" : " · batches already done are left out"}. Quantities are the formula version each batch was planned with.</p>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>BOM code</th><th>Raw material</th><th className="r">Needed (kg)</th><th>Batches</th><th></th></tr></thead>
+          <tbody>{items.map((x) => { const k = x.rm_id || x.name; return [
+            <tr key={k}><td>{x.rm_id || <span style={{ color: "#b45309" }}>not linked</span>}</td><td>{x.name}</td><td className="r"><b>{x.kg}</b></td><td>{x.batches}</td><td><button className="fx-mini" onClick={() => setOpen((o) => ({ ...o, [k]: !o[k] }))}>{open[k] ? "Hide" : "Which batches"}</button></td></tr>,
+            open[k] && <tr key={k + "u"}><td></td><td colSpan={4}>{x.uses.map((u, i) => <div key={i} className="small-muted">{dn(u.date)} · {u.product} · {u.batch_kg} kg batch · <b>{u.kg} kg</b>{u.status === "done" ? " · done" : u.status === "in_progress" ? " · in progress" : ""}</div>)}</td></tr>]; })}</tbody></table></div></>}
     </div>
   );
 }
