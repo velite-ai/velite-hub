@@ -5,7 +5,7 @@ import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
 import { phState, tickProgress, checkFinish, recordHtml } from "../lib/prodBatch";
-import { nextPhaseId, groupLines, checkPhases, carryForward, phaseOf, assign } from "../lib/prodPhases";
+import { nextPhaseId, groupLines, checkPhases, carryForward, phaseOf, assign, portionsOf, setSplit, leftToSplit } from "../lib/prodPhases";
 import { tbcCount, tbcParts, runs, moveStep, checkSteps } from "../lib/prodSop";
 import { downloadCsv } from "../lib/csv";
 import { buildProducts, findProduct, baseProduct, productKey } from "../lib/prodProduct";
@@ -118,6 +118,12 @@ function BatchSheet({ id, onClose }) {
     const r = await rpc("prod_check_set", { p_plan: id, p_sr: l.sr, p_kind: kind, p_done: done, p_kg: kind === "dispensed" && done && d.kg !== undefined && d.kg !== "" ? Number(d.kg) : null, p_lot: kind === "dispensed" && done ? (d.lot || null) : null, p_reason: reason });
     if (r.ok) load();
   };
+  const tickPart = async (l, phase, done) => {
+    let reason = null;
+    if (!done) { reason = window.prompt(`Why take the tick back for ${l.ingredient} in phase ${phase}?`); if (!reason || !reason.trim()) return; }
+    const r = await rpc("prod_part_tick", { p_plan: id, p_sr: l.sr, p_phase: phase, p_done: done, p_reason: reason });
+    if (r.ok) load();
+  };
   const tickStep = async (n, done) => { const r = await rpc("prod_sop_tick", { p_plan: id, p_step: n, p_done: done }); if (r.ok) load(); };
   const start = async () => { const r = await rpc("prod_plan_status", { p_plan: id, p_status: "in_progress" }); if (r.ok) load(); };
   const addNote = async () => { const r = await rpc("prod_note_add", { p_plan: id, p_text: note }); if (r.ok) { setNote(""); load(); } };
@@ -135,14 +141,14 @@ function BatchSheet({ id, onClose }) {
         {b.status === "planned" && !b.can_start && <p className="small-muted">{b.can_dispense ? "Dispense the ingredients below; the chemist starts the batch." : "Waiting to start."}</p>}
         <div className={`prod-split${b.sop ? " has-sop" : ""}`}>
         <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM code</th><th>Required (kg)</th><th>Dispensed (store)</th><th>Added to the batch</th></tr></thead>
-          <tbody>{groupLines(b.lines, b.phases).map((g) => <Fragment key={g.id ?? "all"}>{g.name != null && <tr><td colSpan={6} style={{ background: "#eef2ff", fontWeight: 700 }}>{g.id ? `Phase ${g.id} — ` : ""}{g.name}{g.note ? <span className="small-muted" style={{ fontWeight: 400 }}> · {g.note}</span> : null}</td></tr>}{g.lines.map((l) => { const d = dr[l.sr] || {}; return <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td className="small-muted">{l.rm_id || "—"}</td><td><b>{l.qty}</b></td>
-            <td>{l.dispensed_at ? <div>✅ <b>{l.dispensed_by}</b> · {hhmm(l.dispensed_at)}{l.dispensed_kg != null ? ` · ${l.dispensed_kg} kg` : ""}{l.lot ? ` · lot ${l.lot}` : ""}{b.can_dispense && !l.added_at && <> <button className="fx-mini" onClick={() => tick(l, "dispensed", false)}>Undo</button></>}</div>
+          <tbody>{groupLines(b.lines, b.phases).map((g) => <Fragment key={g.id ?? "all"}>{g.name != null && <tr><td colSpan={6} style={{ background: "#eef2ff", fontWeight: 700 }}>{g.id ? `Phase ${g.id} — ` : ""}{g.name}{g.note ? <span className="small-muted" style={{ fontWeight: 400 }}> · {g.note}</span> : null}</td></tr>}{g.lines.map((l) => { const d = dr[l.sr] || {}; return <tr key={`${l.sr}-${g.id}`}><td>{l.sr}</td><td>{l.ingredient}{l.portion && <div className="small-muted">part of {l.total} kg in all</div>}</td><td className="small-muted">{l.rm_id || "—"}</td><td><b>{l.qty}</b></td>
+            <td>{l.portion && !l.first ? <span className="small-muted">{l.dispensed_at ? "✅ dispensed with the first part" : "Not yet"}</span> : l.dispensed_at ? <div>✅ <b>{l.dispensed_by}</b> · {hhmm(l.dispensed_at)}{l.dispensed_kg != null ? ` · ${l.dispensed_kg} kg` : ""}{l.lot ? ` · lot ${l.lot}` : ""}{l.portion && <span className="small-muted"> · whole {l.total} kg</span>}{b.can_dispense && !l.added_at && !(l.parts || []).some((x) => x.added_at) && <> <button className="fx-mini" onClick={() => tick(l, "dispensed", false)}>Undo</button></>}</div>
               : b.can_dispense ? <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                 <input type="number" step="0.001" placeholder="kg (optional)" style={{ width: 110 }} value={d.kg ?? ""} onChange={(e) => setD(l.sr, "kg", e.target.value)} />
                 <input placeholder="lot (optional)" style={{ width: 120 }} value={d.lot ?? ""} onChange={(e) => setD(l.sr, "lot", e.target.value)} />
-                <button className="btn-primary" style={dis} onClick={() => tick(l, "dispensed", true)}>Dispensed</button></div> : <span className="small-muted">Not yet</span>}</td>
-            <td>{l.added_at ? <div>✅ <b>{l.added_by}</b> · {hhmm(l.added_at)}{b.can_add && <> <button className="fx-mini" onClick={() => tick(l, "added", false)}>Undo</button></>}</div>
-              : b.can_add ? <button className="btn-primary" style={dis} disabled={!l.dispensed_at} title={l.dispensed_at ? "" : "The store has not dispensed this yet"} onClick={() => tick(l, "added", true)}>Added</button> : <span className="small-muted">—</span>}</td></tr>; })}</Fragment>)}</tbody></table></div>
+                <button className="btn-primary" style={dis} onClick={() => tick(l, "dispensed", true)}>{l.portion ? `Dispensed (${l.total} kg)` : "Dispensed"}</button></div> : <span className="small-muted">Not yet</span>}</td>
+            <td>{l.added_at ? <div>✅ <b>{l.added_by}</b> · {hhmm(l.added_at)}{b.can_add && <> <button className="fx-mini" onClick={() => (l.portion ? tickPart(l, g.id, false) : tick(l, "added", false))}>Undo</button></>}</div>
+              : b.can_add ? <button className="btn-primary" style={dis} disabled={!l.dispensed_at} title={l.dispensed_at ? "" : "The store has not dispensed this yet"} onClick={() => (l.portion ? tickPart(l, g.id, true) : tick(l, "added", true))}>Added</button> : <span className="small-muted">—</span>}</td></tr>; })}</Fragment>)}</tbody></table></div>
         {b.sop && <SopPanel sop={b.sop} phases={b.phases} canTick={b.can_add} onTick={tickStep} />}
         </div>
         {b.status === "done" && <div style={{ margin: "12px 0", padding: 10, border: "1px solid #ccc", borderRadius: 8 }}>
@@ -365,21 +371,22 @@ function PhRange({ id }) {
 // Group a formula version's ingredients into phases (A water phase, B oil phase …). Each save is a new revision; the formula itself does not change.
 function PhaseEditor({ f, onClose }) {
   const [d, setD] = useState(null); const [phases, setPhases] = useState([]); const [busy, setBusy] = useState(false);
-  useEffect(() => { rpc("prod_phases_get", { p_formula: f.id, p_version: f.version }).then((r) => { if (!r.ok) { onClose(); return; } setD(r.data); setPhases(r.data.source === "earlier" ? carryForward(r.data.phases, r.data.earlier_lines, r.data.lines) : (r.data.phases || []).map((p) => ({ ...p, note: p.note || "", sr: p.sr || [] }))); }); }, []); // eslint-disable-line
+  useEffect(() => { rpc("prod_phases_get", { p_formula: f.id, p_version: f.version }).then((r) => { if (!r.ok) { onClose(); return; } setD(r.data); setPhases(r.data.source === "earlier" ? carryForward(r.data.phases, r.data.earlier_lines, r.data.lines) : (r.data.phases || []).map((p) => ({ ...p, note: p.note || "", sr: p.sr || [], parts: p.parts || [] }))); }); }, []); // eslint-disable-line
+  const [sp, setSp] = useState(null); // the ingredient being split: { sr, draft: {phaseId: "kg"} }
   if (!d) return <Modal title="Phases" onClose={onClose}><Empty>Loading…</Empty></Modal>;
   const chk = checkPhases(phases, d.lines);
   const edit = (id, k, v) => setPhases((ps) => ps.map((p) => (p.id === id ? { ...p, [k]: v } : p)));
   const move = (i, dir) => setPhases((ps) => { const a = [...ps]; const j = i + dir; if (j < 0 || j >= a.length) return a; [a[i], a[j]] = [a[j], a[i]]; return a; });
-  const add = () => setPhases((ps) => [...ps, { id: nextPhaseId(ps), name: "", note: "", sr: [] }]);
+  const add = () => setPhases((ps) => [...ps, { id: nextPhaseId(ps), name: "", note: "", sr: [], parts: [] }]);
   const save = async () => {
     if (chk.errors.length) { toast(chk.errors[0], "err"); return; }
-    setBusy(true); const r = await rpc("prod_phases_save", { p_formula: f.id, p_version: d.version, p_phases: phases.map((p) => ({ id: p.id, name: p.name.trim(), note: (p.note || "").trim(), sr: p.sr })), p_note: null }); setBusy(false);
+    setBusy(true); const r = await rpc("prod_phases_save", { p_formula: f.id, p_version: d.version, p_phases: phases.map((p) => ({ id: p.id, name: p.name.trim(), note: (p.note || "").trim(), sr: p.sr, parts: p.parts || [] })), p_note: null }); setBusy(false);
     if (r.ok) { toast(r.data.status === "unchanged" ? "No change" : `Saved (revision ${r.data.revision})${r.data.unassigned ? ` — ${r.data.unassigned} ingredient(s) not in a phase` : ""}`); onClose(); }
   };
   return (
     <Modal title={`Phases — ${f.name} · v${d.version}`} onClose={onClose} xl actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" disabled={busy} onClick={save}>Save phases</button></>}>
       {d.source === "earlier" && <p style={{ color: "#b45309" }}>Started from the phases of v{d.from_version}, matched by ingredient name. Check every ingredient, then save for v{d.version}.</p>}
-      <p className="small-muted">Put the phases in the order they are made. Each ingredient goes in one phase. The batch sheet then shows the ingredients phase by phase{d.source === "this" ? ` (this is revision ${d.revision}, last saved by ${d.by})` : ""}.</p>
+      <p className="small-muted">Put the phases in the order they are made. Each ingredient goes in one phase, or choose “Split between phases…” when part of it (for example water to dissolve an active) goes into several phases. The batch sheet then shows the ingredients phase by phase{d.source === "this" ? ` (this is revision ${d.revision}, last saved by ${d.by})` : ""}.</p>
       {phases.map((p, i) => <div key={p.id} style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
         <b style={{ width: 28 }}>{p.id}</b>
         <input placeholder="Name, e.g. Water phase" value={p.name} maxLength={40} style={{ width: 200 }} onChange={(e) => edit(p.id, "name", e.target.value)} />
@@ -389,7 +396,19 @@ function PhaseEditor({ f, onClose }) {
       </div>)}
       <button className="btn-ghost" disabled={phases.length >= 12} onClick={add}>＋ Add phase</button>
       <div className="table-wrap" style={{ marginTop: 10 }}><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>kg per 100 kg</th><th>Phase</th></tr></thead>
-        <tbody>{d.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.qty}</td><td><select value={phaseOf(phases, l.sr)} onChange={(e) => setPhases((ps) => assign(ps, l.sr, e.target.value))} style={!phaseOf(phases, l.sr) ? { borderColor: "#b45309" } : undefined}><option value="">— not placed —</option>{phases.map((p) => <option key={p.id} value={p.id}>{p.id} — {p.name || "(name it)"}</option>)}</select></td></tr>)}</tbody></table></div>
+        <tbody>{d.lines.map((l) => { const cur = phaseOf(phases, l.sr); const pts = portionsOf(phases, l.sr); const open = sp && sp.sr === l.sr; const left = open ? leftToSplit(l.qty, sp.draft) : 0;
+          return <Fragment key={l.sr}><tr><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.qty}</td><td>
+            <select value={cur} onChange={(e) => { const v = e.target.value; if (v === "__split") { const dr = {}; for (const x of pts) dr[x.id] = String(x.qty); if (!pts.length && cur) dr[cur] = String(l.qty); setSp({ sr: l.sr, draft: dr }); } else { if (open) setSp(null); setPhases((ps) => assign(ps, l.sr, v)); } }} style={!cur ? { borderColor: "#b45309" } : undefined}><option value="">— not placed —</option>{phases.map((p) => <option key={p.id} value={p.id}>{p.id} — {p.name || "(name it)"}</option>)}<option value="__split">Split between phases…</option></select>
+            {cur === "__split" && !open && <span style={{ marginLeft: 8 }}>{pts.map((x) => `${x.id} ${x.qty}`).join(" · ")} <button className="fx-mini" onClick={() => { const dr = {}; for (const x of pts) dr[x.id] = String(x.qty); setSp({ sr: l.sr, draft: dr }); }}>Change</button></span>}</td></tr>
+            {open && <tr><td colSpan={4} style={{ background: "#fffbeb" }}>
+              <div style={{ fontWeight: 700, marginBottom: 6 }}>{l.ingredient}: {l.qty} kg per 100 kg to share between phases</div>
+              <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                {phases.map((p) => <label key={p.id} style={{ display: "flex", gap: 4, alignItems: "center" }}><b>{p.id}</b><input type="number" step="0.001" min="0" style={{ width: 90 }} value={sp.draft[p.id] ?? ""} onChange={(e) => setSp((x) => ({ ...x, draft: { ...x.draft, [p.id]: e.target.value } }))} /></label>)}
+                <span style={{ color: left === 0 ? "#047857" : "#b45309", fontWeight: 700 }}>{left === 0 ? "All shared out ✓" : left > 0 ? `${left} still to share` : `${-left} too much`}</span>
+                <button className="btn-primary" disabled={left !== 0 || Object.values(sp.draft).filter((v) => Number(v) > 0).length < 2} onClick={() => { setPhases((ps) => setSplit(ps, l.sr, Object.entries(sp.draft).map(([id, qty]) => ({ id, qty })))); setSp(null); }}>Use this split</button>
+                <button className="btn-ghost" onClick={() => setSp(null)}>Cancel</button>
+              </div>
+              <div className="small-muted" style={{ marginTop: 4 }}>Give at least two phases a share. The store dispenses the whole {l.qty} kg once; the chemist ticks each part as it is added.</div></td></tr>}</Fragment>; })}</tbody></table></div>
       {chk.unassigned.length > 0 && phases.length > 0 && <p style={{ color: "#b45309" }}>{chk.unassigned.length} ingredient(s) are not in a phase; they will show under “Other” on the batch sheet.</p>}
       {chk.errors.length > 0 && <p style={{ color: "crimson" }}>{chk.errors[0]}</p>}
     </Modal>
