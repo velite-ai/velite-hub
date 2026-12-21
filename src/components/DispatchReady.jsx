@@ -1,0 +1,65 @@
+import { Fragment, useMemo, useState } from "react";
+import { supabase } from "../supabase";
+import { useData, run, toast } from "../lib/data";
+import { Empty, Field, Modal } from "./ui";
+import { fmtDate } from "../lib/dates";
+import { PI_LABEL, byParty, orderOpen, parseSlip } from "../lib/dispatchReady";
+
+// Dispatch board, "Ready party-wise" tab: boxes packed against each third-party order (typed by Head Office from the store's slip),
+// what has gone, what is going today, and the balance. PI and payment are typed here and only warn; nothing is ever blocked.
+const inr = (v) => (v == null || v === "" || Number(v) === 0 ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`);
+const WARN_COL = { pi: "#b45309", pay: "#b91c1c", over: "#b91c1c" };
+
+export default function DispatchReady({ rows, day, q, onMakeBill }) {
+  const { me, dispatchPacked, dispatchOrderInfo } = useData();
+  const [open, setOpen] = useState({}); const [slip, setSlip] = useState(null);
+  const byName = me?.full_name || me?.name || null;
+  const shown = useMemo(() => { const t = q.trim().toLowerCase(); return t ? rows.filter((r) => `${r.party} ${r.product}`.toLowerCase().includes(t)) : rows; }, [rows, q]);
+  const parties = useMemo(() => byParty(shown), [shown]);
+  const saveInfo = async (r, change) => { const res = await run(supabase.from("dispatch_order_info").upsert({ order_id: r.id, pi_state: r.pi, received: r.received || null, ...change, updated_by_name: byName, updated_at: new Date().toISOString() }, { onConflict: "order_id" })); if (res.ok) dispatchOrderInfo.reload(); };
+  const cancelSlip = async (s) => { const why = window.prompt("Why is this packing slip being cancelled? (for example: typed against the wrong order)"); if (!why || !why.trim()) return; const res = await run(supabase.from("dispatch_packed").update({ cancelled_at: new Date().toISOString(), cancel_reason: why.trim() }).eq("id", s.id), "Packing slip cancelled"); if (res.ok) dispatchPacked.reload(); };
+  return <div className="fx-card">
+    <div className="fx-card-h"><h3>Ready party-wise — Third-party (A)</h3><span className="fx-sp" /><button className="btn-primary sm" onClick={() => setSlip({})}>＋ Packing slip</button></div>
+    <div className="small-muted" style={{ margin: "0 0 8px" }}>Boxes appear here when a packing slip is typed against an order. Ready = packed − dispatched. Proforma and payment only show warnings; you decide what goes.</div>
+    {parties.length === 0 ? <Empty>No packed boxes yet. When the store hands over a packing slip, press “＋ Packing slip” and type it against the order.</Empty> :
+      <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>Party / product</th><th className="r">Boxes ready</th><th className="r">Order value</th><th>Proforma</th><th className="r">Payment received</th><th className="r">Going today</th><th className="r">Balance</th><th>Check</th><th /></tr></thead>
+        <tbody>{parties.map((p) => <Fragment key={p.key}>
+          <tr className="dp-party" onClick={() => setOpen((x) => ({ ...x, [p.key]: !x[p.key] }))} style={{ cursor: "pointer", background: "#f8fafc" }}>
+            <td><b>{open[p.key] ? "▾" : "▸"} {p.party}</b> <span className="small-muted">{p.orders.length} order{p.orders.length === 1 ? "" : "s"}</span></td>
+            <td className="r"><b>{p.ready}</b></td><td className="r">{inr(p.value)}</td><td /><td className="r">{inr(p.received)}</td><td className="r">{p.toGo || "—"}</td><td className="r"><b>{p.balance}</b></td>
+            <td>{p.warnings > 0 && <span className="dp-w" style={{ color: "#b45309", borderColor: "#b45309" }}>{p.warnings} to check</span>}</td><td /></tr>
+          {open[p.key] && p.orders.map((r) => <tr key={r.id}>
+            <td style={{ paddingLeft: 28 }}>{r.product || "—"}<div className="small-muted">packed {r.packed}{r.orderBoxes ? ` of ${r.orderBoxes} boxes` : ""}{r.sentBefore ? ` · sent earlier ${r.sentBefore}` : ""}</div>
+              {r.slips.map((s) => <div key={s.id} className="small-muted">▫ {fmtDate(s.packed_on)} · {s.boxes} box{s.boxes === 1 ? "" : "es"}{s.slip_no ? ` · slip ${s.slip_no}` : ""}{s.note ? ` · ${s.note}` : ""} <button className="fx-mini" style={{ marginLeft: 6 }} onClick={() => cancelSlip(s)}>Cancel</button></div>)}</td>
+            <td className="r">{r.ready}</td><td className="r">{inr(r.value)}</td>
+            <td><select className="inp inp-filter" value={r.pi} onChange={(e) => saveInfo(r, { pi_state: e.target.value })}>{Object.entries(PI_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+            <td className="r"><input className="form-inp" style={{ width: 110, textAlign: "right" }} defaultValue={r.received || ""} placeholder="0" inputMode="decimal" onBlur={(e) => { const v = Number(String(e.target.value).replace(/,/g, "")); if (e.target.value.trim() !== "" && !Number.isFinite(v)) { toast("Type the amount in numbers.", "err"); return; } if ((v || 0) !== (r.received || 0)) saveInfo(r, { received: v || null }); }} /></td>
+            <td className="r">{r.toGo || "—"}</td><td className="r">{r.balance}</td>
+            <td>{r.warnings.map((w) => <span key={w.key} className="dp-w" style={{ color: WARN_COL[w.key], borderColor: WARN_COL[w.key] }}>{w.text}</span>)}</td>
+            <td className="dp-act"><button className="fx-mini" onClick={() => setSlip({ order_id: r.id })}>＋ Slip</button><button className="fx-mini" onClick={() => onMakeBill(r)} title="Make a bill for these boxes">Make bill</button></td></tr>)}
+        </Fragment>)}</tbody></table></div>}
+    {slip && <SlipForm seed={slip} day={day} byName={byName} onClose={() => setSlip(null)} onSaved={() => { setSlip(null); dispatchPacked.reload(); }} />}
+  </div>;
+}
+
+function SlipForm({ seed, day, byName, onClose, onSaved }) {
+  const { tpoOrders } = useData();
+  const [f, setF] = useState({ order_id: seed.order_id || "", boxes: "", packed_on: day, slip_no: "", note: "" }); const [find, setFind] = useState(""); const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const orders = useMemo(() => { const t = find.trim().toLowerCase(); return tpoOrders.rows.filter(orderOpen).filter((o) => !t || `${o.company_name} ${o.brand_name}`.toLowerCase().includes(t) || o.id === f.order_id).sort((a, b) => String(a.company_name).localeCompare(String(b.company_name)) || String(a.brand_name).localeCompare(String(b.brand_name))).slice(0, 80); }, [tpoOrders.rows, find, f.order_id]);
+  const save = async () => {
+    if (!f.order_id) { toast("Choose the order this slip is for.", "err"); return; }
+    const p = parseSlip(f); if (p.error) { toast(p.error, "err"); return; }
+    setBusy(true); const r = await run(supabase.from("dispatch_packed").insert({ order_id: f.order_id, ...p.row, created_by_name: byName }), "Packing slip saved"); setBusy(false); if (r.ok) onSaved();
+  };
+  return <Modal title="Packing slip" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save slip"}</button></>}>
+    <div className="form-grid">
+      <Field label="Find the order" hint="Type part of the party or product name"><input className="form-inp" value={find} onChange={(e) => setFind(e.target.value)} placeholder="e.g. Dermaprime" /></Field>
+      <Field label="Order"><select className="form-inp" value={f.order_id} onChange={set("order_id")}><option value="">— choose —</option>{orders.map((o) => <option key={o.id} value={o.id}>{o.company_name} — {o.brand_name}{o.pack_size ? ` ${o.pack_size}` : ""}{o.order_qty ? ` · ${o.order_qty}` : ""}</option>)}</select></Field>
+      <Field label="Boxes packed (on this slip)"><input className="form-inp" inputMode="numeric" value={f.boxes} onChange={set("boxes")} placeholder="e.g. 25" /></Field>
+      <Field label="Date of the slip"><input type="date" className="form-inp" value={f.packed_on} onChange={set("packed_on")} /></Field>
+      <Field label="Slip no. (optional)"><input className="form-inp" value={f.slip_no} onChange={set("slip_no")} /></Field>
+      <Field label="Note (optional)"><input className="form-inp" value={f.note} onChange={set("note")} placeholder="e.g. balance of the order" /></Field>
+    </div>
+  </Modal>;
+}
