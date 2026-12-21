@@ -42,3 +42,8 @@ test("suggestions: spelling slips and word order are found, noise is not", () =>
 test("stray BOM items named with no letters are junk", () => {
   assert.equal(isJunkRm({ name: "4" }), true); assert.equal(isJunkRm({ name: "18" }), true); assert.equal(isJunkRm({ name: "MG 60" }), false);
 });
+
+test("a remembered choice pointing at a stray item is ignored", () => {
+  const list = [{ id: "RM290", name: "4" }, { id: "RM086", name: "Cremophor RH40" }];
+  assert.equal(autoLink("Cremophor RH 40", list, [{ key: rmKey("Cremophor RH 40"), rm_id: "RM290" }]).rm_id, "RM086");
+});

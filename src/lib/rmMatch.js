@@ -12,7 +12,7 @@ export function autoLink(ingredient, rms, aliases = [], same = new Map()) {
   const k = rmKey(ingredient); if (!k) return { rm_id: null };
   const c = (id) => same.get(id) || id;
   const al = aliases.find((a) => a.key === k);
-  if (al && rms.some((r) => r.id === al.rm_id)) return { rm_id: c(al.rm_id), how: "remembered" };
+  if (al && rms.some((r) => r.id === al.rm_id && !isJunkRm(r))) return { rm_id: c(al.rm_id), how: "remembered" };
   const byName = uniq(rms.filter((r) => rmKey(r.name) === k).map((r) => c(r.id))); if (byName.length === 1) return { rm_id: byName[0], how: "same name" };
   if (byName.length > 1) return { rm_id: null };
   const byInci = uniq(rms.filter((r) => rmKey(r.inci) === k).map((r) => c(r.id))); if (byInci.length === 1) return { rm_id: byInci[0], how: "same INCI name" };

@@ -211,7 +211,7 @@ function PlanWeek() {
 }
 
 function Formulas() {
-  const [list, setList] = useState(null); const [add, setAdd] = useState(false); const [view, setView] = useState(null); const [ren, setRen] = useState(null); const [q, setQ] = useState(""); const [kind, setKind] = useState("all");
+  const [list, setList] = useState(null); const [add, setAdd] = useState(false); const [view, setView] = useState(null); const [edit, setEdit] = useState(null); const [ren, setRen] = useState(null); const [q, setQ] = useState(""); const [kind, setKind] = useState("all");
   const load = useCallback(async () => { const r = await rpc("prod_formula_list"); setList(r.ok ? r.data : []); }, []);
   useEffect(() => { load(); }, [load]);
   const shown = (list || []).filter((x) => (kind === "all" || x.kind === kind) && (x.name + " " + (x.party_name || "")).toLowerCase().includes(q.toLowerCase()));
@@ -226,14 +226,42 @@ function Formulas() {
       {list === null ? <Empty>Loading…</Empty> : shown.length === 0 ? <Empty>No formulas yet.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Product</th><th>Type</th><th>Version</th><th>Ingredients</th><th>Total / 100 kg</th><th>Updated</th><th></th></tr></thead>
           <tbody>{shown.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.kind === "third_party" ? "Third-party · " + x.party_name : "Velite"}</td><td>v{x.version}</td><td>{x.ingredients}</td><td>{x.total}</td><td>{new Date(x.updated).toLocaleDateString()}</td><td><button className="fx-mini" onClick={() => open(x)}>View</button> <button className="fx-mini" onClick={() => setRen(x)}>Rename</button></td></tr>)}</tbody></table></div>}
+      {edit && <EditLinks f={edit} onClose={(done) => { setEdit(null); if (done) { setView(null); load(); } }} />}
       {ren && <RenameFormula f={ren} onClose={(done) => { setRen(null); if (done) load(); }} />}
       {add && <Upload onClose={() => { setAdd(false); load(); }} />}
       {view && <Modal title={`${view.name} — v${view.version}`} onClose={() => setView(null)}>
-        <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM raw material</th><th>kg per 100 kg</th></tr></thead><tbody>{view.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.rm_id ? `${l.rm_id} · ${l.rm_name}` : "—"}</td><td>{l.qty}</td></tr>)}<tr><td></td><td><b>Total</b></td><td></td><td><b>{view.total}</b></td></tr></tbody></table></div>
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM raw material</th><th>kg per 100 kg</th></tr></thead><tbody>{view.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.rm_id ? `${l.rm_id} · ${l.rm_name}` : "—"}{l.rm_name && isJunkRm({ name: l.rm_name }) && <div style={{ color: "#b45309" }}>⚠ not a real raw material: use Edit links</div>}</td><td>{l.qty}</td></tr>)}<tr><td></td><td><b>Total</b></td><td></td><td><b>{view.total}</b></td></tr></tbody></table></div>
+        <div style={{ margin: "8px 0" }}><button className="btn-ghost" onClick={() => setEdit(view)}>✎ Edit BOM links</button> <span className="small-muted">Changing a link saves a new version; quantities stay as they are.</span></div>
         <p className="small-muted">Versions: {view.versions.map((v) => `v${v.version} (${new Date(v.at).toLocaleDateString()}, ${v.by})`).join(" · ")}</p>
       </Modal>}
     </div>
   );
+}
+
+// Correct the BOM links of a saved formula. Only the links can change; saving makes the next version.
+function EditLinks({ f, onClose }) {
+  const [bom, setBom] = useState(null); const [lines, setLines] = useState(f.lines.map((l) => ({ ...l }))); const [busy, setBusy] = useState(false);
+  const load = async () => { const { data, error } = await supabase.rpc("prod_rm_list"); if (error) toast(error.message, "err"); else setBom(data); return data; };
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  const same = useMemo(() => sameMap(bom?.same), [bom]);
+  const name = (id) => { const r = bom?.rms.find((x) => x.id === id); return r ? rmLabel(r) : id || "(none)"; };
+  const changed = lines.map((l, i) => ({ l, o: f.lines[i] })).filter(({ l, o }) => l.rm_id !== o.rm_id);
+  const pending = lines.some((l) => !l.rm_id);
+  const setLink = (j, id) => setLines((a) => a.map((l, k) => (k === j ? { ...l, rm_id: id } : l)));
+  const save = async () => {
+    setBusy(true);
+    const r = await run(supabase.rpc("prod_formula_relink", { p_formula: f.id, p_links: changed.map(({ l }) => ({ sr: l.sr, rm_id: l.rm_id })), p_note: "Raw material links corrected" }), "Saved as a new version");
+    setBusy(false); if (r.ok) onClose(true);
+  };
+  return (<Modal title={`Edit BOM links: ${f.name} (now v${f.version})`} xl onClose={() => onClose(false)} actions={<><button className="btn-ghost" onClick={() => onClose(false)}>Cancel</button><button className="btn-primary" disabled={busy || !changed.length || pending} onClick={save}>{busy ? "Saving…" : `Save as v${f.version + 1}`}</button></>}>
+    {!bom ? <Empty>Loading…</Empty> : <>
+      <p className="small-muted">Only the raw material link of each ingredient can be changed. Quantities and names stay. Saving creates version {f.version + 1}; batches already planned keep using their own version until you choose “Use latest formula version”.</p>
+      <LinkTable startOpen item={{ lines }} bom={bom} same={same} onLink={setLink}
+        onAdded={(rm, j) => { setBom((b) => ({ ...b, rms: [...b.rms, rm].sort((x, y) => x.id.localeCompare(y.id)) })); setLink(j, rm.id); }}
+        onMarkSame={async (keep, other, j) => { const r = await run(supabase.rpc("prod_rm_mark_same", { p_keep: keep, p_other: other }), "Marked as the same material"); if (!r.ok) return; await load(); setLink(j, keep); }} />
+      {changed.length > 0 && <div className="rg-note amber" style={{ marginTop: 8 }}><b>Changes to save</b>{changed.map(({ l, o }) => <div key={l.sr}>{l.sr}. {l.ingredient}: {name(o.rm_id)} → {l.rm_id ? name(l.rm_id) : "(choose one)"}</div>)}</div>}
+    </>}
+  </Modal>);
 }
 
 function RenameFormula({ f, onClose }) {
@@ -319,12 +347,12 @@ function Upload({ onClose }) {
 }
 
 // Each ingredient with the BOM raw material it is linked to; unlinked ones get a search box, close-name suggestions and "Add to BOM".
-function LinkTable({ item, bom, same, onLink, onAdded, onMarkSame }) {
+function LinkTable({ item, bom, same, onLink, onAdded, onMarkSame, startOpen }) {
   const vis = useMemo(() => visibleRms(bom.rms, same), [bom, same]);
   const byLabel = useMemo(() => new Map(vis.map((r) => [rmLabel(r), r.id])), [vis]);
   const name = (id) => bom.rms.find((r) => r.id === id)?.name || id;
   const un = item.lines.map((l, j) => [l, j]).filter(([l]) => !l.rm_id);
-  const [open, setOpen] = useState(false); const [adding, setAdding] = useState(null);
+  const [open, setOpen] = useState(!!startOpen); const [adding, setAdding] = useState(null);
   return (<div style={{ margin: "6px 0" }}>
     <button type="button" className="fx-mini" onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Show"} BOM links ({item.lines.length - un.length} of {item.lines.length} linked)</button>
     {(open || un.length > 0) && <div className="table-wrap" style={{ marginTop: 6 }}><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>kg</th><th>BOM raw material</th></tr></thead><tbody>
