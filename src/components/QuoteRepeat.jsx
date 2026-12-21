@@ -181,11 +181,12 @@ export function CostBox({ cost, earlier, rate, src, kept, revisedFrom }) {
         <tr><td style={cell}>Processing</td><td style={r}>₹{money(p.processing)}</td></tr>
         <tr><td style={cell}>Wastage ({p.wastePct}% on material)</td><td style={r}>₹{money(p.waste)}</td></tr>
         <tr style={{ fontWeight: 700 }}><td style={cell}>Making cost</td><td style={r}>₹{money(cost.nowMaking)}</td></tr>
-        {cost.packing?.items?.map((x) => <tr key={x.id}><td style={cell}>{x.name}{x.qty !== 1 ? ` × ${x.qty}` : ""} <small className="small-muted">{x.rate > 0 ? "packing, BOM rate" : "no rate"}</small></td><td style={r}>₹{money(x.value)}</td></tr>)}
+        {cost.packing?.items?.map((x) => <tr key={x.id}><td style={cell}>{x.name}{x.qty !== 1 ? ` × ${x.qty}` : ""} <small className="small-muted">{x.rate > 0 ? (x.src === "purchase" ? `packing, Purchase rate${x.date ? " of " + dmy(x.date) : ""}` : "packing, BOM rate") : "no rate"}</small></td><td style={r}>₹{money(x.value)}</td></tr>)}
         {hasFull && <>
           {cost.packing.extraWaste > 0.005 && <tr><td style={cell}>Wastage on packing ({p.wastePct}%)</td><td style={r}>₹{money(cost.packing.extraWaste)}</td></tr>}
           {cost.packing.box > 0 && <tr><td style={cell}>Box items (shrink, corrugated box)</td><td style={r}>₹{money(cost.packing.box)}</td></tr>}
-          <tr style={{ fontWeight: 700 }}><td style={cell}>Full BOM cost (same as the BOM app)</td><td style={r}>₹{money(cost.packing.full)}</td></tr></>}
+          <tr style={{ fontWeight: 700 }}><td style={cell}>{cost.packing.bomFull != null && Math.abs(cost.packing.bomFull - cost.packing.full) > 0.005 ? "Full cost (packing at Purchase rates)" : "Full BOM cost (same as the BOM app)"}</td><td style={r}>₹{money(cost.packing.full)}</td></tr>
+          {cost.packing.bomFull != null && Math.abs(cost.packing.bomFull - cost.packing.full) > 0.005 && <tr><td style={cell}>Same items at the BOM app's own rates (= the BOM app total)</td><td style={r}>₹{money(cost.packing.bomFull)}</td></tr>}</>}
         {cost.packingThen > 0 && <tr><td style={cell}>Packing at the last quote</td><td style={r}>₹{money(cost.packingThen)}</td></tr>}
         {cost.miscThen > 0 && <tr><td style={cell}>Other charges at the last quote</td><td style={r}>₹{money(cost.miscThen)}</td></tr>}
         <tr><td style={cell}>{src?.origin === "bom" ? "BOM sell price" : "Rate being approved"}</td><td style={{ ...r, fontWeight: 700 }}>₹{money(rate)}</td></tr>
@@ -292,8 +293,8 @@ export function RepeatCard({ d, r, lines, busy, setBusy, valid }) {
         // packing from the BOM formula (bottle, cap, carton...) at BOM / Purchase rates
         const cat = d.catalog || { formulas: [], packing: [] }, fm = cat.formulas.find((x) => x.code === formula), pcs = Number(fm?.pcs) || 1, pb = Object.fromEntries((cat.packing || []).map((x) => [x.id, x]));
         const plist = (fm?.pack || []).map((q) => ({ id: q.id, name: pb[q.id]?.name || q.id, category: pb[q.id]?.category || "", qty_pc: Math.round((q.qty / pcs) * 10000) / 10000 }));
-        const pk = lineCost(row, plist, d.rates, true, d.purchase, 0);
-        const packing = pk ? { items: pk.items, total: pk.parts.unprinted + pk.parts.printed, missing: pk.missing, extraWaste: Math.max(0, pk.parts.waste - (lc.wastePct / 100) * lc.parts.rm), box: pk.parts.box, full: pk.parts.rm + pk.parts.unprinted + pk.parts.printed + pk.parts.processing + pk.parts.waste + pk.parts.box } : null;
+        const pk = lineCost(row, plist, d.rates, true, d.purchase, 0), pkb = lineCost(row, plist, d.rates, true, null, 0);
+        const packing = pk ? { items: pk.items, total: pk.parts.unprinted + pk.parts.printed, missing: pk.missing, extraWaste: Math.max(0, pk.parts.waste - (lc.wastePct / 100) * lc.parts.rm), box: pk.parts.box, full: pk.parts.rm + pk.parts.unprinted + pk.parts.printed + pk.parts.processing + pk.parts.waste + pk.parts.box, bomFull: pkb.parts.rm + pkb.parts.unprinted + pkb.parts.printed + pkb.parts.processing + pkb.parts.waste + pkb.parts.box } : null;
         cost = { bomOnly: true, packing, nowMaking, mNow: nowMaking > 0 ? Math.round(((num(l.proposed_price) - nowMaking) / nowMaking) * 1000) / 10 : null, parts: { rm: lc.parts.rm, processing: lc.parts.processing, wastePct: lc.wastePct, waste: (lc.wastePct / 100) * lc.parts.rm } }; }
       else if (src.origin !== "bom") warn.push("No cost build-up saved with the last quote: the cost cannot be compared.");
     }
