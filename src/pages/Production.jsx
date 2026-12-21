@@ -4,7 +4,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { REASONS, summarise, rowVariance, downtimeByReason, hm, packReconcile, summarisePack } from "../lib/prodReport";
 import { parseRows, parseText, checkFormula, normName } from "../lib/prodFormula";
-import { autoLink, suggest, rmLabel } from "../lib/rmMatch";
+import { autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
 // Formulas are kept per 100 kg. Only owners see the formula list; the chemist sees only what is planned for today, while access is on.
@@ -207,7 +207,12 @@ function Upload({ onClose }) {
   const [items, setItems] = useState([]); const [text, setText] = useState(""); const [busy, setBusy] = useState(false); const [res, setRes] = useState({});
   const [bom, setBom] = useState(null); // { rms, aliases, synced }
   useEffect(() => { supabase.rpc("prod_rm_list").then(({ data, error }) => { if (error) toast(error.message, "err"); else setBom(data); }); }, []);
-  const linkAll = (p) => ({ ...p, lines: p.lines.map((l) => ({ ...l, rm_id: l.rm_id || autoLink(l.ingredient, bom.rms, bom.aliases).rm_id })) });
+  const same = useMemo(() => sameMap(bom?.same), [bom]);
+  const reloadBom = async () => { const { data, error } = await supabase.rpc("prod_rm_list"); if (error) { toast(error.message, "err"); return null; } setBom(data); return data; };
+  const linkAll = (p) => ({ ...p, lines: p.lines.map((l) => ({ ...l, rm_id: l.rm_id || autoLink(l.ingredient, bom.rms, bom.aliases, same).rm_id })) });
+  // a duplicate was just marked as the same material: lines already linked to it follow the kept item, and the checks run again
+  const afterMerge = (data) => { const sm = sameMap(data.same); setItems((a) => a.map((x) => { const lines = x.lines.map((l) => ({ ...l, rm_id: l.rm_id && sm.get(l.rm_id) ? sm.get(l.rm_id) : l.rm_id || autoLink(l.ingredient, data.rms, data.aliases, sm).rm_id })); return { ...x, lines, check: checkFormula({ ...x, lines }, { requireLinks: true }) }; })); };
+  const added = (rm, i, j) => { setBom((b) => ({ ...b, rms: [...b.rms, rm].sort((x, y) => x.id.localeCompare(y.id)) })); setLink(i, j, rm.id); };
   useEffect(() => { supabase.rpc("zq_parties").then(({ data }) => setParties((data || []).map((p) => p.name || p.display_name).filter(Boolean))); }, []);
   const addItems = (arr) => { if (!bom) { toast("The BOM raw materials list is still loading. Try again in a moment.", "err"); return; } setItems((cur) => [...cur, ...arr.map(linkAll).map((p) => ({ ...p, check: checkFormula(p, { requireLinks: true }), ok: false }))]); };
   const setLink = (i, j, rm) => setItems((a) => a.map((x, k) => { if (k !== i) return x; const lines = x.lines.map((l, m) => (m === j ? { ...l, rm_id: rm } : l)); return { ...x, lines, check: checkFormula({ ...x, lines }, { requireLinks: true }) }; }));
@@ -235,6 +240,7 @@ function Upload({ onClose }) {
         {kind === "third_party" && <><input list="prod-parties" placeholder="Party name" value={party} onChange={(e) => setParty(e.target.value)} /><datalist id="prod-parties">{parties.map((p) => <option key={p} value={p} />)}</datalist></>}
       </div>
       {bom && <div className="small-muted" style={{ margin: "8px 0" }}>Every ingredient must be linked to a raw material of the BOM app ({bom.rms.length} items, list updated {bom.synced ? new Date(bom.synced).toLocaleString() : "never"}). Same names are linked by themselves; close names are only suggested. A material that is not in the list has to be added in the BOM app first.</div>}
+      {bom && <DupPanel bom={bom} same={same} onChanged={async () => { const d = await reloadBom(); if (d) afterMerge(d); }} />}
       <Field label="One formula: paste from Excel (include the Ingredient heading row)"><textarea rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Face Gel\nSr No\tIngredient\tUnit\tRequired\n1\tWater\tKG\t60"} style={{ width: "100%" }} /></Field>
       <button className="btn-ghost" disabled={!text.trim()} onClick={fromText}>Read pasted formula</button>
       <Field label="Many formulas: Excel / CSV file (one sheet per product)"><input type="file" accept=".xlsx,.xls,.csv,.txt" multiple onChange={async (e) => { for (const f of e.target.files) await fromFile(f); e.target.value = ""; }} /></Field>
@@ -247,7 +253,7 @@ function Upload({ onClose }) {
             <button className="fx-mini" onClick={() => setItems((a) => a.filter((_, j) => j !== i))}>Remove</button>
           </div>
           {x.check.blockers.map((m, k) => <div key={k} style={{ color: "crimson" }}>✖ {m}</div>)}
-          {bom && <LinkTable item={x} bom={bom} onLink={(j, rm) => setLink(i, j, rm)} />}
+          {bom && <LinkTable item={x} bom={bom} same={same} onLink={(j, rm) => setLink(i, j, rm)} onAdded={(rm, j) => added(rm, i, j)} />}
           {x.check.warnings.map((m, k) => <div key={k} style={{ color: "#b45309" }}>⚠ {m}</div>)}
           {x.check.infos.map((m, k) => <div key={k} className="small-muted">ℹ {m}</div>)}
           {!x.check.blockers.length && x.check.warnings.length > 0 && <label><input type="checkbox" checked={x.ok} onChange={(e) => upd(i, { ok: e.target.checked })} /> I have checked these and the formula is correct</label>}
@@ -256,21 +262,82 @@ function Upload({ onClose }) {
   );
 }
 
-// Each ingredient with the BOM raw material it is linked to; unlinked ones get a search box and close-name suggestions.
-function LinkTable({ item, bom, onLink }) {
-  const byLabel = useMemo(() => new Map(bom.rms.map((r) => [rmLabel(r), r.id])), [bom]);
+// Each ingredient with the BOM raw material it is linked to; unlinked ones get a search box, close-name suggestions and "Add to BOM".
+function LinkTable({ item, bom, same, onLink, onAdded }) {
+  const vis = useMemo(() => visibleRms(bom.rms, same), [bom, same]);
+  const byLabel = useMemo(() => new Map(vis.map((r) => [rmLabel(r), r.id])), [vis]);
   const name = (id) => bom.rms.find((r) => r.id === id)?.name || id;
   const un = item.lines.map((l, j) => [l, j]).filter(([l]) => !l.rm_id);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false); const [adding, setAdding] = useState(null);
   return (<div style={{ margin: "6px 0" }}>
     <button type="button" className="fx-mini" onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Show"} BOM links ({item.lines.length - un.length} of {item.lines.length} linked)</button>
     {(open || un.length > 0) && <div className="table-wrap" style={{ marginTop: 6 }}><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>kg</th><th>BOM raw material</th></tr></thead><tbody>
       {(open ? item.lines.map((l, j) => [l, j]) : un).map(([l, j]) => <tr key={j}><td>{j + 1}</td><td>{l.ingredient}</td><td>{l.qty}</td><td>
         {l.rm_id ? <span><span style={{ color: "#166534" }}>✓ {l.rm_id} · {name(l.rm_id)}</span> <button type="button" className="fx-mini" onClick={() => onLink(j, null)}>Change</button></span>
+          : adding === j ? <AddRm start={l.ingredient} bom={bom} same={same} onCancel={() => setAdding(null)} onLinkExisting={(id) => { setAdding(null); onLink(j, id); }} onAdded={(rm) => { setAdding(null); onAdded(rm, j); }} />
           : <div><input list="prod-rms" style={{ minWidth: 240 }} placeholder="Search the BOM list…" onChange={(e) => { const id = byLabel.get(e.target.value); if (id) onLink(j, id); }} />
-            <div>{suggest(l.ingredient, bom.rms).map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginRight: 4 }} onClick={() => onLink(j, r.id)}>{rmLabel(r)}</button>)}</div></div>}
+            <div>{suggest(l.ingredient, vis).map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginRight: 4 }} onClick={() => onLink(j, r.id)}>{rmLabel(r)}</button>)}
+              <button type="button" className="fx-mini" style={{ color: "#0f766e" }} onClick={() => setAdding(j)}>＋ Add “{l.ingredient}” to the BOM list</button></div></div>}
       </td></tr>)}</tbody></table>
-      <datalist id="prod-rms">{bom.rms.map((r) => <option key={r.id} value={rmLabel(r)} />)}</datalist></div>}
+      <datalist id="prod-rms">{vis.map((r) => <option key={r.id} value={rmLabel(r)} />)}</datalist></div>}
+  </div>);
+}
+
+// Adds a new raw material to the BOM app (owners only). Similar names are shown first and must be ruled out.
+function AddRm({ start, bom, same, onCancel, onLinkExisting, onAdded }) {
+  const [f, setF] = useState({ name: normName(start), inci: "", fn: "", phase: "W", rate: "" }); const [none, setNone] = useState(false); const [busy, setBusy] = useState(false);
+  const sim = useMemo(() => similarTo(f.name, bom.rms, same), [f.name, bom, same]);
+  const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const go = async () => {
+    setBusy(true);
+    const { data, error } = await supabase.functions.invoke("bom-add-rm", { body: { name: f.name, inci: f.inci, fn: f.fn, phase: f.phase, rate: f.rate === "" ? 0 : Number(f.rate) } });
+    setBusy(false);
+    let msg = error ? error.message : data?.error; let body = data;
+    if (error?.context?.json) { try { body = await error.context.json(); msg = body.error || msg; } catch { /* keep message */ } }
+    if (msg) { toast(msg, "err"); if (body?.id) onLinkExisting(body.id); return; }
+    toast(`${data.name} added to the BOM list as ${data.id}`); onAdded({ id: data.id, name: data.name, inci: data.inci, fn: data.fn });
+  };
+  return (<div style={{ border: "1px solid #99f6e4", background: "#f0fdfa", borderRadius: 8, padding: 8, minWidth: 320 }}>
+    <b>Add to the BOM list</b>
+    <div className="form-grid" style={{ marginTop: 6 }}>
+      <input className="form-inp" placeholder="Name" value={f.name} onChange={set("name")} />
+      <input className="form-inp" placeholder="INCI name (optional)" value={f.inci} onChange={set("inci")} />
+      <input className="form-inp" placeholder="Function (optional)" value={f.fn} onChange={set("fn")} />
+      <select className="form-inp" value={f.phase} onChange={set("phase")}><option value="W">Water phase</option><option value="O">Oil phase</option></select>
+      <input className="form-inp" inputMode="decimal" placeholder="Rate ₹/kg (optional)" value={f.rate} onChange={set("rate")} />
+    </div>
+    {sim.exact.length > 0 && <div style={{ color: "crimson", marginTop: 6 }}>Already in the list: {sim.exact.map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginRight: 4 }} onClick={() => onLinkExisting(same.get(r.id) || r.id)}>Use {rmLabel(r)}</button>)}</div>}
+    {sim.exact.length === 0 && sim.close.length > 0 && <div style={{ marginTop: 6 }}>Similar names: {sim.close.map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginRight: 4 }} onClick={() => onLinkExisting(r.id)}>Use {rmLabel(r)}</button>)}
+      <label style={{ display: "block", marginTop: 4 }}><input type="checkbox" checked={none} onChange={(e) => setNone(e.target.checked)} /> None of these is the same material</label></div>}
+    <div style={{ marginTop: 6, display: "flex", gap: 6 }}>
+      <button type="button" className="btn-primary sm" disabled={busy || normName(f.name).length < 2 || sim.exact.length > 0 || (sim.close.length > 0 && !none)} onClick={go}>{busy ? "Adding…" : "Add to BOM and link"}</button>
+      <button type="button" className="btn-ghost sm" onClick={onCancel}>Cancel</button></div>
+  </div>);
+}
+
+// Duplicates in the BOM list: mark them as the same material here (the BOM app itself is not changed).
+function DupPanel({ bom, same, onChanged }) {
+  const groups = useMemo(() => dupGroups(bom.rms, same), [bom, same]);
+  const [a, setA] = useState(""); const [b, setB] = useState(""); const [open, setOpen] = useState(false);
+  const vis = useMemo(() => visibleRms(bom.rms, same), [bom, same]);
+  const byLabel = useMemo(() => new Map(vis.map((r) => [rmLabel(r), r.id])), [vis]);
+  const merged = bom.same || [];
+  const mark = async (keep, other) => { const r = await run(supabase.rpc("prod_rm_mark_same", { p_keep: keep, p_other: other }), "Marked as the same material"); if (r.ok) onChanged(); };
+  const unmark = async (other) => { const r = await run(supabase.rpc("prod_rm_unmark", { p_other: other }), "No longer marked"); if (r.ok) onChanged(); };
+  const nm = (id) => bom.rms.find((r) => r.id === id)?.name || id;
+  return (<div style={{ margin: "8px 0" }}>
+    <button type="button" className="fx-mini" onClick={() => setOpen((v) => !v)}>{open ? "Hide" : "Show"} duplicate raw materials ({groups.length} to check, {merged.length} marked)</button>
+    {open && <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 8, marginTop: 6 }}>
+      <div className="small-muted">Two items that are the same material can be marked as one. Formulas then use the item you keep. This does not change the BOM app: costing there still uses both items until they are merged there.</div>
+      {groups.map((g) => <div key={g[0].id} style={{ margin: "6px 0" }}>{g.map((r) => rmLabel(r)).join("  =  ")} {g.slice(1).map((r) => <button type="button" key={r.id} className="fx-mini" style={{ marginLeft: 6 }} onClick={() => mark(g[0].id, r.id)}>Keep {g[0].id}, treat {r.id} as the same</button>)}</div>)}
+      {groups.length === 0 && <div className="small-muted" style={{ margin: "6px 0" }}>No look-alike names left to check.</div>}
+      <div style={{ marginTop: 8 }}><b>Mark any two as the same</b>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+          <input list="prod-rms2" placeholder="Keep this one…" value={a} onChange={(e) => setA(e.target.value)} /><input list="prod-rms2" placeholder="…and treat this as the same" value={b} onChange={(e) => setB(e.target.value)} />
+          <button type="button" className="btn-ghost sm" disabled={!byLabel.get(a) || !byLabel.get(b) || byLabel.get(a) === byLabel.get(b)} onClick={() => { mark(byLabel.get(a), byLabel.get(b)); setA(""); setB(""); }}>Mark as the same</button></div>
+        <datalist id="prod-rms2">{vis.map((r) => <option key={r.id} value={rmLabel(r)} />)}</datalist></div>
+      {merged.length > 0 && <div style={{ marginTop: 8 }}><b>Marked as the same</b>{merged.map((m) => <div key={m.rm_id}>{m.rm_id} · {nm(m.rm_id)} → {m.canonical_id} · {nm(m.canonical_id)} <button type="button" className="fx-mini" onClick={() => unmark(m.rm_id)}>Undo</button></div>)}</div>}
+    </div>}
   </div>);
 }
 
