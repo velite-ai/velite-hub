@@ -1,3 +1,5 @@
+import { groupLines } from "./prodPhases.js";
+
 // Production batch sheet rules (no database): ticks, final readings, the pH check and the printable batch record.
 
 // "ok" inside the allowed pH range, "out" outside it, null when there is nothing to compare (no reading or no range).
@@ -39,9 +41,10 @@ const when = (t) => (t ? new Date(t).toLocaleString("en-IN", { timeZone: "Asia/K
 export function recordHtml(b) {
   const ph = phState(b.final_ph, b.ph_min, b.ph_max);
   const tp = tickProgress(b.lines);
-  const rows = (b.lines || []).map((l) => `<tr><td>${esc(l.sr)}</td><td>${esc(l.ingredient)}</td><td>${esc(l.rm_id || "")}</td><td class="r">${esc(l.qty)}</td>`
+  const row = (l) => `<tr><td>${esc(l.sr)}</td><td>${esc(l.ingredient)}</td><td>${esc(l.rm_id || "")}</td><td class="r">${esc(l.qty)}</td>`
     + `<td>${l.dispensed_at ? `${esc(l.dispensed_by)}<br>${esc(when(l.dispensed_at))}${l.dispensed_kg != null ? `<br>${esc(l.dispensed_kg)} kg` : ""}${l.lot ? `<br>Lot ${esc(l.lot)}` : ""}` : "—"}</td>`
-    + `<td>${l.added_at ? `${esc(l.added_by)}<br>${esc(when(l.added_at))}` : "—"}</td></tr>`).join("");
+    + `<td>${l.added_at ? `${esc(l.added_by)}<br>${esc(when(l.added_at))}` : "—"}</td></tr>`;
+  const rows = groupLines(b.lines, b.phases).map((g) => (g.name != null ? `<tr><th colspan="6" style="background:#eee">${g.id ? "Phase " + esc(g.id) + " — " : ""}${esc(g.name)}${g.note ? " · " + esc(g.note) : ""}</th></tr>` : "") + g.lines.map(row).join("")).join("");
   const notes = (b.entries || []).filter((e) => e.entry?.type === "note").map((e) => `<li>${esc(when(e.at))} · ${esc(e.by_name)} · ${esc(e.entry.text)}</li>`).join("");
   const reading = (label, v, unit) => `<tr><th>${label}</th><td>${v == null ? "—" : esc(v) + (unit || "")}</td></tr>`;
   return `<!doctype html><html><head><meta charset="utf-8"><title>Batch record ${esc(b.batch_no || b.name)}</title>
