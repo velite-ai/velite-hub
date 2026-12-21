@@ -6,25 +6,26 @@ import { Field, Modal, useConfirm } from "./ui";
 import { dispatchMail, dispatchGaps, parseEmails, whatsappPreview, whatsappDocPreview, mobile10 } from "../lib/dispatchMail";
 
 // "Send to party": preview the dispatch email, send it, and keep a log on the order. Uses the saved order (save first if you just changed the dispatch details).
-export default function TpSendToParty({ row, partyEmail, partyPhone }) {
+export default function TpSendToParty({ row, partyEmail, partyPhone, compact }) {
+  const col = row.entry_id ? "entry_id" : "order_id"; // a consignment (bill) or one order
   const [log, setLog] = useState([]); const [wlog, setWlog] = useState([]); const [open, setOpen] = useState(false); const [wopen, setWopen] = useState(false); const [ask, dialog] = useConfirm();
   const load = useCallback(async () => {
-    const { data } = await supabase.from("tpo_dispatch_mails").select("id, to_addrs, cc_addrs, subject, body, status, error, sent_by_name, sent_at").eq("order_id", row.id).order("sent_at", { ascending: false });
+    const { data } = await supabase.from("tpo_dispatch_mails").select("id, to_addrs, cc_addrs, subject, body, status, error, sent_by_name, sent_at").eq(col, row.id).order("sent_at", { ascending: false });
     setLog(data || []);
-    const w = await supabase.from("tpo_wa_messages").select("id, phone, status, sent_by_name, created_at").eq("order_id", row.id).eq("direction", "out").order("created_at", { ascending: false });
+    const w = await supabase.from("tpo_wa_messages").select("id, phone, status, sent_by_name, created_at").eq(col, row.id).eq("direction", "out").order("created_at", { ascending: false });
     setWlog(w.data || []);
-  }, [row.id]);
+  }, [row.id, col]);
   useEffect(() => { load(); }, [load]);
   const gaps = dispatchGaps(row); const noInvoiceFile = !row.invoice_path; const sent = log.filter((m) => m.status === "sent");
   const to0 = row.email_address || partyEmail || "";
   return (
     <>
-      <h4 className="tp-h">Send to party</h4>
+      {!compact && <h4 className="tp-h">Send to party</h4>}
       <div className="qc-filters" style={{ flexWrap: "wrap", gap: 8 }}>
         <button type="button" className="btn-primary sm" onClick={() => setOpen(true)} disabled={gaps.length > 0 || noInvoiceFile}>✉ Send dispatch details by email…</button>
         <button type="button" className="btn-primary sm" style={{ background: "#16a34a", borderColor: "#16a34a" }} onClick={() => setWopen(true)} disabled={gaps.length > 0}>💬 Send on WhatsApp…</button>
         {gaps.length > 0 && <span className="small-muted">Save first: {gaps.join(", ")}.</span>}
-        {gaps.length === 0 && noInvoiceFile && <span className="small-muted" style={{ color: "#b45309" }}>Upload the invoice PDF above to enable the email (it is sent as an attachment).</span>}
+        {gaps.length === 0 && noInvoiceFile && <span className="small-muted" style={{ color: "#b45309" }}>Upload the invoice PDF to enable the email (it is sent as an attachment).</span>}
         {gaps.length === 0 && !to0.trim() && <span className="small-muted" style={{ color: "#b45309" }}>⚠ No email address on this order or party. You can type one in the preview.</span>}
         {sent.length > 0 && <span className="small-muted" style={{ color: "#15803d", fontWeight: 700 }}>✔ Sent {fmtDateTime(sent[0].sent_at)}</span>}
       </div>
@@ -45,9 +46,9 @@ function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail, partyHas
     const t = parseEmails(to), c = parseEmails(cc);
     if (!t.list.length) { toast("Enter the party's email address", "err"); return; }
     if (t.bad.length || c.bad.length) { toast(`These do not look like email addresses: ${[...t.bad, ...c.bad].join(", ")}`, "err"); return; }
-    if (!(await ask({ title: alreadySent ? "Send it AGAIN?" : "Send the email now?", body: `${alreadySent ? "A dispatch email for this order was already sent. " : ""}To: ${t.list.join(", ")}\nVelite is copied automatically.\nAn email cannot be taken back once sent.`, okText: "Send" }))) return;
+    if (!(await ask({ title: alreadySent ? "Send it AGAIN?" : "Send the email now?", body: `${alreadySent ? "A dispatch email for this order was already sent. " : ""}To: ${t.list.join(", ")}\nvelite@velite.in and thirdparty@velite.in are copied automatically.\nAn email cannot be taken back once sent.`, okText: "Send" }))) return;
     setBusy(true);
-    const { error } = await supabase.functions.invoke("tpo-dispatch-mail", { body: { order_id: row.id, to: t.list, cc: c.list, subject, body, force: alreadySent, attach: { invoice: true, bilty: withBilty && !!row.bilty_path } } });
+    const { error } = await supabase.functions.invoke("tpo-dispatch-mail", { body: { ...(row.entry_id ? { entry_id: row.id } : { order_id: row.id }), to: t.list, cc: c.list, subject, body, force: alreadySent, attach: { invoice: true, bilty: withBilty && !!row.bilty_path } } });
     setBusy(false);
     if (error) { let msg = error.message; try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch { /* keep generic */ } toast(msg, "err"); onFail(); return; }
     // the party has no email in the master yet: keep the one just used
@@ -60,7 +61,7 @@ function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail, partyHas
       <div className="small-muted" style={{ marginBottom: 8 }}>This is exactly what the party will receive. Nothing is sent until you press Send. It leaves from thirdparty@velite.in; replies come back there.</div>
       <div className="form-grid">
         <Field label="To" hint="Party's email from the order or Parties; add more with commas."><input className="form-inp" value={to} onChange={(e) => setTo(e.target.value)} placeholder="party@example.com" /></Field>
-        <Field label="Copy" hint="velite@velite.in is always copied."><input className="form-inp" value={cc} onChange={(e) => setCc(e.target.value)} /></Field>
+        <Field label="Copy" hint="velite@velite.in and thirdparty@velite.in are always copied."><input className="form-inp" value={cc} onChange={(e) => setCc(e.target.value)} /></Field>
       </div>
       <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: "8px 10px", margin: "8px 0", fontSize: 14 }}>
         <b>Attachments</b>
@@ -82,7 +83,7 @@ function WaPreview({ row, phone0, alreadySent, ask, onClose, onDone }) {
     if (d.length !== 10) { toast("Enter a 10 digit mobile number", "err"); return; }
     if (!(await ask({ title: alreadySent ? "Send it AGAIN on WhatsApp?" : "Send on WhatsApp now?", body: `${alreadySent ? "A WhatsApp message for this order was already sent. " : ""}To: +91 ${d}\nA message cannot be taken back once sent.`, okText: "Send" }))) return;
     setBusy(true);
-    const { error } = await supabase.functions.invoke("tpo-wa-send", { body: { order_id: row.id, to: d, force: alreadySent, bilty: withBilty } });
+    const { error } = await supabase.functions.invoke("tpo-wa-send", { body: { ...(row.entry_id ? { entry_id: row.id } : { order_id: row.id }), to: d, force: alreadySent, bilty: withBilty } });
     setBusy(false);
     if (error) { let msg = error.message; try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch { /* keep generic */ } toast(msg, "err"); return; }
     toast(docs ? (withBilty && row.bilty_path ? "WhatsApp sent: invoice, then bilty" : "WhatsApp sent with the invoice") : "WhatsApp message sent"); onDone();

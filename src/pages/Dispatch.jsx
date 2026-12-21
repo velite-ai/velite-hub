@@ -1,6 +1,8 @@
 import { orderProgress, progressText, addressOptions, itemsText, linesUnits } from "../lib/dispatchConsign.js";
 import { partyProducts, partyOptions, linkedParty, matchByName, dispatchPrefill, applyPrefill, unlinkedCount } from "../lib/dispatchParty.js";
 import { norm, view } from "../lib/partyMaster.js";
+import { billItems, billRow, billGaps } from "../lib/dispatchBill.js";
+import TpSendToParty from "../components/TpSendToParty";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
@@ -108,7 +110,7 @@ export default function Dispatch() {
               <tfoot><tr><td /><td><b>Total</b></td><td /><td>{going.length} bill{going.length === 1 ? "" : "s"}</td><td className="r"><b>{tot(going)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>
         <div className="fx-card"><div className="fx-card-h"><h3>Dispatched ({tot(gone)} boxes · {gone.length} bill{gone.length === 1 ? "" : "s"})</h3></div>
           {gone.length === 0 ? <Empty>Nothing dispatched yet.</Empty> :
-            <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{gone.map((e) => <Row key={e.id} e={e} actions={isConsoleLinked(e) ? <span className="small-muted">from the console</span> : <><button className="fx-mini" onClick={() => setDispatching([e])}>Details</button><button className="fx-mini" onClick={() => { if (window.confirm("Put this bill back to “still to dispatch”?")) patch([e.id], { dispatched_on: null, lr_no: null, lr_date: null, vehicle_no: null, eway_no: null }, "Put back"); }}>Undo</button></>} />)}</tbody></table></div>}</div>
+            <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{gone.map((e) => <Row key={e.id} e={e} actions={isConsoleLinked(e) ? <span className="small-muted">from the console</span> : <><button className="fx-mini" onClick={() => setDispatching([e])}>Details</button><BillSend entry={e} /><button className="fx-mini" onClick={() => { if (window.confirm("Put this bill back to “still to dispatch”?")) patch([e.id], { dispatched_on: null, lr_no: null, lr_date: null, vehicle_no: null, eway_no: null }, "Put back"); }}>Undo</button></>} />)}</tbody></table></div>}</div>
       </>}
 
       {tab === "ready" && <div className="fx-card"><div className="fx-card-h"><h3>Ready, not ticked ({tot(ready)} boxes · {ready.length} bill{ready.length === 1 ? "" : "s"})</h3><span className="fx-sp" />
@@ -300,6 +302,25 @@ function CancelForm({ entry: e, onClose, onSaved }) {
 }
 
 
+// "✉ Send…" on a dispatched third-party bill: the email and WhatsApp go from the bill itself (one invoice and builty, one or several products)
+function BillSend({ entry }) {
+  const { dispatchEntryOrders, tpoOrders, tpoParties } = useData();
+  const [open, setOpen] = useState(false);
+  const items = useMemo(() => billItems(entry, dispatchEntryOrders.rows, tpoOrders.rows), [entry, dispatchEntryOrders.rows, tpoOrders.rows]);
+  const order = tpoOrders.rows.find((o) => o.id === entry.tpo_order_id);
+  const party = tpoParties.rows.find((p) => p.id === (entry.tpo_party_id || order?.party_id)) || {};
+  const row = useMemo(() => ({ ...billRow(entry, items, { email: order?.email_address || party.email, phone: party.phone, id: party.id }), contact_no: order?.contact_no || party.phone || "", email_address: order?.email_address || party.email || "" }), [entry, items, order, party.email, party.phone, party.id]);
+  const gaps = billGaps(entry, items);
+  if (entry.source !== "tp" || !entry.dispatched_on) return null;
+  return (<>
+    <button type="button" className="fx-mini" title="Email and WhatsApp the dispatch details of this bill to the party" onClick={() => setOpen(true)}>✉ Send to party…</button>
+    {open && <Modal wide title={`Send to party · ${entry.party_name} · ${entry.ref_no || "bill"}`} onClose={() => setOpen(false)} actions={<button className="btn-ghost" onClick={() => setOpen(false)}>Close</button>}>
+      <div className="small-muted" style={{ marginBottom: 6 }}>One email and one WhatsApp for the whole bill: {items.length > 1 ? `${items.length} products under one invoice and builty` : "one product"}. The invoice and builty saved on this bill are attached.</div>
+      {gaps.length > 0 ? <div className="rg-note amber">Not ready yet: {gaps.join(", ")}.</div> : <TpSendToParty compact row={row} partyEmail={party.email || ""} partyPhone={party.phone || ""} />}
+    </Modal>}
+  </>);
+}
+
 // the consignments of one third-party order, shown in the order's form; new ones start from here too
 export function Consignments({ order }) {
   const { dispatchEntries, frOrders, dispatchTransporters, tpoOrders, dispatchEntryOrders } = useData();
@@ -312,7 +333,7 @@ export function Consignments({ order }) {
   return (<>
     <h4 className="tp-h">Consignments (dispatch board)</h4>
     <div className="small-muted" style={{ marginBottom: 6 }}>{p.count ? `${progressText(p) || `${p.count} consignment${p.count === 1 ? "" : "s"}`}.` : "Nothing is booked for dispatch yet."} The order closes by itself when everything has been dispatched.</div>
-    {rows.map((x, i) => { const e = x.entry; return <div key={e.id} style={{ fontSize: 13, padding: "3px 0" }}>{e.dispatched_on ? "🚚" : "📦"} <b>#{i + 1}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : e.plan_date ? `ticked for ${fmtDate(e.plan_date)}` : "ready, not ticked"} · {x.cases} box{x.cases === 1 ? "" : "es"}{x.units ? ` · ${x.units} ${p.unit || "pcs"}` : ""}{e.ref_no ? ` · invoice ${e.ref_no}` : ""}{e.instruction || e.transporter ? ` · ${[e.instruction, e.transporter].filter(Boolean).join(" / ")}` : ""}{e.lr_no ? ` · LR ${e.lr_no}` : ""}{e.invoice_path && <> · <a href="#" onClick={(ev) => { ev.preventDefault(); proofUrl(e.invoice_path).then((u) => u && window.open(u, "_blank", "noopener")); }}>📎 Invoice</a></>}{e.bilty_path && <> · <a href="#" onClick={(ev) => { ev.preventDefault(); proofUrl(e.bilty_path).then((u) => u && window.open(u, "_blank", "noopener")); }}>📎 Builty</a></>}{e.ship_to ? ` · to ${e.ship_to}` : ""}{e.payment_note ? ` · ${e.payment_note}` : ""} <button type="button" className="fx-mini" style={{ marginLeft: 6 }} onClick={() => setEditing(e)}>Edit</button> <button type="button" className="fx-mini" onClick={() => setDetails([e])}>{e.dispatched_on ? "Dispatch details" : "Mark dispatched…"}</button></div>; })}
+    {rows.map((x, i) => { const e = x.entry; return <div key={e.id} style={{ fontSize: 13, padding: "3px 0" }}>{e.dispatched_on ? "🚚" : "📦"} <b>#{i + 1}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : e.plan_date ? `ticked for ${fmtDate(e.plan_date)}` : "ready, not ticked"} · {x.cases} box{x.cases === 1 ? "" : "es"}{x.units ? ` · ${x.units} ${p.unit || "pcs"}` : ""}{e.ref_no ? ` · invoice ${e.ref_no}` : ""}{e.instruction || e.transporter ? ` · ${[e.instruction, e.transporter].filter(Boolean).join(" / ")}` : ""}{e.lr_no ? ` · LR ${e.lr_no}` : ""}{e.invoice_path && <> · <a href="#" onClick={(ev) => { ev.preventDefault(); proofUrl(e.invoice_path).then((u) => u && window.open(u, "_blank", "noopener")); }}>📎 Invoice</a></>}{e.bilty_path && <> · <a href="#" onClick={(ev) => { ev.preventDefault(); proofUrl(e.bilty_path).then((u) => u && window.open(u, "_blank", "noopener")); }}>📎 Builty</a></>}{e.ship_to ? ` · to ${e.ship_to}` : ""}{e.payment_note ? ` · ${e.payment_note}` : ""} <button type="button" className="fx-mini" style={{ marginLeft: 6 }} onClick={() => setEditing(e)}>Edit</button> <button type="button" className="fx-mini" onClick={() => setDetails([e])}>{e.dispatched_on ? "Dispatch details" : "Mark dispatched…"}</button> <BillSend entry={e} /></div>; })}
     <div className="small-muted" style={{ marginTop: 4 }}>After adding a consignment, use <b>Mark dispatched…</b> beside it to enter the transporter, LR number and date, vehicle and e-way bill.</div>
     <button type="button" className="btn-ghost sm" style={{ marginTop: 6 }} onClick={() => setForm({})}>＋ Add a consignment</button>
     {form && <EntryForm entry={null} seed={seed} day={istDate()} frOrders={frOrders.rows} entries={dispatchEntries.rows} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}

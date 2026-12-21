@@ -38,15 +38,38 @@ Deno.serve(async (req: Request) => {
 
   let b: Record<string, unknown>;
   try { b = await req.json(); } catch { return reply(req, 400, { error: "Bad request" }); }
+  // One order, or a consignment (bill): one invoice and builty that may cover several orders of the party.
+  const entryId = String(b.entry_id ?? "");
   const orderId = String(b.order_id ?? "");
-  const { data: o } = await admin.from("tpo_orders").select("id, deleted_at, party_id, company_name, brand_name, pack_size, invoice_no, dispatched_qty, dispatch_date, transporter, lr_no, invoice_path, bilty_path").eq("id", orderId).maybeSingle();
-  if (!o || o.deleted_at) return reply(req, 404, { error: "That order was not found." });
-  if (!o.dispatch_date || !clean(o.invoice_no) || !(Number(o.dispatched_qty) > 0)) return reply(req, 400, { error: "Save the dispatch date, invoice number and dispatched quantity on the order first." });
+  // deno-lint-ignore no-explicit-any
+  let o: Record<string, any>; let logOrder: string | null = null; let logEntry: string | null = null;
+  if (entryId) {
+    const { data: en } = await admin.from("dispatch_entries").select("id, source, party_name, ref_no, dispatched_on, transporter, lr_no, units, product, invoice_path, bilty_path, tpo_order_id, tpo_party_id, cancelled_at").eq("id", entryId).maybeSingle();
+    if (!en || en.cancelled_at) return reply(req, 404, { error: "That bill was not found." });
+    if (en.source !== "tp") return reply(req, 400, { error: "Only third-party bills can be sent from here." });
+    const { data: lines } = await admin.from("dispatch_entry_orders").select("order_id, units").eq("entry_id", entryId);
+    const ids = (lines ?? []).map((l) => l.order_id); if (!ids.length && en.tpo_order_id) ids.push(en.tpo_order_id);
+    const { data: ords } = ids.length ? await admin.from("tpo_orders").select("id, party_id, brand_name, pack_size").in("id", ids) : { data: [] as { id: string; party_id: string | null; brand_name: string | null; pack_size: string | null }[] };
+    const byId = new Map((ords ?? []).map((x) => [x.id, x]));
+    const nameOf = (x?: { brand_name: string | null; pack_size: string | null }) => [clean(x?.brand_name), clean(x?.pack_size)].filter(Boolean).join(" ");
+    const items = (lines?.length ? lines.map((l) => ({ name: nameOf(byId.get(l.order_id)) || clean(en.product) || "Item", units: Number(l.units) || 0 })) : [{ name: nameOf(byId.get(en.tpo_order_id ?? "")) || clean(en.product) || "Item", units: Number(en.units) || 0 }]);
+    const total = items.reduce((t, x) => t + x.units, 0);
+    // only the quantity is stated per product; the same text as the screen's preview (src/lib/dispatchBill.js)
+    const product = items.length > 1 ? items.map((x) => (x.units > 0 ? `${x.name} – ${Number(x.units).toLocaleString("en-IN")} pcs` : x.name)).join(", ") : items[0].name;
+    o = { company_name: en.party_name, brand_name: product, pack_size: "", invoice_no: en.ref_no, dispatched_qty: total, dispatch_date: en.dispatched_on, transporter: en.transporter, lr_no: en.lr_no, invoice_path: en.invoice_path, bilty_path: en.bilty_path, party_id: en.tpo_party_id ?? (ords?.[0]?.party_id ?? null) };
+    logEntry = en.id; logOrder = en.tpo_order_id ?? null;
+    if (!o.dispatch_date || !clean(o.invoice_no) || !(total > 0)) return reply(req, 400, { error: "Mark the bill dispatched and save its invoice number and pieces first." });
+  } else {
+    const { data: o1 } = await admin.from("tpo_orders").select("id, deleted_at, party_id, company_name, brand_name, pack_size, invoice_no, dispatched_qty, dispatch_date, transporter, lr_no, invoice_path, bilty_path").eq("id", orderId).maybeSingle();
+    if (!o1 || o1.deleted_at) return reply(req, 404, { error: "That order was not found." });
+    if (!o1.dispatch_date || !clean(o1.invoice_no) || !(Number(o1.dispatched_qty) > 0)) return reply(req, 400, { error: "Save the dispatch date, invoice number and dispatched quantity on the order first." });
+    o = o1; logOrder = o1.id;
+  }
   const to = String(b.to ?? "").replace(/\D/g, "").slice(-10);
   if (to.length !== 10) return reply(req, 400, { error: "Enter a 10 digit mobile number." });
   if (b.force !== true) {
-    const { data: prev } = await admin.from("tpo_wa_messages").select("id").eq("order_id", orderId).eq("direction", "out").limit(1);
-    if (prev?.length) return reply(req, 409, { error: "A WhatsApp message was already sent for this order. Confirm to send it again.", already: true });
+    const { data: prev } = await admin.from("tpo_wa_messages").select("id").eq(entryId ? "entry_id" : "order_id", entryId || orderId).eq("direction", "out").limit(1);
+    if (prev?.length) return reply(req, 409, { error: "A WhatsApp message was already sent for this " + (entryId ? "bill" : "order") + ". Confirm to send it again.", already: true });
   }
 
   const params = [clean(o.company_name) || "Sir / Madam", [clean(o.brand_name), clean(o.pack_size)].filter(Boolean).join(" ") || "-", clean(o.invoice_no),
@@ -62,7 +85,7 @@ Deno.serve(async (req: Request) => {
       return { ok: false, id: null, error: String(j?.error ?? (r.status === 404 ? "The CRM has not been updated for this yet." : `The CRM answered ${r.status}`)).slice(0, 400) };
     } catch (e) { return { ok: false, id: null, error: `Could not reach the CRM: ${String((e as Error)?.message ?? e)}`.slice(0, 400) }; }
   };
-  const log = (text: string, id: string | null) => admin.from("tpo_wa_messages").insert({ party_id: o.party_id, order_id: orderId, phone: to, direction: "out", msg_type: "template", body: text, wa_message_id: id, status: "sent", sent_by_name: me?.full_name ?? null });
+  const log = (text: string, id: string | null) => admin.from("tpo_wa_messages").insert({ party_id: o.party_id, order_id: logOrder, entry_id: logEntry, phone: to, direction: "out", msg_type: "template", body: text, wa_message_id: id, status: "sent", sent_by_name: me?.full_name ?? null });
 
   // With an invoice file on the order: the invoice goes first, then the bilty (if there is one and it is not switched off), each as the header document of the approved template.
   if (o.invoice_path) {
@@ -74,18 +97,18 @@ Deno.serve(async (req: Request) => {
       if (!signed?.signedUrl) return reply(req, 500, { error: `Could not read the ${d.label} file. Upload it again.${done.length ? ` (${done.join(", ")} was already sent.)` : ""}` });
       const p8 = [params[0], params[1], params[2], d.label, params[3], params[4], params[5], params[6]];
       const r = await send(TEMPLATE_DOC, p8, { link: signed.signedUrl, filename: d.filename });
-      if (!r.ok) { console.log("tpo-wa-send: failed", d.label, "order", orderId, r.error); return reply(req, 502, { error: `The WhatsApp message with the ${d.label} was not sent: ${r.error}${done.length ? ` (${done.join(", ")} was already sent.)` : ""}` }); }
+      if (!r.ok) { console.log("tpo-wa-send: failed", d.label, entryId ? "bill" : "order", entryId || orderId, r.error); return reply(req, 502, { error: `The WhatsApp message with the ${d.label} was not sent: ${r.error}${done.length ? ` (${done.join(", ")} was already sent.)` : ""}` }); }
       await log(`📎 ${d.filename}\n\n` + TEXT_DOC.replace(/\{\{(\d+)\}\}/g, (_, n) => p8[Number(n) - 1] ?? ""), r.id);
       done.push(d.label);
     }
-    console.log("tpo-wa-send: sent", done.join("+"), "order", orderId);
+    console.log("tpo-wa-send: sent", done.join("+"), entryId ? "bill" : "order", entryId || orderId);
     return reply(req, 200, { ok: true, sent: done });
   }
 
   // No invoice file: the plain text template, as before.
   const r = await send(TEMPLATE, params);
   if (r.ok) await log(TEXT.replace(/\{\{(\d+)\}\}/g, (_, n) => params[Number(n) - 1] ?? ""), r.id);
-  console.log("tpo-wa-send:", r.ok ? "sent" : "failed", "order", orderId, r.error ?? "");
+  console.log("tpo-wa-send:", r.ok ? "sent" : "failed", entryId ? "bill" : "order", entryId || orderId, r.error ?? "");
   if (!r.ok) return reply(req, 502, { error: `The WhatsApp message was not sent: ${r.error}` });
   return reply(req, 200, { ok: true, sent: [] });
 });
