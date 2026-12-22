@@ -43,7 +43,7 @@ function HowTo() {
 }
 
 export default function Dispatch() {
-  const { dispatchEntries, frOrders, dispatchTransporters, me, tpoParties, frPartners, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo } = useData();
+  const { dispatchEntries, frOrders, dispatchTransporters, me, tpoParties, frPartners, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo, dispatchAdvances } = useData();
   const lines = dispatchEntryOrders.rows;
   const names = useMemo(() => dispatchTransporters.rows.filter((r) => r.active !== false).map((r) => r.name), [dispatchTransporters.rows]);
   const entries = dispatchEntries.rows;
@@ -53,8 +53,8 @@ export default function Dispatch() {
   const [q, setQ] = useState(""); const [src, setSrc] = useState("all");
   const stats = useMemo(() => dayStats(entries, day), [entries, day]);
   const { tpoOrders } = useData();
-  const rr = useMemo(() => readyRows({ orders: tpoOrders.rows, packed: dispatchPacked.rows, entries, lines, info: dispatchOrderInfo.rows, day }), [tpoOrders.rows, dispatchPacked.rows, entries, lines, dispatchOrderInfo.rows, day]);
-  const rf = useMemo(() => frReadyRows({ frOrders: frOrders.rows, packed: dispatchPacked.rows, entries, info: dispatchOrderInfo.rows, day }), [frOrders.rows, dispatchPacked.rows, entries, dispatchOrderInfo.rows, day]);
+  const rr = useMemo(() => readyRows({ orders: tpoOrders.rows, packed: dispatchPacked.rows, entries, lines, info: dispatchOrderInfo.rows, day, advances: dispatchAdvances.rows }), [dispatchAdvances.rows, tpoOrders.rows, dispatchPacked.rows, entries, lines, dispatchOrderInfo.rows, day]);
+  const rf = useMemo(() => frReadyRows({ frOrders: frOrders.rows, packed: dispatchPacked.rows, entries, info: dispatchOrderInfo.rows, day, advances: dispatchAdvances.rows }), [dispatchAdvances.rows, frOrders.rows, dispatchPacked.rows, entries, dispatchOrderInfo.rows, day]);
   const [kind, setKind] = useState("tp");
   const balParties = useMemo(() => balanceRows([...rr, ...rf], day), [rr, rf, day]);
   const rs = useMemo(() => readyStats([...rr, ...rf]), [rr, rf]); const rsT = useMemo(() => readyStats(rr), [rr]); const rsF = useMemo(() => readyStats(rf), [rf]);
