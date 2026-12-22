@@ -1743,3 +1743,11 @@ img{max-width:100%;}
   .pk-c::before{content:attr(data-l);display:block;font-size:12px;color:#667085;}
   .pk-row>.icon-btn{position:absolute;right:0;top:14px;}
 }
+/* Packing type buttons (All / Tube / Non-Tube / Not known yet): big and coloured, filled when chosen */
+.seg.pgt{display:inline-flex;align-items:center;gap:8px;background:none;padding:4px 0;}
+.pgt-l{font-weight:700;font-size:15px;color:#1a1a2e;}
+.seg.pgt button{--c:#334155;background:#fff;border:2px solid var(--c);color:var(--c);font-size:15px;font-weight:700;padding:9px 16px;min-height:44px;}
+.seg.pgt button.on{background:var(--c);color:#fff;box-shadow:none;}
+.seg.pgt .pgt-tube{--c:#1d4ed8;}
+.seg.pgt .pgt-other{--c:#0f766e;}
+.seg.pgt .pgt-unknown{--c:#92400e;}
