@@ -7,6 +7,8 @@
 //   Balance               = Ready - Dispatched - Going today, so Ready = Dispatched + Going + Balance always holds.
 // Old bills (made before READY_FROM) are ignored here: the board starts fresh. Payment and PI only warn, they never block.
 
+import { advanceMaps } from "./dispatchAdvance.js";
+
 export const READY_FROM = "2026-12-21T15:30:00Z";
 
 const n = (v) => Number(v) || 0;
@@ -26,7 +28,8 @@ export function orderWarnings(r) {
 }
 
 // one row per order that has packed boxes (or bill activity) on the day
-export function readyRows({ orders, packed, entries, lines, info, day, from = READY_FROM }) {
+export function readyRows({ orders, packed, entries, lines, info, day, from = READY_FROM, advances = [] }) {
+  const adv = advanceMaps(advances, "tp").byOrder;
   const entryOf = new Map(entries.map((e) => [e.id, e]));
   const infoOf = new Map(info.map((i) => [i.order_id, i]));
   const rows = [];
@@ -48,7 +51,7 @@ export function readyRows({ orders, packed, entries, lines, info, day, from = RE
     const i = infoOf.get(o.id);
     const r = { kind: "tp", order: o, id: o.id, party: o.company_name || "", partyId: o.party_id || null, product: [o.brand_name, o.pack_size].filter(Boolean).join(" "), orderBoxes: n(o.total_boxes) || null,
       packed: packedBoxes, slips, sentBefore, ready, dispatched: dispatchedDay, toGo: planned, balance: ready - dispatchedDay - planned, bills,
-      ordered: n(o.order_value), value: n(i?.invoice_value), received: n(i?.received), pi: i?.pi_state || "none" };
+      ordered: n(o.order_value), value: n(i?.invoice_value), paid: n(i?.received), advance: adv.get(o.id) || 0, received: n(i?.received) + (adv.get(o.id) || 0), pi: i?.pi_state || "none" };
     r.warnings = orderWarnings(r);
     rows.push(r);
   }
@@ -137,7 +140,8 @@ export function frConsoleValue(f) {
   return { value: 0, from: null };
 }
 
-export function frReadyRows({ frOrders, packed, entries, info, day, from = READY_FROM }) {
+export function frReadyRows({ frOrders, packed, entries, info, day, from = READY_FROM, advances = [] }) {
+  const adv = advanceMaps(advances, "fr").byOrder;
   const infoOf = new Map(info.filter((i) => i.fr_order_id).map((i) => [i.fr_order_id, i]));
   const rows = [];
   for (const f of frOrders) {
@@ -155,10 +159,11 @@ export function frReadyRows({ frOrders, packed, entries, info, day, from = READY
     if (!packedBoxes && !sentBefore && !dispatchedDay && !planned) continue;
     const ready = packedBoxes - sentBefore;
     const i = infoOf.get(f.id);
+    const paid = i && i.received != null ? n(i.received) : n(f.payment_amount); // received apart from any advance adjusted
     const cv = frConsoleValue(f), typed = i?.invoice_value != null; // a figure typed in the Hub wins over the console's
     const r = { kind: "fr", order: f, id: f.id, party: f.party_name || "", partyId: f.party_code || null, product: `Order ${f.id}${String(f.proforma_no || "").trim() ? ` · PI ${f.proforma_no}` : ""}`, orderBoxes: n(f.cases) || null,
       packed: packedBoxes, slips, sentBefore, ready, dispatched: dispatchedDay, toGo: planned, balance: ready - dispatchedDay - planned, bills,
-      ordered: n(f.net_payable), value: typed ? n(i.invoice_value) : cv.value, valueFrom: typed ? "typed" : cv.from, consoleValue: cv.value, consoleReceived: n(f.payment_amount), received: i && i.received != null ? n(i.received) : n(f.payment_amount), pi: i?.pi_state || frPiDefault(f) };
+      ordered: n(f.net_payable), value: typed ? n(i.invoice_value) : cv.value, valueFrom: typed ? "typed" : cv.from, consoleValue: cv.value, consoleReceived: n(f.payment_amount), paid, advance: adv.get(f.id) || 0, received: paid + (adv.get(f.id) || 0), pi: i?.pi_state || frPiDefault(f) };
     r.warnings = orderWarnings(r);
     rows.push(r);
   }

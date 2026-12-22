@@ -5,6 +5,8 @@ import { Empty, Field, Modal } from "./ui";
 import { fmtDate } from "../lib/dates";
 import { PI_LABEL, balanceRows, buildFrTicks, buildTick, byParty, daysBetween, frOpen, orderOpen, parseSlip, waitLevel } from "../lib/dispatchReady";
 import { downloadCsv } from "../lib/csv";
+import { advanceMaps } from "../lib/dispatchAdvance";
+import { AdvanceBook, AdjustAdvance } from "./DispatchAdvance";
 
 // Dispatch board, "Ready party-wise" tab: boxes packed against each third-party order (typed by Head Office from the store's slip),
 // what has gone, what is going today, and the balance. PI and payment are typed here and only warn; nothing is ever blocked.
@@ -18,8 +20,10 @@ function AmountBox({ value, onSave, placeholder, fallback = 0 }) {
 }
 
 export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
-  const { me, dispatchPacked, dispatchOrderInfo, dispatchEntries, dispatchEntryOrders } = useData(); const fr = kind === "fr"; const key = (r) => (fr ? { fr_order_id: r.id } : { order_id: r.id });
+  const { me, dispatchPacked, dispatchOrderInfo, dispatchEntries, dispatchEntryOrders, dispatchAdvances } = useData(); const fr = kind === "fr"; const key = (r) => (fr ? { fr_order_id: r.id } : { order_id: r.id });
   const [open, setOpen] = useState({}); const [slip, setSlip] = useState(null); const [qty, setQty] = useState({}); const [how, setHow] = useState({}); const [busy, setBusy] = useState("");
+  const [book, setBook] = useState(null); const [adjust, setAdjust] = useState(null);
+  const left = useMemo(() => advanceMaps(dispatchAdvances.rows, kind).left, [dispatchAdvances.rows, kind]);
   const byName = me?.full_name || me?.name || null;
   const shown = useMemo(() => { const t = q.trim().toLowerCase(); return t ? rows.filter((r) => `${r.party} ${r.product}`.toLowerCase().includes(t)) : rows; }, [rows, q]);
   const parties = useMemo(() => byParty(shown), [shown]);
@@ -51,13 +55,13 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
   const waitingCsv = () => { const g = balanceRows(rows, day); downloadCsv(`dispatch-waiting-${day}.csv`, [["Party", "Boxes waiting", "Orders", "Waiting since", "Days", "Invoice value", "Payment pending", "Why waiting"], ...g.map((x) => [x.party, x.boxes, x.orders, x.since || "", x.days, x.value || "", x.pending || "", x.reasons.join("; ")])]); };
   const cancelSlip = async (s) => { const why = window.prompt("Why is this packing slip being cancelled? (for example: typed against the wrong order)"); if (!why || !why.trim()) return; const res = await run(supabase.from("dispatch_packed").update({ cancelled_at: new Date().toISOString(), cancel_reason: why.trim() }).eq("id", s.id), "Packing slip cancelled"); if (res.ok) dispatchPacked.reload(); };
   return <div className="fx-card">
-    <div className="fx-card-h"><h3>① Ready &amp; plan — {fr ? "Franchisee (B)" : "Third-party (A)"}</h3><span className="fx-sp" /><button className="btn-ghost sm" onClick={waitingCsv} title="Packed boxes still waiting, party by party">📗 Excel</button><button className="btn-primary sm" onClick={() => setSlip({})}>＋ Packing slip</button></div>
+    <div className="fx-card-h"><h3>① Ready &amp; plan — {fr ? "Franchisee (B)" : "Third-party (A)"}</h3><span className="fx-sp" /><button className="btn-ghost sm" onClick={waitingCsv} title="Packed boxes still waiting, party by party">📗 Excel</button><button className="btn-ghost sm" onClick={() => setBook({})}>💰 Advance payment</button><button className="btn-primary sm" onClick={() => setSlip({})}>＋ Packing slip</button></div>
     <div className="small-muted" style={{ margin: "0 0 8px" }}>Boxes appear here when a packing slip is typed against {fr ? "a franchisee order (the list comes from the console; orders it shows as dispatched are left out)" : "an order"}. Ready = packed − dispatched. {fr ? <>The <b>invoice value</b> and payment come from the console by themselves; type a figure only to correct it.</> : <>Type the actual <b>invoice value</b> and the payment received; the app shows what is still pending.</>} Warnings never block: you decide what goes.</div>
     {parties.length === 0 ? <Empty>No packed boxes yet. When the store hands over a packing slip, press “＋ Packing slip” and type it against the order.</Empty> :
       <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th>Party / product</th><th className="r">Packed</th><th className="r">Invoice value</th><th>Proforma</th><th className="r">Payment received</th><th className="r">Payment pending</th><th className="r">On lorry</th><th className="r">Send today</th><th className="r">Still waiting</th><th>Waiting since</th><th>Check</th><th /></tr></thead>
         <tbody>{parties.map((p) => <Fragment key={p.key}>
           <tr className="dp-party" onClick={() => setOpen((x) => ({ ...x, [p.key]: !x[p.key] }))} style={{ cursor: "pointer", background: "#f8fafc" }}>
-            <td><b>{open[p.key] ? "▾" : "▸"} {p.party}</b> <span className="small-muted">{p.orders.length} order{p.orders.length === 1 ? "" : "s"}</span></td>
+            <td><b>{open[p.key] ? "▾" : "▸"} {p.party}</b> <span className="small-muted">{p.orders.length} order{p.orders.length === 1 ? "" : "s"}</span>{left.get(p.key) > 0 && <div><button className="dp-w" style={{ color: "#0f766e", borderColor: "#0f766e", background: "#f0fdfa", cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); setBook({ seed: p.key }); }}>💰 Advance left {inr(left.get(p.key))}</button></div>}</td>
             <td className="r"><b>{p.ready}</b></td><td className="r">{inr(p.value)}</td><td /><td className="r">{inr(p.received)}</td><td className="r">{inr(p.pending)}</td><td className="r">{p.toGo || "—"}</td><td />
             <td className="r"><b>{p.balance}</b></td><td>{waitCell(p.orders)}</td>
             <td>{p.warnings > 0 && <span className="dp-w" style={{ color: "#b45309", borderColor: "#b45309" }}>{p.warnings} to check</span>}</td><td /></tr>
@@ -66,7 +70,9 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
               {r.slips.map((s) => <div key={s.id} className="small-muted">▫ {fmtDate(s.packed_on)} · {s.boxes} box{s.boxes === 1 ? "" : "es"}{s.slip_no ? ` · slip ${s.slip_no}` : ""}{s.note ? ` · ${s.note}` : ""} <button className="fx-mini" style={{ marginLeft: 6 }} onClick={() => cancelSlip(s)}>Cancel</button></div>)}</td>
             <td className="r">{r.ready}</td><td className="r"><AmountBox key={`v${r.value}`} value={r.value} fallback={r.consoleValue} placeholder="type invoice value" onSave={(v) => saveInfo(r, { invoice_value: v })} />{fr ? r.valueFrom && <div className="small-muted">{FROM[r.valueFrom]}{r.valueFrom === "typed" && r.consoleValue > 0 && r.consoleValue !== r.value ? ` · console ${inr(r.consoleValue)}` : ""}</div> : r.ordered > 0 && <div className="small-muted" title="The value on the order. Production never matches it exactly, so type the invoice value.">ordered {inr(r.ordered)}</div>}</td>
             <td><select className="inp inp-filter" value={r.pi} onChange={(e) => saveInfo(r, { pi_state: e.target.value })}>{Object.entries(PI_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
-            <td className="r"><AmountBox key={`p${r.received}`} value={r.received} fallback={r.consoleReceived} placeholder="0" onSave={(v) => saveInfo(r, { received: v })} /></td>
+            <td className="r"><AmountBox key={`p${r.paid}`} value={r.paid} fallback={r.consoleReceived} placeholder="0" onSave={(v) => saveInfo(r, { received: v })} />
+              {r.advance > 0 && <div className="small-muted" style={{ color: "#0f766e" }}>+ advance {inr(r.advance)}</div>}
+              {r.partyId && left.get(r.partyId) > 0 && (r.value > 0 ? r.value - r.received > 0.5 && <button className="fx-mini" onClick={() => setAdjust(r)}>Adjust advance</button> : <div className="small-muted">Type the invoice value to adjust the advance</div>)}</td>
             <td className="r">{r.value > 0 ? inr(Math.max(0, r.value - r.received)) : <span className="small-muted">—</span>}</td>
             <td className="r">{r.toGo || "—"}</td>
             <td className="r"><input className="form-inp" style={{ width: 70, textAlign: "right" }} inputMode="numeric" placeholder="0" value={qty[r.id] ?? ""} onChange={(e) => setQty((x) => ({ ...x, [r.id]: e.target.value }))} /></td>
@@ -80,6 +86,8 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
             <button className="btn-primary sm" style={{ marginLeft: 8 }} disabled={busy === p.key} onClick={() => sendToday(p)}>{busy === p.key ? "Saving…" : "③ Send today"}</button>
             <span className="small-muted" style={{ marginLeft: 8 }}>{fr ? "One bill per order: type the boxes against each order." : "One bill for this party: type the boxes against each order."}</span></td></tr>}
         </Fragment>)}</tbody></table></div>}
+    {book && <AdvanceBook kind={kind} day={day} seed={book.seed} onClose={() => setBook(null)} />}
+    {adjust && <AdjustAdvance r={adjust} left={left.get(adjust.partyId) || 0} onClose={() => setAdjust(null)} />}
     {slip && <SlipForm kind={kind} seed={slip} day={day} byName={byName} onClose={() => setSlip(null)} onSaved={() => { setSlip(null); dispatchPacked.reload(); }} />}
   </div>;
 }
