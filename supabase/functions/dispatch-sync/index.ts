@@ -5,6 +5,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type", "Content-Type": "application/json" };
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: CORS });
 const s = (v: unknown) => { const t = String(v ?? "").trim(); return t || null; };
+const amt = (v: unknown) => { const x = Number(v); return v != null && Number.isFinite(x) && x > 0 ? x : null; };
 const n = (v: unknown) => { const x = Number(v); return Number.isFinite(x) ? x : null; };
 
 Deno.serve(async (req) => {
@@ -30,7 +31,7 @@ Deno.serve(async (req) => {
     const now = new Date().toISOString();
     const rows = d.orders.filter((o: any) => s(o.id)).map((o: any) => ({
       id: String(o.id), party_code: s(o.party_code), party_name: s(o.party_name), city: s(o.city), state: s(o.state), placed_on: s(o.placed_on), status: s(o.status), channel: s(o.channel),
-      total_pieces: n(o.total_pieces), net_payable: n(o.net_payable), payment_amount: n(o.payment_amount), proforma_no: s(o.proforma_no), invoice_no: s(o.invoice_no), builty_no: s(o.builty_no),
+      total_pieces: n(o.total_pieces), net_payable: n(o.net_payable), payment_amount: n(o.payment_amount), proforma_no: s(o.proforma_no), invoice_no: s(o.invoice_no), proforma_amount: amt(o.proforma_amount), invoice_amount: amt(o.invoice_amount), builty_no: s(o.builty_no),
       transporter: s(o.transporter), cases: n(o.cases), dispatched_at: s(o.dispatched_at),
       builty_date: s(o.builty_date), vehicle_no: s(o.vehicle_no), eway_no: s(o.eway_no), synced_at: now,
     }));

@@ -94,6 +94,16 @@ test("franchisee: PI and payment typed here win over the console's", () => {
   const r2 = frReadyRows({ frOrders: [fo("a", { payment_amount: 50000 })], packed, entries: [], info: [{ fr_order_id: "a", invoice_value: 48000 }], day: "2026-12-23" })[0];
   assert.equal(r2.received, 50000); assert.equal(r2.value, 48000); assert.equal(r2.ordered, 50000); assert.equal(r2.warnings.length, 0);
 });
+test("franchisee invoice value: typed, else console invoice, else proforma, else order value", () => {
+  const packed = [{ fr_order_id: "a", boxes: 3, packed_on: "2026-12-20" }];
+  const row = (x, info = []) => frReadyRows({ frOrders: [fo("a", x)], packed, entries: [], info, day: "2026-12-23" })[0];
+  let r = row({}); assert.equal(r.value, 50000); assert.equal(r.valueFrom, "order"); assert.ok(!r.warnings.some((w) => w.key === "inv")); assert.ok(r.warnings.some((w) => w.key === "pay"));
+  r = row({ proforma_amount: 51000 }); assert.equal(r.value, 51000); assert.equal(r.valueFrom, "proforma");
+  r = row({ proforma_amount: 51000, invoice_amount: 49500 }); assert.equal(r.value, 49500); assert.equal(r.valueFrom, "invoice");
+  r = row({ invoice_amount: 49500 }, [{ fr_order_id: "a", pi_state: "shared", invoice_value: 48000 }]); assert.equal(r.value, 48000); assert.equal(r.valueFrom, "typed"); assert.equal(r.consoleValue, 49500);
+  r = row({ invoice_amount: 49500 }, [{ fr_order_id: "a", pi_state: "shared", invoice_value: null }]); assert.equal(r.value, 49500);
+  assert.equal(row({ net_payable: null }).value, 0);
+});
 test("franchisee tick: one bill per order; a second open bill is refused", () => {
   const rows = frReadyRows({ frOrders: [fo("a"), fo("b")], packed: [{ fr_order_id: "a", boxes: 5, packed_on: "2026-12-20" }, { fr_order_id: "b", boxes: 3, packed_on: "2026-12-20" }], entries: [], info: [], day: "2026-12-23" });
   const t = buildFrTicks({ orders: rows, qty: { a: "5", b: "3" }, how: "VRL", names: ["VRL"], day: "2026-12-23", by: "X" });

@@ -131,6 +131,12 @@ export const frDispatched = (f) => !!f.dispatched_at || !!String(f.builty_no || 
 export const frOpen = (f) => !frDispatched(f);
 const frPiDefault = (f) => (/proforma (sent|accepted)|payment received|processing/i.test(String(f.status || "")) ? "shared" : String(f.proforma_no || "").trim() ? "made" : "none");
 
+// the amount the console gives for an order: the invoice total once the invoice is attached there, else the proforma total, else the order's payable amount
+export function frConsoleValue(f) {
+  for (const [v, from] of [[f.invoice_amount, "invoice"], [f.proforma_amount, "proforma"], [f.net_payable, "order"]]) if (n(v) > 0) return { value: n(v), from };
+  return { value: 0, from: null };
+}
+
 export function frReadyRows({ frOrders, packed, entries, info, day, from = READY_FROM }) {
   const infoOf = new Map(info.filter((i) => i.fr_order_id).map((i) => [i.fr_order_id, i]));
   const rows = [];
@@ -149,9 +155,10 @@ export function frReadyRows({ frOrders, packed, entries, info, day, from = READY
     if (!packedBoxes && !sentBefore && !dispatchedDay && !planned) continue;
     const ready = packedBoxes - sentBefore;
     const i = infoOf.get(f.id);
+    const cv = frConsoleValue(f), typed = i?.invoice_value != null; // a figure typed in the Hub wins over the console's
     const r = { kind: "fr", order: f, id: f.id, party: f.party_name || "", partyId: f.party_code || null, product: `Order ${f.id}${String(f.proforma_no || "").trim() ? ` · PI ${f.proforma_no}` : ""}`, orderBoxes: n(f.cases) || null,
       packed: packedBoxes, slips, sentBefore, ready, dispatched: dispatchedDay, toGo: planned, balance: ready - dispatchedDay - planned, bills,
-      ordered: n(f.net_payable), value: n(i?.invoice_value), received: i && i.received != null ? n(i.received) : n(f.payment_amount), pi: i?.pi_state || frPiDefault(f) };
+      ordered: n(f.net_payable), value: typed ? n(i.invoice_value) : cv.value, valueFrom: typed ? "typed" : cv.from, consoleValue: cv.value, consoleReceived: n(f.payment_amount), received: i && i.received != null ? n(i.received) : n(f.payment_amount), pi: i?.pi_state || frPiDefault(f) };
     r.warnings = orderWarnings(r);
     rows.push(r);
   }
