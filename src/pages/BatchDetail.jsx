@@ -4,6 +4,8 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, SearchBox, useConfirm } from "../components/ui";
 import { FIRM_COLORS } from "./compliance/common";
 import { stateOf, STATE_LABEL, STATE_COLOR, fmtD, fmtM, monthLabel, monthKey, todayISO } from "../lib/qc";
+import { ProductPick, linkProducts, useProductMaster } from "../components/ProductPick";
+import { productOf, splitName, stillPicked } from "../lib/productPick";
 import { KINDS, MARKETS, normBatch, groupOf, letterOf, readBatchSheet, expiryFor, shelfOf, lastShelfMonths, uspFor, parsePack, packFromName, lastPack, packText, suggestBatchNo, piecesFor } from "../lib/batches";
 
 // Batch Detail: the production batch-coding register (replaces the "Batch Detail" Google Sheet).
@@ -168,11 +170,17 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
   };
   const setShelf = (e) => { const v = e.target.value; setShelfNote(""); setF((x) => ({ ...x, shelf: v, exp: x.mfg && v ? expiryFor(x.mfg, v) : x.exp })); };
   const setExp = (e) => { const v = e.target.value ? `${e.target.value}-01` : ""; setShelfNote(""); setF((x) => ({ ...x, exp: v, shelf: x.mfg && v ? (shelfOf(x.mfg, v) ?? x.shelf) : x.shelf })); };
-  const setProduct = (e) => {
-    const name = e.target.value; const y = { product_name: name };
-    if (isNew || !f.shelf) { const last = lastShelfMonths(all, f.firm_id, name, row?.id); if (last) { y.shelf = last; if (f.mfg) y.exp = expiryFor(f.mfg, last); setShelfNote(`${last} months, as on the last batch of this product`); } }
+  // Common product master: the batch takes the name of the BOM product (written as in the batch list when it is there). The shelf life and pack size come from its last batch, also under an earlier name.
+  const ix = useProductMaster(!readOnly), [picked, setPicked] = useState(null);
+  const packNow = f.firm_id === "VH" && packNum ? `${packNum}${packUnit}` : "";
+  const before = (x, name) => { const has = (n) => lastShelfMonths(all, f.firm_id, n, row?.id) || lastPack(all, f.firm_id, n, row?.id); return has(name) ? name : all.find((r) => !r.deleted_at && r.firm_id === f.firm_id && r.id !== row?.id && productOf(ix, r.product_name, r.pack_size)?.f.code === x.code)?.product_name || name; };
+  const nameFor = (x) => names.find((n) => { const p = productOf(ix, n, ""); return p?.f.code === x.code && splitName(n).name.toUpperCase().replace(/[^A-Z0-9]/g, "") === x.base.toUpperCase().replace(/[^A-Z0-9]/g, ""); }) || x.full;
+  const pickBom = (x) => { const name = nameFor(x); setPicked(x); setProduct(name, before(x, name)); };
+  const setProduct = (name, was = name) => {
+    const y = { product_name: name };
+    if (isNew || !f.shelf) { const last = lastShelfMonths(all, f.firm_id, was, row?.id); if (last) { y.shelf = last; if (f.mfg) y.exp = expiryFor(f.mfg, last); setShelfNote(`${last} months, as on the last batch of this product`); } }
     setF((x) => ({ ...x, ...y }));
-    if (isNew || !packNum) suggestPack(f.firm_id, name);
+    if (isNew || !packNum) suggestPack(f.firm_id, was);
   };
   // pack size of the last batch of this product; if there is none, read it from the product name (30ML, 50 GM)
   const suggestPack = (firm, name) => {
@@ -234,6 +242,8 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
         r = await run(supabase.from("hub_batches").insert(list), `${list.length} more product${list.length > 1 ? "s" : ""} added to this batch`);
       }
     }
+    if (r.ok) await linkProducts([{ x: picked, name: base.product_name, pack: packNow }, ...kids.map((k) => ({ x: k.picked, name: k.product_name.trim(), pack: "" }))].filter((p) => stillPicked(p.x, p.name, p.pack))
+      .map((p) => { const s = splitName(p.name); return { name: s.name, pack: s.pack || p.pack || p.x.pack || "", code: p.x.code }; }));
     setBusy(false);
     if (r.ok) { onSaved(); onClose(); }
   };
@@ -256,9 +266,8 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
         <Field label="Expires after (months)" hint={shelfNote || "e.g. 24. The expiry month is worked out from it; it starts with the months of the last batch of this product."}><input className="form-inp" type="number" min="1" max="72" value={f.shelf} onChange={setShelf} disabled={dis} placeholder="24" /></Field>
         <Field label="Expiry month" hint={f.mfg && f.shelf ? `Mfg ${f.mfg.slice(5, 7)}/${f.mfg.slice(2, 4)} + ${f.shelf} months: best before the month of manufacture counted as the first month.` : "Filled in automatically."}><input className="form-inp" type="month" value={f.exp ? f.exp.slice(0, 7) : ""} onChange={setExp} disabled={dis} /></Field>
       </div>
-      <Field label="Product" hint={f.firm_id ? "Pick from the list. A new product must be added by an owner (Products tab)." : "Choose the firm first to see its products."}>
-        <input className="form-inp" list="bd-products" value={f.product_name} onChange={setProduct} disabled={dis} placeholder="Type or pick from the list…" />
-        <datalist id="bd-products">{names.map((x) => <option key={x} value={x} />)}</datalist>
+      <Field label="Product" hint={f.firm_id ? "" : "Choose the firm first to see its products."}>
+        <ProductPick ix={ix} value={f.product_name} pack={packNow} code={stillPicked(picked, f.product_name, packNow) ? picked.code : null} others={names} onType={(v) => setProduct(v)} onPick={pickBom} disabled={dis} />
       </Field>
       <div className="form-grid">
         <Field label="Batch number" hint={isNew && !batchTouched ? (f.firm_id ? (suggestion ? "Worked out from the latest batch numbers. Type over it to change." : f.firm_id === "VH" && f.kind === "other" ? "Choose the product: the number starts with its first two letters." : "") : "Choose the firm first.") : ""}>
@@ -292,7 +301,7 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
           <div className="small-muted">The same lot filled into other products gets the next letters (A, B, C). They share the manufacturing and expiry month.</div>
           {kids.map((k, i) => (
             <div key={i} className="bd-kid">
-              <input className="form-inp" list="bd-products" placeholder="Product" value={k.product_name} onChange={(e) => setKids((x) => x.map((y, j) => (j === i ? { ...y, product_name: e.target.value } : y)))} />
+              <ProductPick ix={ix} placeholder="Product" value={k.product_name} code={stillPicked(k.picked, k.product_name, "") ? k.picked.code : null} others={names} onType={(v) => setKids((x) => x.map((y, j) => (j === i ? { ...y, product_name: v } : y)))} onPick={(p) => setKids((x) => x.map((y, j) => (j === i ? { ...y, product_name: nameFor(p), picked: p } : y)))} />
               <input className="form-inp" type="number" placeholder="Pieces" value={k.pieces} onChange={(e) => setKids((x) => x.map((y, j) => (j === i ? { ...y, pieces: e.target.value } : y)))} />
               <input className="form-inp" type="number" step="0.01" placeholder="MRP" value={k.mrp} onChange={(e) => setKids((x) => x.map((y, j) => (j === i ? { ...y, mrp: e.target.value } : y)))} />
               <button className="icon-btn" onClick={() => setKids((x) => x.filter((_, j) => j !== i))} title="Remove">✕</button>
