@@ -1721,3 +1721,23 @@ img{max-width:100%;}
 /* product box: twice as wide as the other boxes, so long names and the list fit */
 .pick-cell { grid-column: span 2; min-width: 0; }
 @media (max-width: 360px) { .pick-cell { grid-column: 1 / -1; } }
+
+/* the one packing list of an order */
+.pk-row{display:grid;grid-template-columns:minmax(200px,1fr) 84px 78px 112px 104px 136px 56px 28px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid #eef1f5;}
+.pk-head{font-size:12px;font-weight:600;color:#667085;padding-bottom:4px;}
+.pk-item{display:flex;gap:6px;align-items:center;min-width:0;}
+.pk-c{min-width:0;font-size:14px;margin:0;}
+.pk-c .form-inp{width:100%;min-width:0;margin:0;}
+.pk-note{grid-column:1 / -1;margin:0;}
+.pk-pop{position:absolute;z-index:30;left:0;top:100%;min-width:100%;width:max-content;max-width:min(460px,86vw);max-height:260px;overflow-y:auto;background:#fff;border:1px solid #cbd5e1;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.15);}
+.pk-opt{display:flex;justify-content:space-between;gap:12px;padding:6px 8px;cursor:pointer;}
+.pk-opt:hover{background:#eef2ff;}
+.pk-opt small{white-space:nowrap;}
+.pk-raw{margin:14px 0;} .pk-raw summary{cursor:pointer;font-weight:600;color:#0f766e;}
+@media (max-width:860px){
+  .pk-head{display:none;}
+  .pk-row{grid-template-columns:1fr 1fr;padding:10px 0;position:relative;}
+  .pk-item{grid-column:1 / -1;padding-right:30px;}
+  .pk-c::before{content:attr(data-l);display:block;font-size:12px;color:#667085;}
+  .pk-row>.icon-btn{position:absolute;right:0;top:14px;}
+}
