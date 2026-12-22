@@ -2,14 +2,16 @@
 export const ORDER_STATUSES = ["New", "On Hold", "Dispatched", "Closed", "Cancelled"];
 export const BATCH_STATUSES = [
   ["No Status", "#94a3b8"], ["On Hold", "#ea580c"], ["Under Designing", "#2563eb"], ["Under Printing", "#ca8a04"],
-  ["Can be processed", "#16a34a"], ["Under Production", "#db2777"], ["Urgently Required", "#7c3aed"], ["Production Done", "#0d9488"], ["Order Closed", "#475569"],
+  ["Can be processed", "#16a34a"], ["Under Production", "#db2777"], ["Production Done", "#0d9488"], ["Order Closed", "#475569"],
 ];
+// Urgent is a mark on the order (tpo_orders.urgent), not a stage: the order keeps its real batch status. It is still picked from the batch status list, under this name.
+export const URGENT = "Urgently Required";
 export const BATCH_COLOR = Object.fromEntries(BATCH_STATUSES);
 // The row colours of the Third-Party sheet (VH-NEW ORDER TRACKER): yellow = packing being printed, light green = packing all in, pink = batch running, blue = artwork / material not ready, white = not yet triaged.
-// [row background, text colour]. On Hold, Urgently Required and Order Closed have no colour in the sheet, so they keep a soft tint of their own.
+// [row background, text colour]. On Hold and Order Closed have no colour in the sheet, so they keep a soft tint of their own.
 export const SHEET_ROW = {
   "No Status": ["#ffffff", "#1e293b"], "Under Printing": ["#ffff00", "#1e293b"], "Can be processed": ["#b6d7a8", "#1e293b"], "Under Production": ["#f4cccc", "#1e293b"],
-  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fdba74", "#431407"], "Urgently Required": ["#ddd6fe", "#3b0764"], "Order Closed": ["#e2e8f0", "#64748b"], "Production Done": ["#ccfbf1", "#115e59"],
+  "Under Designing": ["#4a86e8", "#ffffff"], "On Hold": ["#fdba74", "#431407"], "Order Closed": ["#e2e8f0", "#64748b"], "Production Done": ["#ccfbf1", "#115e59"],
 };
 export const ADVANCE_STATES = [["received", "Received", "#16a34a"], ["awaited", "Awaited", "#d97706"], ["hold", "On hold", "#dc2626"], ["na", "Not applicable", "#94a3b8"]];
 // What the sheet writes in the advance column -> our advance state. A date means received.

@@ -1,4 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { groupOf, groupCounts, PACK_GROUPS } from "../lib/packGroup";
+import PackGroupTabs from "../components/PackGroupTabs";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
@@ -803,7 +805,7 @@ function Packing({ planner, batch }) {
 }
 
 function PackAdd({ day, onClose, preset }) {
-  const [src, setSrc] = useState(null); const [machines, setMachines] = useState([]); const [oq, setOq] = useState("");
+  const [src, setSrc] = useState(null); const [machines, setMachines] = useState([]); const [oq, setOq] = useState(""); const [grp, setGrp] = useState("");
   const [f, setF] = useState({ plan: "", order: "", product: "", pack_text: "", unit: "g", unit_size: "", target: "", floor: "ground", machine: "", batch_no: "", date: day, ...(preset || {}) }); const [hb, setHb] = useState(preset?.hbObj || null);
   useEffect(() => { rpc("prod_pack_sources").then((r) => r.ok && setSrc(r.data)); rpc("prod_machine_list").then((r) => r.ok && setMachines(r.data.filter((m) => m.active))); }, []);
   const set = (p) => setF((x) => ({ ...x, ...p }));
@@ -820,8 +822,9 @@ function PackAdd({ day, onClose, preset }) {
       {!src ? <Empty>Loading…</Empty> : <>
         <Field label="Bulk from a finished batch (marked done, last 45 days)"><select style={FIT} value={f.plan} onChange={(e) => pickBatch(e.target.value)}><option value="">— none / other bulk —</option>{src.batches.map((b) => <option key={b.id} value={b.id}>{clip(`${b.product}${b.party_name ? ` (${b.party_name})` : ""} · ${b.batch_no || "no batch no."} · ${b.plan_date} · ${b.output_kg ?? "?"} kg`)}</option>)}</select></Field>
         <Field label="Third-Party order (optional, fills product, pack and quantity)">
+          <div style={{ marginBottom: 4 }}><PackGroupTabs value={grp} onChange={setGrp} counts={groupCounts(src.orders, GRP)} /></div>
           <input placeholder="Search by brand, party or pack…" value={oq} onChange={(e) => setOq(e.target.value)} style={FIT} />
-          <select style={{ ...FIT, marginTop: 4 }} value={f.order} onChange={(e) => pickOrder(e.target.value)}><option value="">— none —</option>{src.orders.filter((o) => !oq || `${o.brand} ${o.company} ${o.pack_size}`.toLowerCase().includes(oq.toLowerCase()) || o.id === f.order).slice(0, 80).map((o) => <option key={o.id} value={o.id}>{clip(`${o.brand} · ${o.company} · ${o.pack_size} · ${o.qty ?? "?"} · ${o.order_date}`)}</option>)}</select>
+          <select style={{ ...FIT, marginTop: 4 }} value={f.order} onChange={(e) => pickOrder(e.target.value)}><option value="">— none —</option>{src.orders.filter((o) => ((!grp || GRP(o) === grp) && (!oq || `${o.brand} ${o.company} ${o.pack_size}`.toLowerCase().includes(oq.toLowerCase()))) || o.id === f.order).slice(0, 80).map((o) => <option key={o.id} value={o.id}>{clip(`${o.urgent ? "URGENT · " : ""}${o.brand} · ${o.company} · ${o.pack_size} · ${o.qty ?? "?"} · ${o.order_date}`)}</option>)}</select>
           {src.orders.length > 80 && <div className="small-muted">Showing the first 80 matches: type to narrow the list.</div>}</Field>
         <Field label="Product"><input style={FIT} value={f.product} onChange={(e) => set({ product: e.target.value })} /></Field>
         <Field label="Pack size (as written, e.g. 100 ml bottle)"><input style={FIT} value={f.pack_text} onChange={(e) => set({ pack_text: e.target.value, ...guess(e.target.value) })} /></Field>
@@ -865,29 +868,35 @@ function PackSheet({ id, canEnter, onClose }) {
 }
 
 // Suggested packing: open Third-Party orders whose packing material is Available / Partial, with the pieces still to pack and the bulk / batch number found for them.
+const GRP = (o) => groupOf(o, o.items);
 function Suggested({ onAccept }) {
+  const [grp, setGrp] = useState("");
   const [data, setData] = useState(null); const [open, setOpen] = useState(true);
   const key = "pack-skip-" + today(); const [skip, setSkip] = useState(() => { try { return JSON.parse(localStorage.getItem(key) || "[]"); } catch { return []; } });
   useEffect(() => { rpc("prod_pack_suggestions").then((r) => setData(r.ok ? r.data : { orders: [], velite: [] })); }, []);
   const doSkip = (id) => { const n = [...skip, id]; setSkip(n); try { localStorage.setItem(key, JSON.stringify(n)); } catch { /* ignore */ } };
   if (!data) return null;
   const guess = (t) => { const m = String(t || "").toLowerCase().match(/([\d.]+)\s*(ml|ltr|l|gm|g|kg)\b/); if (!m) return {}; const n = Number(m[1]), u = m[2]; return u === "ml" ? { unit: "ml", unit_size: n } : u === "ltr" || u === "l" ? { unit: "ml", unit_size: n * 1000 } : u === "kg" ? { unit: "g", unit_size: n * 1000 } : { unit: "g", unit_size: n }; };
-  const orders = data.orders.filter((o) => !skip.includes(o.order_id)); const ready = orders.filter((o) => o.material === "Available"), partial = orders.filter((o) => o.material === "Partial");
+  const open0 = data.orders.filter((o) => !skip.includes(o.order_id)), orders = grp ? open0.filter((o) => GRP(o) === grp) : open0; const ready = orders.filter((o) => o.material === "Available"), partial = orders.filter((o) => o.material === "Partial");
   const accept = (o) => onAccept({ order: o.order_id, product: o.brand || "", pack_text: o.pack_size || "", target: String(Math.round(o.remaining)), ...guess(o.pack_size), plan: o.bulk_batch?.plan_id || "", batch_no: o.batch_detail?.batch_no || o.bulk_batch?.batch_no || "", hbObj: o.batch_detail ? { id: o.batch_detail.id, batch_no: o.batch_detail.batch_no, product_name: o.brand, pack_size: o.batch_detail.pack_size } : null, ...(o.last_line ? { floor: o.last_line.floor, machine: o.last_line.machine_id || "" } : {}) });
   const Row = ({ o }) => (
-    <tr><td>{o.brand}<div className="small-muted">{o.company}</div></td><td>{o.pack_size || "—"}</td><td>{o.remaining}{o.remaining < o.order_qty ? <span className="small-muted"> of {o.order_qty}</span> : null}</td>
+    <tr><td><span className={o.urgent ? "tp-urgent" : undefined}>{o.brand}</span><div className="small-muted">{o.company}</div></td><td>{o.pack_size || "—"}</td><td>{o.remaining}{o.remaining < o.order_qty ? <span className="small-muted"> of {o.order_qty}</span> : null}</td>
       <td>{o.exp_date || "—"}{o.go ? " · GO" : ""}</td>
       <td>{o.batch_detail ? <>Batch <b>{o.batch_detail.batch_no}</b></> : o.bulk_batch?.batch_no ? <>Batch <b>{o.bulk_batch.batch_no}</b></> : <span style={{ color: "#b45309" }}>no bulk found</span>}{o.bulk_batch?.output_kg ? <div className="small-muted">{o.bulk_batch.output_kg} kg finished</div> : null}</td>
       <td><button className="fx-mini" onClick={() => accept(o)}>Accept</button> <button className="fx-mini" onClick={() => doSkip(o.order_id)}>Skip today</button></td></tr>
   );
   const head = <thead><tr><th>Product / party</th><th>Pack</th><th>Pieces to pack</th><th>Dispatch by</th><th>Bulk / batch</th><th></th></tr></thead>;
+  // tubes first, then non-tube, then the ones nobody can tell yet; each under its own heading
+  const byGroup = (list) => PACK_GROUPS.map(([k, l]) => [k, l, list.filter((o) => GRP(o) === k)]).filter((x) => x[2].length).map(([k, l, x]) => (
+    <tbody key={k}><tr><td colSpan={6} style={{ background: "#eef2ff", fontWeight: 700 }}>{l} ({x.length})</td></tr>{x.map((o) => <Row key={o.order_id} o={o} />)}</tbody>));
   return (
     <div style={{ marginTop: 18 }}>
       <h4 style={{ cursor: "pointer" }} onClick={() => setOpen(!open)}>{open ? "▾" : "▸"} Suggested packing ({ready.length} ready, {partial.length} partly ready{data.velite.length ? `, ${data.velite.length} Velite batches not yet packed` : ""})</h4>
       {open && <>
-        <p className="small-muted">Open Third-Party orders with packing material ready, oldest first (orders with a dispatch date come first, soonest first). Nothing is saved until you press Accept and Save. Please ask the Third-Party team to fill the expected dispatch date so urgent orders come first.</p>
-        {ready.length > 0 && <><b>Packing material ready</b><div className="table-wrap"><table className="tbl">{head}<tbody>{ready.map((o) => <Row key={o.order_id} o={o} />)}</tbody></table></div></>}
-        {partial.length > 0 && <><b>Packing material partly ready (start with what is available)</b><div className="table-wrap"><table className="tbl">{head}<tbody>{partial.map((o) => <Row key={o.order_id} o={o} />)}</tbody></table></div></>}
+        <p className="small-muted">Open Third-Party orders with packing material ready, oldest first (urgent orders come first, then those with a dispatch date, soonest first). Nothing is saved until you press Accept and Save. Please ask the Third-Party team to fill the expected dispatch date.</p>
+        <div style={{ margin: "6px 0 10px" }}><PackGroupTabs value={grp} onChange={setGrp} counts={groupCounts(open0, GRP)} /></div>
+        {ready.length > 0 && <><b>Packing material ready</b><div className="table-wrap"><table className="tbl">{head}{byGroup(ready)}</table></div></>}
+        {partial.length > 0 && <><b>Packing material partly ready (start with what is available)</b><div className="table-wrap"><table className="tbl">{head}{byGroup(partial)}</table></div></>}
         {ready.length + partial.length === 0 && <Empty>No open Third-Party order is waiting for packing.</Empty>}
         {data.velite.length > 0 && <><b>Velite batches finished, not yet packed</b><div className="table-wrap"><table className="tbl"><thead><tr><th>Product</th><th>Batch</th><th>Finished</th><th>Output kg</th><th></th></tr></thead><tbody>{data.velite.map((v) => <tr key={v.plan_id}><td>{v.product}</td><td>{v.batch_no || "—"}</td><td>{v.plan_date}</td><td>{v.output_kg ?? "—"}</td><td><button className="fx-mini" onClick={() => onAccept({ plan: v.plan_id, product: v.product, batch_no: v.batch_no || "" })}>Accept</button></td></tr>)}</tbody></table></div></>}
       </>}
