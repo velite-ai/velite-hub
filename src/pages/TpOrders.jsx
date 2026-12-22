@@ -20,7 +20,6 @@ import { RawNeeded, StockHead } from "../components/TpMaterialBlock";
 import PackingList, { savedStock } from "../components/PackingList";
 import TpCloseOrder, { SuppliesList } from "../components/TpCloseOrder";
 import { Consignments } from "./Dispatch";
-import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
 import TpFormulaAccess from "../components/TpFormulaAccess";
 import { orderGaps, gapText } from "../lib/skipChecks";
@@ -40,7 +39,7 @@ const nm = (v) => { const s = String(v ?? "").replace(/,/g, "").trim(); if (!s) 
 const calcValue = (qty, price) => { const q = qtyOf(qty), p = Number(String(price ?? "").replace(/,/g, "")); return q > 0 && p > 0 ? String(Math.round(q * p * 100) / 100) : null; };
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 // what to show when production is about to start while packing material is short
-const shortBody = (o, r) => <div><p className="modal-text"><b>{o.company_name} · {o.brand_name}</b> is short of:</p><ul style={{ margin: "4px 0 8px 18px" }}>{shortLines(r).map((l) => <li key={l.ref}>{l.material}: short by {Number(l.short).toLocaleString("en-IN")} (needs {Number(l.need).toLocaleString("en-IN")}, available to this order {Number(l.allocated).toLocaleString("en-IN")})</li>)}</ul><p className="small-muted">Stock figures are estimates. Write why production can start anyway.</p></div>;
+const shortWarn = (o, r) => ({ title: "Packing material is short", okText: "Start production", body: `${o.company_name} · ${o.brand_name} is short of:\n${shortLines(r).map((l) => `• ${l.material}: short by ${Number(l.short).toLocaleString("en-IN")} (needs ${Number(l.need).toLocaleString("en-IN")})`).join("\n")}\n\nThis is only a warning. You can start production now.` });
 const Chip = ({ text, color }) => <span className="tp-chip" style={{ background: color || "#94a3b8" }}>{text}</span>;
 
 export function Dashboard({ openOrder, goOrders, goBom }) {
@@ -172,7 +171,7 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
   const [q, setQ] = useState(""); const [show, setShow] = useState("open"); const [batch, setBatch] = useState(""); const [type, setType] = useState("");
   const [pack, setPack] = useState(""); const [sort, setSort] = useState("oldest"); const [limit, setLimit] = useState(150);
   const [appr, setAppr] = useState(null); const [fill, setFill] = useState(false);
-  const R = useReadiness(); const [matF, setMatF] = useState(""); const [closing, setClosing] = useState(null); const [askReason, reasonDialog] = useReason(); const [ask, dialog] = useConfirm();
+  const R = useReadiness(); const [matF, setMatF] = useState(""); const [closing, setClosing] = useState(null); const [ask, dialog] = useConfirm();
   // keep the column headings visible under the sticky page header while the list scrolls
   useEffect(() => {
     const set = () => document.documentElement.style.setProperty("--tp-top", `${Math.round(document.querySelector(".header")?.getBoundingClientRect().height || 0)}px`);
@@ -221,13 +220,9 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
   };
   // a status change that the rules do not allow yet (closing without the dispatch details): say what is missing and open the order so it can be filled in
   const blocked = (o, v) => { const b = moveBlockers(o, { ...o, batch_status: v }); if (!b.length) return false; toast(blockText(b), "err"); setOpenId(o.id); return true; };
-  // starting production while packing material is short: show what is short and ask for a reason (written into the history)
-  const shortReason = async (o, v) => {
-    if (v !== "Under Production" || o.batch_status === v) return null;
-    const r = R?.map.get(o.id); if (r?.status !== "short") return null;
-    return askReason({ title: "Packing material is short", okText: "Start production anyway", body: shortBody(o, r) });
-  };
-  const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; if (v === "Production Done" && o.batch_status !== v) { const ok = await ask({ title: "Production is done?", body: `${o.company_name} · ${o.brand_name}\n\nThis order will leave the main list and will no longer be counted in the raw material and packing calculations. It stays open under "Awaiting dispatch" until the dispatch details are entered.`, okText: "Yes, production is done" }); if (!ok) return; await moveStatus(o, v, "Moved to Awaiting dispatch."); return; } const why = await shortReason(o, v); if (why === "") return; if (why) { await moveStatus(o, v, "Production started (reason saved).", { material_override_reason: `${todayISO()}: ${why}` }); return; } await moveStatus(o, v, "Batch status updated."); };
+  // starting production while packing material is short: only a warning, no reason is asked
+  const goShort = async (o, v) => { const r = v === "Under Production" && o.batch_status !== v ? R?.map.get(o.id) : null; return r?.status !== "short" || await ask(shortWarn(o, r)); };
+  const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; if (v === "Production Done" && o.batch_status !== v) { const ok = await ask({ title: "Production is done?", body: `${o.company_name} · ${o.brand_name}\n\nThis order will leave the main list and will no longer be counted in the raw material and packing calculations. It stays open under "Awaiting dispatch" until the dispatch details are entered.`, okText: "Yes, production is done" }); if (!ok) return; await moveStatus(o, v, "Moved to Awaiting dispatch."); return; } if (!(await goShort(o, v))) return; await moveStatus(o, v, "Batch status updated."); };
   const edit = openId === "new" ? { draft: true } : openId ? { row: tpoOrders.rows.find((o) => o.id === openId) } : null;
   const clear = () => setPreset(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -296,7 +291,7 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
         </div>)}
       {edit && (edit.draft || edit.row) && <OrderForm row={edit.row} onClose={() => { setOpenId(null); stageT.reload(); }} />}
       {importing && <ImportCsv onClose={() => setImporting(false)} />}
-      {reasonDialog}{dialog}
+      {dialog}
       {closing && <TpCloseOrder order={closing} onClose={() => setClosing(null)} onDone={() => tpoOrders.reload()} />}
       {fill && <TpValueGaps onClose={() => setFill(false)} openOrder={(id) => setOpenId(id)} />}
       {appr && (
@@ -341,7 +336,7 @@ function OrderQuoteBox({ row, f, busy, onRequest }) {
 function OrderForm({ row, onClose }) {
   const d = useData();
   const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials, tpoDealingHands } = d;
-  const [ask, dialog] = useConfirm(); const [askReason, reasonDialog] = useReason(); const R = useReadiness();
+  const [ask, dialog] = useConfirm(); const R = useReadiness();
   const isNew = !row; const [closeDlg, setCloseDlg] = useState(false);
   const [step, setStep] = useState("order");
   const [f, setF] = useState(() => ({
@@ -569,11 +564,7 @@ function OrderForm({ row, onClose }) {
       if (miss.length && !(await ask({ title: "Did you forget something?  कुछ छूट गया क्या?", body: `${miss.map((x) => `${gapText(x)} / ${gapText(x, true)}`).join("  •  ")}. You can save now and fill it later, but the order will keep showing as incomplete.`, okText: "Save anyway / ऐसे ही सेव करें" }))) return; }
     if (!isNew) {
       const b = moveBlockers(row, { ...row, ...body }); if (b.length) { toast(blockText(b), "err"); return; }
-      const mr = R?.map.get(row.id);
-      if (body.batch_status === "Under Production" && row.batch_status !== "Under Production" && mr?.status === "short") {
-        const why = await askReason({ title: "Packing material is short", okText: "Start production anyway", body: shortBody(row, mr) });
-        if (!why) return; body.material_override_reason = `${todayISO()}: ${why}`;
-      }
+      if (body.batch_status === "Under Production" && row.batch_status !== "Under Production" && live?.status === "short" && !(await ask(shortWarn(row, live)))) return;
     }
     else { const b = moveBlockers({}, body); if (b.length) { toast(blockText(b), "err"); return; } }
     if (isNew) {
@@ -769,7 +760,7 @@ function OrderForm({ row, onClose }) {
       {!isNew && <><h4 className="tp-h">Stages and due dates</h4><TpStages orderId={row.id} expectedDispatch={f.expected_dispatch_date} hands={hands} /></>}
       {!isNew && <><h4 className="tp-h">History of changes</h4><TpOrderLog orderId={row.id} lookup={Object.fromEntries(tpoEqProducts.rows.map((e) => [e.id, e.product_name]))} /></>}
       {stepNav}
-      {dialog}{reasonDialog}
+      {dialog}
     </Modal>
   );
 }
