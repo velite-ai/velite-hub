@@ -65,6 +65,7 @@ export function DataProvider({ me, children }) {
   const matLists = isStaff ? ["rm", "pm"] : (me.material_lists || []); // which material lists this person may see and add to
   const materials = useTable("hub_materials", { enabled: matLists.length > 0 });
   const canQc = isStaff || !!me.qc_access; // QC Release: owners / managers, and members ticked in Admin
+  const canQcDelete = isOwner || (!!me.qc_access && !!me.qc_delete); // deleting a QC entry: owners and people with the delete tick
   const qc = useLater("hub_qc_releases", { enabled: canQc, order: "entry_date", ascending: false });
   const qcLog = useLater("hub_qc_step_log", { enabled: canQc, order: "at", ascending: true });   // who did each QC step, and when (stamped by the database)
   const canBatchEdit = isStaff || !!me.batch_access;  // Batch Detail (production): owners / managers and members ticked in Admin
@@ -145,7 +146,7 @@ export function DataProvider({ me, children }) {
   const cmpDocs = useLater("hub_cmp_docs", { enabled: isStaff, order: "created_at", ascending: true });
   const chkHeads = useLater("hub_chk_heads", { enabled: isStaff, order: "dept", ascending: true });
 
-  const value = { qcLog, canQuotes, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canParty, canProd, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, dispatchEntries, frOrders, dispatchTransporters, frPartners, partyProfiles, partyAddresses, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo, appParties, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
+  const value = { qcLog, canQcDelete, canQuotes, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canParty, canProd, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, dispatchEntries, frOrders, dispatchTransporters, frPartners, partyProfiles, partyAddresses, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo, appParties, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
     iprNotices, iprThird, iprDocs, iprMatters, iprOptions,
     cmpItems, cmpLib, cmpFirms, cmpAssign, cmpLic, chkPoints, chkAnswers, chkHeads, cmpDocs, notifs };
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;
