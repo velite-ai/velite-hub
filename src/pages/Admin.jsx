@@ -48,6 +48,10 @@ function Users() {
     const r = await run(supabase.rpc("hub_admin_set_reg", { p_user: p.id, p_on: !p.reg_access }), "Regulatory access updated");
     if (r.ok) profiles.reload();
   };
+  const setQcDelete = async (p) => {
+    const r = await run(supabase.rpc("hub_admin_set_qc_delete", { p_user: p.id, p_on: !p.qc_delete }), "QC delete right updated");
+    if (r.ok) profiles.reload();
+  };
   const setExport = async (p) => {
     const r = await run(supabase.rpc("hub_admin_set_export", { p_user: p.id, p_on: !p.export_access }), "Export access updated");
     if (r.ok) profiles.reload();
@@ -166,7 +170,7 @@ function Users() {
                     {cb((p.material_lists || []).includes("rm"), () => setMaterials(p, "rm"), "Raw")}
                     {cb((p.material_lists || []).includes("pm"), () => setMaterials(p, "pm"), "Pack")}
                   </>}</td>
-                  <td>{top ? all : cb(!!p.qc_access, () => setQc(p), "", "Can see, add and edit QC Release. Also sees Batch Detail (view only).")}</td>
+                  <td>{top ? all : cb(!!p.qc_access, () => setQc(p), "", "Can see, add and edit QC Release. Also sees Batch Detail (view only).")}{p.qc_access && !top && cb(!!p.qc_delete, () => setQcDelete(p), "Delete", "May delete QC entries (they go to the recycle bin).")}</td>
                   <td>{top ? all : <>
                     {cb(!!p.batch_access, () => setBatch(p), "", "For production staff who enter batches.")}
                     {!p.batch_access && p.qc_access && <span className="ac-chip ac-view">View via QC</span>}

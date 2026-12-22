@@ -17,7 +17,8 @@ const one = (n, d = 1) => (n == null ? "–" : (Math.round(n * 10 ** d) / 10 ** 
 const lastMonths = (n) => { const out = []; const d = new Date(); d.setDate(1); for (let i = n - 1; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); out.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}`); } return out; };
 
 export default function QcRelease() {
-  const { qc, qcLog, isOwner } = useData();
+  const { qc, qcLog, isOwner, canQcDelete, batches } = useData();
+  const [ask, dialog] = useConfirm();
   const [view, setView] = useState("board");
   const [preset, setPreset] = useState(null);   // filter handed from the board to the list
   const [edit, setEdit] = useState(null);       // {row} or {stage}
@@ -25,6 +26,18 @@ export default function QcRelease() {
 
   const rows = useMemo(() => qc.rows.filter((r) => !r.deleted_at).map((r) => ({ ...r, _state: stateOf(r, today) })), [qc.rows, today]); // eslint-disable-line react-hooks/exhaustive-deps
   const toCheck = rows.filter((r) => (r.import_flags || []).length && !r.review_done).length;
+  // One delete for the list and the entry window. The entry goes to the recycle bin; returns true when it is really deleted.
+  const removeEntry = async (r) => {
+    const live = r.batch_id && (batches?.rows || []).some((b) => b.id === r.batch_id && !b.deleted_at);
+    const done = r.sampling_date || r.qc_release_date || r.micro_release_date || r.final_release_date;
+    const body = <>{r.item_name}{r.batch_no ? ` · batch ${r.batch_no}` : ""} moves to the recycle bin. An owner can bring it back from Admin for 30 days.
+      {done && <span style={{ display: "block", marginTop: 8, color: "#b91c1c" }}><b>⚠ This entry already has sampling or test details.</b></span>}
+      {live && <span style={{ display: "block", marginTop: 8, color: "#b45309" }}>⚠ The batch is still in Batch Detail. If the batch itself is wrong, delete it there too.</span>}</>;
+    if (!(await ask({ title: "Delete this entry?", body, okText: "Delete", danger: true }))) return false;
+    const res = await run(supabase.from("hub_qc_releases").update({ deleted_at: new Date().toISOString() }).eq("id", r.id), "Deleted");
+    if (res.ok) { qc.reload(); qcLog.reload(); }
+    return res.ok;
+  };
   const goList = (p) => { setPreset(p); setView("entries"); };
 
   return (
@@ -44,12 +57,13 @@ export default function QcRelease() {
 
       {qc.loading ? <div className="loading">Loading…</div> : (
         view === "board" ? <Board rows={rows} today={today} goList={goList} onOpen={(r) => setEdit({ row: r })} />
-        : view === "entries" ? <Entries rows={rows} log={qcLog.rows} preset={preset} today={today} onOpen={(r) => setEdit({ row: r })} onNew={(stage) => setEdit({ stage })} />
+        : view === "entries" ? <Entries rows={rows} log={qcLog.rows} preset={preset} today={today} onOpen={(r) => setEdit({ row: r })} onNew={(stage) => setEdit({ stage })} onDelete={canQcDelete ? removeEntry : null} />
         : view === "insights" ? <Insights rows={rows} today={today} isOwner={isOwner} />
         : <DataCheck rows={rows} onOpen={(r) => setEdit({ row: r })} reload={qc.reload} />
       )}
 
-      {edit && <EntryForm row={edit.row} stage={edit.stage} rows={rows} onClose={() => setEdit(null)} onSaved={() => { qc.reload(); qcLog.reload(); }} />}
+      {edit && <EntryForm row={edit.row} stage={edit.stage} rows={rows} onClose={() => setEdit(null)} onSaved={() => { qc.reload(); qcLog.reload(); }} onDelete={canQcDelete ? removeEntry : null} />}
+      {dialog}
     </div>
   );
 }
@@ -168,7 +182,7 @@ function StepTimeline({ r, events, batch }) {
     </div>);
 }
 
-function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
+function Entries({ rows, log = [], preset, today, onOpen, onNew, onDelete }) {
   const { batches } = useData();
   const [open, setOpen] = useState({});
   const logBy = useMemo(() => { const m = {}; for (const e of log) (m[e.qc_id] ||= []).push(e); return m; }, [log]);
@@ -210,6 +224,7 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
     for (const g of groups.values()) g.fps.sort((a, b) => String(a.batch_no || "").localeCompare(String(b.batch_no || "")));
     return out;
   }, [list]);
+  const cols = onDelete ? 9 : 8;
   const renderRow = (r, cls) => {
     const age = daysBetween(r.sampling_date || r.entry_date, today);
     const steps = r.stage === "fp" && r.firm_id === "VH";
@@ -226,8 +241,9 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
                     <td className="nowrap">{STAGES[r.stage].hasMicro || r.micro_release_date ? (r.micro_release_date ? fmtD(r.micro_release_date) : r.micro_remarks || "—") : <span className="small-muted">n/a</span>}</td>
                     <td><span className="qc-pill" style={{ background: STATE_COLOR[r._state] }}>{STATE_LABEL[r._state]}</span></td>
                     <td className="nowrap">{r._state === "released" ? one(totalDays(r), 0) : isWaiting(r._state) && age != null ? <span className={age >= 7 ? "due-over" : ""}>{age}</span> : ""}</td>
+                    {onDelete && <td className="nowrap"><button className="btn-ghost sm" style={{ color: "#b91c1c" }} title="Delete this entry" onClick={(e) => { e.stopPropagation(); onDelete(r); }}>🗑 Delete</button></td>}
                   </tr>
-                  {steps && open[r.id] && <tr className="qc-steprow"><td colSpan={8} data-nolabel="1"><StepTimeline r={r} events={logBy[r.id] || []} batch={batchById.get(r.batch_id)} /></td></tr>}
+                  {steps && open[r.id] && <tr className="qc-steprow"><td colSpan={cols} data-nolabel="1"><StepTimeline r={r} events={logBy[r.id] || []} batch={batchById.get(r.batch_id)} /></td></tr>}
                   </Fragment>);
   };
 
@@ -258,22 +274,22 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew }) {
       {list.length === 0 ? <Empty>No records match.</Empty> : (
         <div className="table-wrap">
           <table className="tbl qc-tbl">
-            <thead><tr><th>Date</th><th>Item</th><th>Batch / supplier</th><th>Sampled</th><th>QC</th><th>Micro</th><th>Status</th><th>Days</th></tr></thead>
+            <thead><tr><th>Date</th><th>Item</th><th>Batch / supplier</th><th>Sampled</th><th>QC</th><th>Micro</th><th>Status</th><th>Days</th>{onDelete && <th></th>}</tr></thead>
             <tbody>
               {display.slice(0, shown).map((it) => it.t === "raw" ? (
                 <Fragment key="raw">
-                  <tr className="qc-packrow qc-rawrow" onClick={() => setRawOpen((v) => !v)}><td colSpan={8} data-nolabel="1"><span className="qc-chev">{rawOpen ? "▾" : "▸"}</span><b>🧂 Raw material</b> <small className="qc-sub">{it.rows.length} entr{it.rows.length === 1 ? "y" : "ies"} · all items · {rawOpen ? "click to hide" : "click to show"}</small></td></tr>
+                  <tr className="qc-packrow qc-rawrow" onClick={() => setRawOpen((v) => !v)}><td colSpan={cols} data-nolabel="1"><span className="qc-chev">{rawOpen ? "▾" : "▸"}</span><b>🧂 Raw material</b> <small className="qc-sub">{it.rows.length} entr{it.rows.length === 1 ? "y" : "ies"} · all items · {rawOpen ? "click to hide" : "click to show"}</small></td></tr>
                   {rawOpen && it.rows.map((r) => renderRow(r, "qc-raw-child"))}
                 </Fragment>
               ) : it.t === "pack" ? (
                 <Fragment key="pack">
-                  <tr className="qc-packrow" onClick={() => setPackOpen((v) => !v)}><td colSpan={8} data-nolabel="1"><span className="qc-chev">{packOpen ? "▾" : "▸"}</span><b>📦 Packing material</b> <small className="qc-sub">{it.rows.length} entr{it.rows.length === 1 ? "y" : "ies"} · all items · {packOpen ? "click to hide" : "click to show"}</small></td></tr>
+                  <tr className="qc-packrow" onClick={() => setPackOpen((v) => !v)}><td colSpan={cols} data-nolabel="1"><span className="qc-chev">{packOpen ? "▾" : "▸"}</span><b>📦 Packing material</b> <small className="qc-sub">{it.rows.length} entr{it.rows.length === 1 ? "y" : "ies"} · all items · {packOpen ? "click to hide" : "click to show"}</small></td></tr>
                   {packOpen && it.rows.map((r) => renderRow(r, "qc-pack-child"))}
                 </Fragment>
               ) : it.t === "batch" ? (
                 <Fragment key={it.key}>
                   {it.bulk.map((r) => renderRow(r, "qc-grp-head"))}
-                  {it.bulk.length === 0 && !it.vh && <tr className="qc-nobulk"><td colSpan={8} data-nolabel="1">Batch {it.fps[0].batch_no}: bulk entry not in this list</td></tr>}
+                  {it.bulk.length === 0 && !it.vh && <tr className="qc-nobulk"><td colSpan={cols} data-nolabel="1">Batch {it.fps[0].batch_no}: bulk entry not in this list</td></tr>}
                   {it.fps.map((r, i) => renderRow(r, it.vh ? "qc-vh-child" + (i === 0 ? " qc-vh-first" : "") : "qc-grp-child"))}
                 </Fragment>
               ) : renderRow(it.r, ""))}
@@ -298,8 +314,8 @@ function exportCsv(list) {
 const FIELDS = ["firm_id", "entry_date", "item_name", "qty", "containers", "supplier", "bill_no", "bill_date", "batch_no", "mfg", "exp", "sampling_date", "sample_received_time", "sampled_by", "tentative_release_date", "micro_tentative_date",
   "qc_release_date", "qc_report_no", "qc_remarks", "assay", "water_lod", "micro_release_date", "micro_report_no", "micro_remarks", "control_release_date", "final_release_date", "notes"];
 
-function EntryForm({ row, stage: stage0, rows, onClose, onSaved }) {
-  const { isOwner, profiles, batches } = useData();
+function EntryForm({ row, stage: stage0, rows, onClose, onSaved, onDelete }) {
+  const { profiles, batches } = useData();
   const isNew = !row;
   const batch = row?.batch_id ? batches.rows.find((b) => b.id === row.batch_id) : null;
   const locked = !!batch; // item, batch, firm and dates come from Batch Detail
@@ -308,7 +324,6 @@ function EntryForm({ row, stage: stage0, rows, onClose, onSaved }) {
   const [stage, setStage] = useState(row?.stage || stage0 || "fp");
   const [f, setF] = useState(() => { const o = {}; FIELDS.forEach((k) => { o[k] = row?.[k] ?? ""; }); if (isNew) o.entry_date = todayISO(); return o; });
   const [busy, setBusy] = useState(false);
-  const [ask, dialog] = useConfirm();
   const st = STAGES[stage];
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const setM = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value ? `${e.target.value}-01` : "" }));
@@ -346,9 +361,7 @@ function EntryForm({ row, stage: stage0, rows, onClose, onSaved }) {
     if (r.ok) { onSaved(); onClose(); }
   };
   const remove = async () => {
-    if (!(await ask({ title: "Delete this entry?", body: `${row.item_name} will move to the recycle bin (owners can restore it from Admin).`, okText: "Delete", danger: true }))) return;
-    const r = await run(supabase.from("hub_qc_releases").update({ deleted_at: new Date().toISOString() }).eq("id", row.id), "Deleted");
-    if (r.ok) { onSaved(); onClose(); }
+    if (await onDelete(row)) onClose();
   };
 
   const dateField = (k, label, hint) => <Field label={label} hint={hint}><input className="form-inp" type="date" value={f[k] || ""} onChange={set(k)} /></Field>;
@@ -357,7 +370,7 @@ function EntryForm({ row, stage: stage0, rows, onClose, onSaved }) {
 
   return (
     <Modal title={isNew ? "New QC entry" : `${st.title}: ${row.item_name}`} onClose={onClose} wide
-      actions={<>{!isNew && isOwner && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Delete</button>}
+      actions={<>{!isNew && onDelete && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Delete</button>}
         <button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={() => save(false)} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
       {isNew && (
         <div className="seg" style={{ marginBottom: 12 }}>
@@ -438,7 +451,6 @@ function EntryForm({ row, stage: stage0, rows, onClose, onSaved }) {
       <Field label="Notes"><textarea className="form-inp" value={f.notes || ""} onChange={set("notes")} /></Field>
       {warns.length > 0 && <div className="mt-dup">{warns.map((w) => <div key={w}>⚠️ {w}</div>)}</div>}
       {!isNew && (row.import_flags || []).length > 0 && <div className="small-muted" style={{ marginTop: 8 }}>Flagged when imported: {row.import_flags.join("; ")}. Saving marks it as checked.</div>}
-      {dialog}
     </Modal>
   );
 }
