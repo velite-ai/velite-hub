@@ -94,7 +94,7 @@ export function Dashboard({ openOrder, goOrders, goBom }) {
               {/formula/i.test(s.reason) ? <button className="btn-primary sm" onClick={() => goBom(s.label)}>Choose formula →</button>
                 : /quantity/i.test(s.reason) && s.orders?.[0] ? <button className="btn-primary sm" onClick={() => openOrder({ id: s.orders[0] })}>Add quantity →</button> : null}</span>
           </div>))}
-        <div style={{ marginTop: 8 }}><button className="btn-ghost sm" onClick={() => goBom("")}>{gaps.length > 8 ? `Resolve all ${gaps.length} one by one →` : "Open Match products →"}</button></div>
+        <div style={{ marginTop: 8 }}><button className="btn-ghost sm" onClick={() => goBom("")}>{gaps.length > 8 ? `Resolve all ${gaps.length} one by one →` : "Open Product Master →"}</button></div>
       </div>}
       {attention.length > 0 && <div className="nx-panel nx-attn"><h3>Needs attention <small>click to see the orders</small></h3><div className="nx-attn-grid">{attention.map(([k, text, , filter, ic]) => <button key={k} onClick={() => goOrders(filter)}><span>{ic}</span>{text}<i>→</i></button>)}</div>
         {ins.missing.dispatch.rows.length === ins.open.length && ins.open.length > 0 && <div className="rg-note amber" style={{ marginTop: 8 }}>No open order has a dispatch date, so "Due in 7 days" and "Delayed" cannot work. Add the expected dispatch date in each order, or use the ageing view below.</div>}</div>}
@@ -446,7 +446,7 @@ function OrderForm({ row, onClose }) {
     setF((x) => ({ ...x, order_qty: v, order_value: calcValue(v, x.order_price) ?? x.order_value })); setMats((m) => scaleLines(m, v));
   };
   const setPrice = (v) => setF((x) => ({ ...x, order_price: v, order_value: calcValue(x.order_qty, v) ?? x.order_value }));
-  // BOM sell price: filled in only when name, approval number and pack size all match. The formula linked in Match products is only offered, with its name.
+  // BOM sell price: filled in only when name, approval number and pack size all match. The formula linked in Product Master is only offered, with its name.
   const fMaps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
   const fForms = useTable("bom_formulas", { order: "code", ascending: true });
   const fPrices = useTable("bom_formula_prices", { order: "code", ascending: true });
