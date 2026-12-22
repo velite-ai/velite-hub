@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Who } from "./Avatar";
 import { supabase } from "../supabase";
 import { fmtDate, fmtDateTime } from "../lib/dates";
+import { GROUP_LABEL } from "../lib/packGroup";
 import { fieldLabel, QUIET_FIELDS } from "../lib/tpRules";
 
 // Change log of one order: who changed which field, from what to what, and when (table tpo_order_log, filled by a database trigger).
@@ -16,6 +17,8 @@ export default function TpOrderLog({ orderId, lookup = {} }) {
   const show = (field, v) => {
     if (v == null || v === "") return <span className="small-muted">empty</span>;
     if (/_date$/.test(field) && /^\d{4}-\d{2}-\d{2}/.test(v)) return fmtDate(v);
+    if (field === "urgent") return v === "true" ? "Yes" : "No";
+    if (field === "pack_group") return GROUP_LABEL[v] || v;
     if (field === "deleted_at") return fmtDateTime(v);
     return lookup[v] || v;
   };

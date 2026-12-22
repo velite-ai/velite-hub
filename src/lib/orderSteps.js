@@ -18,7 +18,7 @@ export function stepStates(f, packLines = 0) {
   s.packing = packLines > 0 ? { state: "done", note: "" } : { state: "todo", note: "No packing material lines added" };
   const b = f.batch_status;
   s.production = b === "Production Done" || b === "Order Closed" ? { state: "done", note: "" }
-    : PRODUCTION_FLOW.includes(b) || b === "On Hold" || b === "Urgently Required" ? { state: "todo", note: `In progress: ${b}` } : { state: "none", note: "Production not started" };
+    : PRODUCTION_FLOW.includes(b) || b === "On Hold" ? { state: "todo", note: `In progress: ${b}` } : { state: "none", note: "Production not started" };
   const dis = [has(f.dispatch_date), has(f.invoice_no), has(f.dispatched_qty)];
   s.dispatch = dis.every(Boolean) ? { state: "done", note: "" } : dis.some(Boolean) ? { state: "todo", note: "Dispatch date, invoice no. and dispatched quantity are all needed" } : { state: "none", note: has(f.expected_dispatch_date) ? "Not dispatched yet" : "Expected dispatch date not set" };
   s.delivery = (has(f.email_address) || has(f.contact_no)) && has(f.delivery_address) ? { state: "done", note: "" } : { state: "none", note: "Contact or delivery address missing" };
