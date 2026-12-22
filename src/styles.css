@@ -1717,3 +1717,7 @@ img{max-width:100%;}
 .ord-flow-i{padding:4px 10px;border-radius:999px;background:#f1f5f9;color:#64748b;font-size:12px;}
 .ord-flow-i.past{background:#dcfce7;color:#166534;} .ord-flow-i.now{background:#2563eb;color:#fff;font-weight:700;}
 @media (max-width:640px){.ord-l{font-size:12px}.ord-s{padding:6px 8px}}
+
+/* product box: twice as wide as the other boxes, so long names and the list fit */
+.pick-cell { grid-column: span 2; min-width: 0; }
+@media (max-width: 360px) { .pick-cell { grid-column: 1 / -1; } }

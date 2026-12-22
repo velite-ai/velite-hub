@@ -11,9 +11,9 @@ const PRINTED = /\b(cartons?|mono|labels?|tubes?|inserts?|holograms?|leaflets?|s
 export const kindOf = (name, saved) => (saved === "printed" || saved === "unprinted" ? saved : PRINTED.test(String(name ?? "")) ? "printed" : "unprinted");
 
 // the most recent earlier order of the same product (same product record, else same brand + pack size)
-export function lastOrderFor(orders, { product_id, brand_name, pack_size, exceptId }) {
+export function lastOrderFor(orders, { product_id, brand_name, pack_size, exceptId, alike }) {
   const b = normName(brand_name), p = normName(pack_size);
-  const same = (o) => !o.deleted_at && o.id !== exceptId && ((product_id && o.product_id === product_id) || (b && normName(o.brand_name) === b && normName(o.pack_size) === p));
+  const same = (o) => !o.deleted_at && o.id !== exceptId && ((product_id && o.product_id === product_id) || (b && normName(o.brand_name) === b && normName(o.pack_size) === p) || (alike && alike(o)));   // alike: the same BOM product under another name
   return orders.filter(same).sort((x, y) => String(y.actual_order_date || y.order_date || y.created_at || "").localeCompare(String(x.actual_order_date || x.order_date || x.created_at || "")))[0] || null;
 }
 

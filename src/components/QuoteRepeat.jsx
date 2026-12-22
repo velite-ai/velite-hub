@@ -4,6 +4,7 @@ import { toast } from "../lib/data";
 import { Field, Empty, useConfirm } from "./ui";
 import { lineCost, termsFor, packKey, money, dmy, earlierPrices, companyFor } from "../lib/quoteRules";
 import { CompanyField } from "./QuoteCompany";
+import { BomChip, useProductMaster } from "./ProductPick";
 
 // Repeat quotes: a preparer applies for approval of a quote for an EXISTING party at its EXISTING (last approved) rate.
 // The rate is found again by the server (the screen cannot set it). An owner / approver then approves it on a card laid out like the paper order slip.
@@ -19,6 +20,7 @@ const slipStock = (t) => { const m = String(t || "").match(/^\s*(?:labels?\s*)?[
 // anything corrected here is written back to the master (contact fields only) and logged, so the master improves with use.
 export function RepeatQuote({ d, onDone, prefill }) {
   const empty = () => ({ product_name: "", approval_no: "", formula: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null, order: null, mode: "", mode_note: "" });
+  const ix = useProductMaster();
   const [parties, setParties] = useState([]); const [pq, setPq] = useState(""); const [party, setParty] = useState(null); const [card, setCard] = useState(null);
   const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", contact_person: "", city: "", state: "", email: "", phone: "", address: "", remarks: "" });
   const [orders, setOrders] = useState([]); const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false); const [prods, setProds] = useState(null); const [stateNote, setStateNote] = useState("");
@@ -125,7 +127,7 @@ export function RepeatQuote({ d, onDone, prefill }) {
         {party && orders.length > 0 && <Field label={`Or pull from an order of ${party.name} (rate comes from the order)`} wide><select className="inp" value="" onChange={(e) => pickOrder(i, e.target.value)}><option value="">Choose an order…</option>
           {orders.map((o) => <option key={o.id} value={o.id}>{o.order_date ? dmy(o.order_date) : "no date"} · {o.brand_name}{o.pack_size ? ` · ${o.pack_size}` : ""} · {o.qty ? Number(o.qty).toLocaleString("en-IN") + " pcs" : "qty ?"} · ₹{money(o.price)}{o.closed ? " (closed)" : ""}</option>)}</select></Field>}
         {l.order && <div className="small-muted" style={{ gridColumn: "1 / -1", color: "#0f766e" }}>✔ Rate ₹{money(l.order.price)} and quantity taken from the order of {l.order.date ? dmy(l.order.date) : "—"} ({l.order.brand}). <button type="button" className="btn-ghost sm" onClick={() => setLine(i, { order: null })}>remove link</button></div>}
-        <Field label="Product name *"><input className="inp" autoComplete="off" value={l.product_name} onChange={(e) => setLine(i, { product_name: e.target.value, look: null })} /></Field>
+        <Field label="Product name *"><input className="inp" autoComplete="off" value={l.product_name} onChange={(e) => setLine(i, { product_name: e.target.value, look: null })} /><BomChip ix={ix} name={l.product_name} pack={l.pack_size} code={l.formula || null} /></Field>
         <Field label="Composition / comparative product"><input className="inp" autoComplete="off" value={l.composition} onChange={(e) => setLine(i, { composition: e.target.value })} /></Field>
         <Field label="Approval number"><input className="inp" autoComplete="off" value={l.approval_no} onChange={(e) => setLine(i, { approval_no: e.target.value, look: null })} /></Field>
         <Field label="Pack size (e.g. 150 ml)"><input className="inp" autoComplete="off" value={l.pack_size} onChange={(e) => setLine(i, { pack_size: e.target.value, look: null })} /></Field>

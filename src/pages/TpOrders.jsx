@@ -30,6 +30,8 @@ import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLine
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
 import { lineNote } from "../lib/packLineNote.js";
+import { ProductPick, linkProducts, useProductMaster } from "../components/ProductPick";
+import { oneApproval, productOf, stillPicked } from "../lib/productPick";
 
 // Third-party orders: the dashboard, the order list and the order form (with its packing materials).
 const txt = (v) => { const s = String(v ?? "").trim(); return s || null; };
@@ -136,10 +138,11 @@ export function EnteredBy({ o }) {
   return <Who name={o.created_by_name} id={o.created_by} size={18} bold={false} />;
 }
 
-function MoreProducts({ f, more, setMore, products, partyProducts }) {
+function MoreProducts({ f, more, setMore, products, partyProducts, ix, mine, others, listed }) {
   const list = partyProducts.length ? partyProducts : products;
   const label = (p) => `${p.brand_name}${p.pack_size ? ` · ${p.pack_size}` : ""}`;
   const upd = (i, patch) => setMore((cur) => cur.map((m, j) => (j === i ? { ...m, ...patch } : m)));
+  const pickBom = (i, x) => { const hit = listed(x); upd(i, { text: x.base, picked: x, product_id: hit?.id || null, brand_name: x.base, pack_size: x.pack, composition: hit?.composition || "", classification: hit?.classification || "", approval_number: oneApproval(x) || hit?.approval_number || "" }); };
   const pick = (i, text) => {
     const hit = list.find((p) => label(p) === text) || products.find((p) => label(p) === text);
     if (hit) upd(i, { text, product_id: hit.id, brand_name: hit.brand_name, pack_size: hit.pack_size || "", composition: hit.composition || "", classification: hit.classification || "", approval_number: hit.approval_number || "" });
@@ -149,7 +152,7 @@ function MoreProducts({ f, more, setMore, products, partyProducts }) {
     <h4 className="tp-h">More products on this order <small className="small-muted">same party, one order is saved for each</small></h4>
     {more.map((m, i) => (
       <div key={i} className="form-grid" style={{ alignItems: "end", marginBottom: 6 }}>
-        <Field label={`Product ${i + 2}`} hint={m.product_id ? "Linked to the Products list." : m.brand_name ? "Not in the Products list: it is saved as typed." : "Pick from the list or type a new one."}><input className="form-inp" list={`tp-more-${i}`} value={m.text ?? ""} onChange={(e) => pick(i, e.target.value)} /><datalist id={`tp-more-${i}`}>{list.map((p) => <option key={p.id} value={label(p)} />)}</datalist></Field>
+        <div className="pick-cell"><Field label={`Product ${i + 2}`}><ProductPick ix={ix} value={m.text ?? ""} pack={m.pack_size} code={stillPicked(m.picked, m.brand_name, m.pack_size) ? m.picked.code : null} mine={mine} others={others} onType={(v) => pick(i, v)} onPick={(x) => pickBom(i, x)} /></Field></div>
         {!m.product_id && m.brand_name && <Field label="Pack size"><input className="form-inp" value={m.pack_size} onChange={(e) => upd(i, { pack_size: e.target.value })} placeholder="e.g. 30 ML" /></Field>}
         <Field label="Quantity (pcs)"><input className="form-inp" inputMode="numeric" value={m.order_qty ?? ""} onChange={(e) => upd(i, { order_qty: e.target.value })} /></Field>
         <Field label="Price per piece (₹, ex GST)"><input className="form-inp" inputMode="decimal" value={m.order_price ?? ""} onChange={(e) => upd(i, { order_price: e.target.value })} /></Field>
@@ -412,9 +415,9 @@ function OrderForm({ row, onClose }) {
       customer_care_info: x.customer_care_info || [p.customer_care_no, p.customer_care_email].filter(Boolean).join(" · ") }));
   };
   // Same product ordered before: approval number, Eq. product and the packing lines come from its last order (packing scales with this order's quantity)
-  const autoFill = (prod, brand, pack, qty) => {
+  const autoFill = (prod, brand, pack, qty, code) => {
     if (!isNew || !String(brand || "").trim() || !String(pack || "").trim()) return;
-    const last = lastOrderFor(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack });
+    const last = lastOrderFor(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack, alike: code ? (o) => productOf(ix, o.brand_name, o.pack_size)?.f.code === code : null });
     setF((x) => ({ ...x, retention_approval_number: x.retention_approval_number || prod?.approval_number || last?.retention_approval_number || suggestApproval(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack })?.number || "", equivalent_product_id: x.equivalent_product_id || prod?.equivalent_product_id || last?.equivalent_product_id || "" }));
     if (!last) { setCopied(null); return; }
     setMats((cur) => (cur.every((m) => !String(m.item_type || "").trim() || m._copied) ? scaleLines(linesFromOrder(last, tpoPacking.rows).map((l, i) => ({ ...l, key: `c${i}${Date.now()}`, available_qty: "", remarks: "", _copied: true })), qty) : cur));
@@ -424,6 +427,17 @@ function OrderForm({ row, onClose }) {
     : suggestApproval(tpoOrders.rows, { product_id: f.product_id || null, brand_name: f.brand_name, pack_size: f.pack_size, exceptId: row?.id })), [tpoOrders.rows, f.retention_approval_number, f.brand_name, f.pack_size, f.product_id, row?.id]);
   const bomAps = useTable("bom_approvals", { order: "approval_no", ascending: true });
   const bomSuggest = useMemo(() => (f.retention_approval_number.trim() || apSuggest ? [] : suggestBomApprovals(bomAps.rows, f.brand_name)), [bomAps.rows, f.retention_approval_number, f.brand_name, apSuggest]);
+  // Common product master: choose the BOM product. The order takes its name, pack size and approval number; the last order of the same product (also under an earlier name) still fills the packing.
+  const ix = useProductMaster(), [picked, setPicked] = useState(null);
+  const mine = useMemo(() => (ix ? partyProducts.map((p) => productOf(ix, p.brand_name, p.pack_size)?.f).filter(Boolean) : []), [ix, partyProducts]);
+  const listed = (x) => { const all = products.filter((p) => productOf(ix, p.brand_name, p.pack_size)?.f.code === x.code); return all.find((p) => (p.party_legacy_ids || []).includes(myLegacy)) || all[0] || null; };
+  const pickBom = (x) => {
+    const hit = listed(x), ap = oneApproval(x);
+    setPicked(x); setOtherPack(false);
+    setF((v) => ({ ...v, brand_name: x.base, pack_size: x.pack || v.pack_size, product_id: hit?.id || null, ppc_id: null, composition: v.composition || hit?.composition || "", instruction: v.instruction || hit?.instruction || "",
+      classification: v.classification || hit?.classification || "", retention_approval_number: isNew ? ap || hit?.approval_number || "" : v.retention_approval_number || ap }));
+    autoFill(hit, x.base, x.pack, f.order_qty, x.code);
+  };
   const applyProduct = (hit) => {
     setF((x) => ({ ...x, brand_name: hit.brand_name, product_id: hit.id, ppc_id: null, pack_size: hit.pack_size || x.pack_size, composition: x.composition || hit.composition || "", instruction: x.instruction || hit.instruction || "",
       classification: x.classification || hit.classification || "", retention_approval_number: x.retention_approval_number || hit.approval_number || "" }));
@@ -564,6 +578,8 @@ function OrderForm({ row, onClose }) {
     const r = isNew ? await supabase.from("tpo_orders").insert(body).select("id").single() : await supabase.from("tpo_orders").update(body).eq("id", row.id).select("id").single();
     if (r.error) { setBusy(false); toast(r.error.message, "err"); return; }
     const id = r.data.id;
+    await linkProducts([{ x: picked, name: body.brand_name, pack: body.pack_size }, ...(isNew ? more : []).map((m) => ({ x: m.picked, name: String(m.brand_name || "").trim(), pack: m.pack_size }))]
+      .filter((p) => stillPicked(p.x, p.name, p.pack)).map((p) => ({ name: p.name, pack: p.pack || "", code: p.x.code })));
     // email and contact number typed here are kept in the party master too (addresses only when the master has none), so the next order of this party fills in by itself
     if (body.party_id) {
       const w = await supabase.rpc("tpo_party_update", { p_party: body.party_id, p_changes: { email: f.email_address, phone: f.contact_no, billing_address: f.billing_address, delivery_address: f.delivery_address }, p_order: id });
@@ -674,8 +690,8 @@ function OrderForm({ row, onClose }) {
             {f.dealing_hand && !hands.includes(f.dealing_hand) && <option value={f.dealing_hand}>{f.dealing_hand}</option>}
             <option value="__add">＋ Add another name…</option></select>
           {addHand !== null && <div style={{ display: "flex", gap: 6, marginTop: 6 }}><input className="form-inp" autoFocus placeholder="Name" value={addHand} onChange={(e) => setAddHand(e.target.value)} /><button className="btn-primary sm" onClick={addHandName}>Add</button><button className="btn-ghost sm" onClick={() => setAddHand(null)}>Cancel</button></div>}</Field>
-        <Field label="Brand" hint={f.product_id ? "Linked to the Products list." : "Pick from the list to link it."}>
-          <input className="form-inp" list="tp-brands" value={f.brand_name} onChange={(e) => pickProduct(e.target.value)} /><datalist id="tp-brands">{brands.map((b) => <option key={b} value={b} />)}</datalist></Field>
+        <div className="pick-cell"><Field label="Product (brand)">
+          <ProductPick ix={ix} value={f.brand_name} pack={f.pack_size} code={stillPicked(picked, f.brand_name, f.pack_size) ? picked.code : null} mine={mine} others={brands} onType={pickProduct} onPick={pickBom} /></Field></div>
         {isDreamax && <Field label="Dreamax order: with MRP?" hint={!f.mrp_option ? <b style={{ color: "#b45309" }}>Please choose</b> : f.mrp_option === "without" && !f.export_country ? <b style={{ color: "#b45309" }}>Without MRP: for which country?</b> : null}>
           <div className="nx-chips" style={{ margin: 0 }}>{[["with", "With MRP"], ["without", "Without MRP"]].map(([v, l]) => <button type="button" key={v} className={f.mrp_option === v ? "on" : ""} style={{ "--c": "#7c3aed" }} onClick={() => setF((x) => ({ ...x, mrp_option: v, export_country: v === "with" ? "" : x.export_country }))}>{l}</button>)}</div>
           {f.mrp_option === "without" && <div className="nx-chips" style={{ margin: "6px 0 0" }}>{["Philippines", "UAE"].map((c) => <button type="button" key={c} className={f.export_country === c ? "on" : ""} style={{ "--c": "#0891b2" }} onClick={() => setF((x) => ({ ...x, export_country: c }))}>{c}</button>)}</div>}</Field>}
@@ -690,7 +706,7 @@ function OrderForm({ row, onClose }) {
         <Field label="Order type" hint="Tick one, or two (an Export order may also be Drugs or Cosmetics)."><div className="nx-chips" style={{ margin: 0 }}>{ORDER_TYPES.map((t) => <button type="button" key={t} className={types.includes(t) ? "on" : ""} style={{ "--c": "#4f46e5" }} onClick={() => toggleType(t)}>{t}</button>)}</div></Field>
         {T("MRP", "mrp")}
       </div>
-      {isNew && <MoreProducts f={f} more={more} setMore={setMore} products={products} partyProducts={partyProducts} />}
+      {isNew && <MoreProducts f={f} more={more} setMore={setMore} products={products} partyProducts={partyProducts} ix={ix} mine={mine} others={brands} listed={listed} />}
       {f.party_id && f.product_id && !comm.length && <label className="chk" style={{ display: "block", margin: "8px 0", background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 6, padding: "6px 10px" }}><input type="checkbox" checked={linkIt} onChange={(e) => setLinkIt(e.target.checked)} /> <b>Link this product to this party</b> when I save <small className="small-muted">(adds it to Agreed rates{priceOk ? `, with ₹${price} per piece as the rate` : ", rate left empty"}; next orders of this party find the product by themselves)</small></label>}
       {d.canQuotes && <OrderQuoteBox row={row} f={f} busy={busy} onRequest={() => save({ quote: true })} />}
       </div>
