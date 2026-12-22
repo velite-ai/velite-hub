@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
-import { STATUS, isPrinted, lineCost, quoteBuild, packKey, rateOutliers, buildSnapshot, earlierPrices, termsFor, inr, money, dmy } from "../lib/quoteRules";
+import { STATUS, isPrinted, lineCost, quoteBuild, packKey, rateOutliers, buildSnapshot, earlierPrices, termsFor, inr, money, dmy, companyFor } from "../lib/quoteRules";
+import { CompanyField, WrongCompany } from "./QuoteCompany";
 import { RepeatCard, RepeatKept } from "./QuoteRepeat";
 import { ProformaBox } from "./QuoteProforma";
 import { downloadQuotePdf, buildQuotePdf } from "../lib/quotePdf";
@@ -136,6 +137,7 @@ function Detail({ d, r, lines, onClose }) {
     {dialog}
     <div className="small-muted" style={{ marginBottom: 8 }}>{STATUS[r.status]?.[0]} · asked by {r.created_by_name} on {dmy(r.created_at)} · {company?.name || "No company chosen"}{r.approved_by ? ` · approved by ${r.approved_by}` : ""}{d.isApprover && r.status === "requested" && <> · <button type="button" className="btn-ghost sm" onClick={d.refreshBom}>↻ Refresh BOM data</button></>}</div>
     <div style={{ fontSize: 14, marginBottom: 8 }}>{[r.contact_person, r.company_line, r.city, r.state, r.country].filter(Boolean).join(" · ")}{r.email ? ` · ${r.email}` : ""}{r.phone ? ` · ${r.phone}` : ""}</div>
+    <WrongCompany d={d} r={r} lines={lines} />
     {repeatApprove && <><RepeatCard d={d} r={r} lines={lines} busy={busy} setBusy={setBusy} valid={valid} /><label style={{ fontSize: 13 }}>Valid for <input className="inp" autoComplete="off" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label></>}
     {!repeatApprove && lines.map((l) => <LineCard key={l.id} d={d} r={r} l={l} pricing={pricing} price={prices[l.id]} draft={draft[l.id] || {}} setDraft={(v) => setDraft((x) => ({ ...x, [l.id]: { ...x[l.id], ...v } }))} printed={printed} />)}
     {d.isApprover && r.kind === "repeat" && r.status !== "requested" && <RepeatKept d={d} r={r} />}
@@ -341,7 +343,7 @@ export function NewQuote({ d, onDone, edit }) {
     const bad = lines.findIndex((l) => !l.product_name.trim() || !Number(l.qty)); if (bad >= 0) return toast(`Line ${bad + 1}: product and quantity are needed.`, "err");
     setBusy(true);
     const note = d.terms.rows.find((t) => t.id === f.note_id);
-    const body = { company_id: f.company_id || null, party_id: f.party_id || null, contact_id: f.contact_id || null, customer_name: f.customer_name.trim(), contact_person: f.contact_person || null, company_line: f.company_line || null, city: f.city || null, state: f.state || null, country: f.country || null, email: f.email || null, phone: f.phone || null,
+    const body = { company_id: companyFor(lines.map((l) => l.approval_no), d.companies.rows).company?.id || f.company_id || null, party_id: f.party_id || null, contact_id: f.contact_id || null, customer_name: f.customer_name.trim(), contact_person: f.contact_person || null, company_line: f.company_line || null, city: f.city || null, state: f.state || null, country: f.country || null, email: f.email || null, phone: f.phone || null,
       include_printed: f.include_printed, note_id: f.note_id || null, note_text: note?.body || null, terms: termsFor(terms, f.include_printed, sel), remarks: f.remarks || null };
     if (edit) {
       const res = await supabase.rpc("zq_edit_request", { p_request: er.id, p_head: body, p_lines: lines.map((l) => ({ approval_no: l.approval_no, formula_code: l.formula_code, product_name: l.product_name.trim(), description: l.description, pack_size: l.pack_size, qty: Number(l.qty), packaging: l.packaging })) });
@@ -357,7 +359,7 @@ export function NewQuote({ d, onDone, edit }) {
   return <div style={{ maxWidth: 920 }}>
     <p className="small-muted">Fill in who the quote is for and what is needed. The price is set by the approver; you will not see the BOM cost.</p>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,220px),1fr))", gap: 10 }}>
-      <Field label="Quote from"><select className="inp" value={f.company_id} onChange={(e) => set("company_id", e.target.value)}>{d.companies.rows.filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+      <CompanyField companies={d.companies.rows} approvals={lines.map((l) => l.approval_no)} value={f.company_id} onChange={(id) => set("company_id", id)} />
       <Field label="Find the customer (from Zoho history)"><ContactPicker contacts={d.contacts} onPick={pickContact} /></Field>
       <Field label="Customer / company *"><input className="inp" autoComplete="off" value={f.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
       <Field label="Contact person (“To,”)"><input className="inp" autoComplete="off" value={f.contact_person} onChange={(e) => set("contact_person", e.target.value)} /></Field>
