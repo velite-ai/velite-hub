@@ -6,7 +6,7 @@ import { fmtDate, fmtDateTime, todayISO } from "../lib/dates";
 import { Empty, Field, Modal, SearchBox, useConfirm } from "../components/ui";
 import { parseCsv, asDate } from "../lib/tpCsv";
 import {
-  ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, availability, livePacking, withLivePacking,
+  ORDER_STATUSES, BATCH_STATUSES, BATCH_COLOR, PACK_COLOR, ORDER_TYPES, PACK_ITEMS, normName, qtyOf, actualOrderDate, livePacking, withLivePacking,
   isOpen, isPlanning, isAwaitingDispatch, dashboardOf, repeatedOrder, insightsOf, ageDays, MISSING, SHEET_ROW, ADVANCE_STATES,
 } from "../lib/tpOrders";
 import { Thumb } from "./TpMasters";
@@ -16,20 +16,19 @@ import { proofUrl, uploadProof, uploadOrderDoc } from "../lib/proofs";
 import { moveBlockers, moveWarnings, moveMessage, priceFill, blockText, linkedPriceFor, attentionRows, ISSUES, nextStage, lateStages, lateDays, STAGE_LABEL } from "../lib/tpRules";
 import TpSendToParty from "../components/TpSendToParty";
 import TpStages from "../components/TpStages";
-import TpMaterialBlock from "../components/TpMaterialBlock";
+import { RawNeeded, StockHead } from "../components/TpMaterialBlock";
+import PackingList, { savedStock } from "../components/PackingList";
 import TpCloseOrder, { SuppliesList } from "../components/TpCloseOrder";
 import { Consignments } from "./Dispatch";
-import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
 import TpFormulaAccess from "../components/TpFormulaAccess";
 import { orderGaps, gapText } from "../lib/skipChecks";
 import { bomPricesFor, useBomPrice } from "../lib/tpBomPrice";
 import { ORDER_STEPS, PRODUCTION_FLOW, stepStates } from "../lib/orderSteps";
 import { Who } from "../components/Avatar";
-import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLines } from "../lib/tpReadiness";
+import { STATUS_COLOR, STATUS_LABEL, shortLines, computeReadiness, countStatus, formulaPackingLines, purchaseByName } from "../lib/tpReadiness";
 import { findTrademark, suggestFrom } from "../lib/tpTrademark";
 import { splitTypes, joinTypes, hasType, kindOf, lastOrderFor, splitQty, suggestApproval, suggestBomApprovals, linesFromOrder, scaleLines } from "../lib/tpOrderFlow";
-import { lineNote } from "../lib/packLineNote.js";
 import { ProductPick, linkProducts, useProductMaster } from "../components/ProductPick";
 import { oneApproval, productOf, stillPicked } from "../lib/productPick";
 
@@ -40,7 +39,7 @@ const nm = (v) => { const s = String(v ?? "").replace(/,/g, "").trim(); if (!s) 
 const calcValue = (qty, price) => { const q = qtyOf(qty), p = Number(String(price ?? "").replace(/,/g, "")); return q > 0 && p > 0 ? String(Math.round(q * p * 100) / 100) : null; };
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 // what to show when production is about to start while packing material is short
-const shortBody = (o, r) => <div><p className="modal-text"><b>{o.company_name} · {o.brand_name}</b> is short of:</p><ul style={{ margin: "4px 0 8px 18px" }}>{shortLines(r).map((l) => <li key={l.pmId}>{l.material}: short by {Number(l.short).toLocaleString("en-IN")} (needs {Number(l.need).toLocaleString("en-IN")}, available to this order {Number(l.allocated).toLocaleString("en-IN")})</li>)}</ul><p className="small-muted">Stock figures are estimates. Write why production can start anyway.</p></div>;
+const shortWarn = (o, r) => ({ title: "Packing material is short", okText: "Start production", body: `${o.company_name} · ${o.brand_name} is short of:\n${shortLines(r).map((l) => `• ${l.material}: short by ${Number(l.short).toLocaleString("en-IN")} (needs ${Number(l.need).toLocaleString("en-IN")})`).join("\n")}\n\nThis is only a warning. You can start production now.` });
 const Chip = ({ text, color }) => <span className="tp-chip" style={{ background: color || "#94a3b8" }}>{text}</span>;
 
 export function Dashboard({ openOrder, goOrders, goBom }) {
@@ -172,7 +171,7 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
   const [q, setQ] = useState(""); const [show, setShow] = useState("open"); const [batch, setBatch] = useState(""); const [type, setType] = useState("");
   const [pack, setPack] = useState(""); const [sort, setSort] = useState("oldest"); const [limit, setLimit] = useState(150);
   const [appr, setAppr] = useState(null); const [fill, setFill] = useState(false);
-  const R = useReadiness(); const [matF, setMatF] = useState(""); const [closing, setClosing] = useState(null); const [askReason, reasonDialog] = useReason(); const [ask, dialog] = useConfirm();
+  const R = useReadiness(); const [matF, setMatF] = useState(""); const [closing, setClosing] = useState(null); const [ask, dialog] = useConfirm();
   // keep the column headings visible under the sticky page header while the list scrolls
   useEffect(() => {
     const set = () => document.documentElement.style.setProperty("--tp-top", `${Math.round(document.querySelector(".header")?.getBoundingClientRect().height || 0)}px`);
@@ -221,13 +220,9 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
   };
   // a status change that the rules do not allow yet (closing without the dispatch details): say what is missing and open the order so it can be filled in
   const blocked = (o, v) => { const b = moveBlockers(o, { ...o, batch_status: v }); if (!b.length) return false; toast(blockText(b), "err"); setOpenId(o.id); return true; };
-  // starting production while packing material is short: show what is short and ask for a reason (written into the history)
-  const shortReason = async (o, v) => {
-    if (v !== "Under Production" || o.batch_status === v) return null;
-    const r = R?.map.get(o.id); if (r?.status !== "short") return null;
-    return askReason({ title: "Packing material is short", okText: "Start production anyway", body: shortBody(o, r) });
-  };
-  const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; if (v === "Production Done" && o.batch_status !== v) { const ok = await ask({ title: "Production is done?", body: `${o.company_name} · ${o.brand_name}\n\nThis order will leave the main list and will no longer be counted in the raw material and packing calculations. It stays open under "Awaiting dispatch" until the dispatch details are entered.`, okText: "Yes, production is done" }); if (!ok) return; await moveStatus(o, v, "Moved to Awaiting dispatch."); return; } const why = await shortReason(o, v); if (why === "") return; if (why) { await moveStatus(o, v, "Production started (reason saved).", { material_override_reason: `${todayISO()}: ${why}` }); return; } await moveStatus(o, v, "Batch status updated."); };
+  // starting production while packing material is short: only a warning, no reason is asked
+  const goShort = async (o, v) => { const r = v === "Under Production" && o.batch_status !== v ? R?.map.get(o.id) : null; return r?.status !== "short" || await ask(shortWarn(o, r)); };
+  const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; if (v === "Production Done" && o.batch_status !== v) { const ok = await ask({ title: "Production is done?", body: `${o.company_name} · ${o.brand_name}\n\nThis order will leave the main list and will no longer be counted in the raw material and packing calculations. It stays open under "Awaiting dispatch" until the dispatch details are entered.`, okText: "Yes, production is done" }); if (!ok) return; await moveStatus(o, v, "Moved to Awaiting dispatch."); return; } if (!(await goShort(o, v))) return; await moveStatus(o, v, "Batch status updated."); };
   const edit = openId === "new" ? { draft: true } : openId ? { row: tpoOrders.rows.find((o) => o.id === openId) } : null;
   const clear = () => setPreset(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -296,7 +291,7 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
         </div>)}
       {edit && (edit.draft || edit.row) && <OrderForm row={edit.row} onClose={() => { setOpenId(null); stageT.reload(); }} />}
       {importing && <ImportCsv onClose={() => setImporting(false)} />}
-      {reasonDialog}{dialog}
+      {dialog}
       {closing && <TpCloseOrder order={closing} onClose={() => setClosing(null)} onDone={() => tpoOrders.reload()} />}
       {fill && <TpValueGaps onClose={() => setFill(false)} openOrder={(id) => setOpenId(id)} />}
       {appr && (
@@ -313,23 +308,6 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
 }
 
 const DATE_FIELDS = ["order_date", "advance_received_date", "expected_dispatch_date", "dispatch_date", "delivered_date"];
-// Searchable chooser for packing material (the master can hold thousands of names)
-function MatPicker({ value, names, onPick, onAdd }) {
-  const [open, setOpen] = useState(false); const [q, setQ] = useState("");
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = words.length ? names.filter((n) => { const l = n.toLowerCase(); return words.every((w) => l.includes(w)); }) : names;
-  return (
-    <div style={{ position: "relative", minWidth: 220 }}>
-      <input className="form-inp" placeholder="Search material (e.g. carton krizon)…" value={open ? q : value || ""} onFocus={() => { setOpen(true); setQ(""); }} onChange={(e) => setQ(e.target.value)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
-      {open && (
-        <div style={{ position: "absolute", zIndex: 30, left: 0, right: 0, top: "100%", maxHeight: 260, overflowY: "auto", background: "var(--card, #fff)", border: "1px solid var(--line, #ccc)", borderRadius: 8, boxShadow: "0 6px 18px rgba(0,0,0,.15)" }}>
-          <div className="small-muted" style={{ padding: "4px 8px" }}>{hits.length} match{hits.length === 1 ? "" : "es"}{hits.length > 40 ? " — type more to narrow" : ""}</div>
-          {hits.slice(0, 40).map((n) => <div key={n} style={{ padding: "6px 8px", cursor: "pointer", fontWeight: n === value ? 700 : 400 }} onMouseDown={(e) => { e.preventDefault(); onPick(n); setOpen(false); }}>{n}</div>)}
-          <div style={{ padding: "6px 8px", cursor: "pointer", borderTop: "1px solid var(--line, #ddd)", color: "var(--accent, #0a7)" }} onMouseDown={(e) => { e.preventDefault(); setOpen(false); onAdd(); }}>Not in the Purchase list? Ask Purchase to add it…</div>
-        </div>)}
-    </div>);
-}
-
 function YesNo({ label, value, onChange }) {
   return (
     <Field label={label}><div className="nx-chips" style={{ margin: 0 }}>{["Yes", "No"].map((v) => <button type="button" key={v} className={value === v ? "on" : ""} style={{ "--c": v === "Yes" ? "#15803d" : "#b45309" }} onClick={() => onChange(value === v ? "" : v)}>{v}</button>)}</div></Field>
@@ -358,7 +336,7 @@ function OrderQuoteBox({ row, f, busy, onRequest }) {
 function OrderForm({ row, onClose }) {
   const d = useData();
   const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials, tpoDealingHands } = d;
-  const [ask, dialog] = useConfirm(); const [askReason, reasonDialog] = useReason(); const R = useReadiness();
+  const [ask, dialog] = useConfirm(); const R = useReadiness();
   const isNew = !row; const [closeDlg, setCloseDlg] = useState(false);
   const [step, setStep] = useState("order");
   const [f, setF] = useState(() => ({
@@ -420,7 +398,7 @@ function OrderForm({ row, onClose }) {
     const last = lastOrderFor(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack, alike: code ? (o) => productOf(ix, o.brand_name, o.pack_size)?.f.code === code : null });
     setF((x) => ({ ...x, retention_approval_number: x.retention_approval_number || prod?.approval_number || last?.retention_approval_number || suggestApproval(tpoOrders.rows, { product_id: prod?.id || null, brand_name: brand, pack_size: pack })?.number || "", equivalent_product_id: x.equivalent_product_id || prod?.equivalent_product_id || last?.equivalent_product_id || "" }));
     if (!last) { setCopied(null); return; }
-    setMats((cur) => (cur.every((m) => !String(m.item_type || "").trim() || m._copied) ? scaleLines(linesFromOrder(last, tpoPacking.rows).map((l, i) => ({ ...l, key: `c${i}${Date.now()}`, available_qty: "", remarks: "", _copied: true })), qty) : cur));
+    setMats((cur) => (cur.every((m) => !String(m.item_type || "").trim() || m._copied) ? scaleLines(linesFromOrder(last, R?.packing || tpoPacking.rows).map((l, i) => ({ ...l, key: `c${i}${Date.now()}`, available_qty: "", remarks: "", _copied: true })), qty) : cur));
     setCopied({ date: last.actual_order_date || last.order_date, party: last.company_name });
   };
   const apSuggest = useMemo(() => (f.retention_approval_number.trim() || !String(f.brand_name || "").trim() ? null
@@ -489,11 +467,34 @@ function OrderForm({ row, onClose }) {
     <div>Order value = quantity × price.</div>
   </span>;
   const setMat = (key, k, v) => setMats((m) => m.map((x) => ((x.id || x.key) === key ? { ...x, [k]: v, _copied: false, ...(k === "required_qty" ? { auto: false } : {}) } : x)));
-  const addMat = (kind) => setMats((m) => [...m, { key: Math.random().toString(36).slice(2), item_type: "", kind, by_party: false, required_qty: "", available_qty: "", remarks: "" }]);
-  const matNames = (kind) => [...new Set(tpoPackingMaterials.rows.filter((m) => m.is_active && m.purchase_key && (m.print_kind ? m.print_kind.toLowerCase() : kindOf(m.material_name)) === kind).map((m) => m.material_name))];
   const requests = useTable("tpo_pm_requests", { order: "created_at", ascending: false });
   const askedNames = new Set(requests.rows.filter((r) => r.status === "open").map((r) => r.name.toLowerCase()));
-  const matOf = (name) => tpoPackingMaterials.rows.find((x) => x.material_name === name && x.purchase_key);
+  // items reserved for this order but missing from its list are shown as lines too (once), so nothing that is kept for the order is forgotten
+  const seen = useRef(new Set());
+  const byName = useMemo(() => purchaseByName(tpoPackingMaterials.rows), [tpoPackingMaterials.rows]);
+  const keyOfLine = (m) => (m.by_party ? null : byName.get(String(m.item_type || "").trim().toUpperCase())?.purchase_key || null);
+  useEffect(() => {
+    if (!row || !R?.ready) return;
+    const extra = R.packing.filter((p) => p.order_id === row.id && p._reserved && !seen.current.has(p.key)); if (!extra.length) return;
+    extra.forEach((p) => seen.current.add(p.key));
+    setMats((cur) => [...cur, ...extra.filter((p) => !cur.some((m) => String(m.item_type || "").trim().toUpperCase() === p.item_type.trim().toUpperCase())).map((p) => ({ ...p, required_qty: String(p.required_qty || "") }))]);
+  }, [R?.ready, R?.packing, row]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { mats.forEach((m) => { const k = keyOfLine(m); if (k) seen.current.add(k); }); }, [mats, byName]); // eslint-disable-line react-hooks/exhaustive-deps
+  // reservations of this order whose item was on the list in this window and is not any more: Save releases them
+  const dropped = () => { const keep = new Set(mats.map(keyOfLine).filter(Boolean)); return row ? (R?.reserves || []).filter((r) => r.order_id === row.id && seen.current.has(r.purchase_key) && !keep.has(r.purchase_key)) : []; };
+  // taking a reserved item off the list (or changing it) only asks first; nothing is blocked
+  const takeOff = async (m, toName, go) => {
+    const k = keyOfLine(m), r = k && row ? (R?.reserves || []).find((x) => x.order_id === row.id && x.purchase_key === k) : null;
+    const still = toName && byName.get(toName.trim().toUpperCase())?.purchase_key === k, twin = mats.some((x) => (x.id || x.key) !== (m.id || m.key) && keyOfLine(x) === k);
+    if (r && !still && !twin && !(await ask({ title: "This item is reserved for this order", body: `${m.item_type}: ${Number(r.qty).toLocaleString("en-IN")} reserved.\n\nIf you go on and press Save, the reservation is released too and other orders can use this stock.`, okText: "Yes, go on" }))) return;
+    go();
+  };
+  // Ready / Short for the lines as they are on screen now, sharing the stock with every other open order
+  const live = useMemo(() => {
+    if (!R?.ready || (row && !isPlanning(row))) return null;
+    const oid = row?.id || "__new", me = { ...(row || {}), id: oid, brand_name: f.brand_name, pack_size: f.pack_size, order_qty: f.order_qty, order_date: f.order_date, actual_order_date: row?.actual_order_date || f.order_date, created_at: row?.created_at || "9999" };
+    return computeReadiness([...R.openOrders.filter((o) => o.id !== oid), me], { ...R.ctx, packing: [...R.packing.filter((p) => p.order_id !== oid), ...mats.map((m) => ({ ...m, order_id: oid }))] }).get(oid);
+  }, [R?.ready, R?.ctx, R?.packing, R?.openOrders, row, mats, f.brand_name, f.pack_size, f.order_qty, f.order_date]);
   const sendRequest = async (m, kind, name) => {
     const n = String(name || "").trim().replace(/\s+/g, " "); if (!n) return;
     const have = tpoPackingMaterials.rows.find((x) => x.purchase_key && x.is_active && x.material_name.toLowerCase() === n.toLowerCase());
@@ -563,11 +564,7 @@ function OrderForm({ row, onClose }) {
       if (miss.length && !(await ask({ title: "Did you forget something?  कुछ छूट गया क्या?", body: `${miss.map((x) => `${gapText(x)} / ${gapText(x, true)}`).join("  •  ")}. You can save now and fill it later, but the order will keep showing as incomplete.`, okText: "Save anyway / ऐसे ही सेव करें" }))) return; }
     if (!isNew) {
       const b = moveBlockers(row, { ...row, ...body }); if (b.length) { toast(blockText(b), "err"); return; }
-      const mr = R?.map.get(row.id);
-      if (body.batch_status === "Under Production" && row.batch_status !== "Under Production" && mr?.status === "short") {
-        const why = await askReason({ title: "Packing material is short", okText: "Start production anyway", body: shortBody(row, mr) });
-        if (!why) return; body.material_override_reason = `${todayISO()}: ${why}`;
-      }
+      if (body.batch_status === "Under Production" && row.batch_status !== "Under Production" && live?.status === "short" && !(await ask(shortWarn(row, live)))) return;
     }
     else { const b = moveBlockers({}, body); if (b.length) { toast(blockText(b), "err"); return; } }
     if (isNew) {
@@ -604,6 +601,7 @@ function OrderForm({ row, onClose }) {
       }
       if (made) toast(`${made + 1} orders saved (one for each product)`);
     }
+    const released = dropped();
     const keep = new Set(mats.filter((m) => m.id).map((m) => m.id));
     const gone = startIds.filter((x) => !keep.has(x) && saved.some((m) => m.id === x));
     if (gone.length) { const x = await run(supabase.from("tpo_packing").delete().in("id", gone).select("id")); if (!x.ok) { setBusy(false); return; }
@@ -611,11 +609,12 @@ function OrderForm({ row, onClose }) {
       if ((x.data || []).length < gone.length) { setBusy(false); tpoPacking.reload(); toast("The packing line could not be removed with your login. Please tell the owner.", "err"); return; } }
     for (const m of mats) {
       if (!String(m.item_type || "").trim()) continue;
-      const req = Math.round(nm(m.required_qty) || 0), pm = !m.by_party ? matOf(m.item_type) : null, av = pm ? Math.round(Math.max(0, Number(pm.stock_qty) || 0)) : Math.round(nm(m.available_qty) || 0);
-      const mb = { order_id: id, item_type: m.item_type.trim(), kind: m.kind, by_party: !!m.by_party, required_qty: req, available_qty: av, availability_status: availability(req, av), remarks: txt(m.remarks), expected_date: m.expected_date || null };
+      const req = Math.round(nm(m.required_qty) || 0), st = savedStock(m, byName);
+      const mb = { order_id: id, item_type: m.item_type.trim(), kind: m.kind, by_party: !!m.by_party, required_qty: req, available_qty: st.av, availability_status: st.status, remarks: txt(m.remarks), expected_date: m.expected_date || null };
       const w = m.id ? await run(supabase.from("tpo_packing").update(mb).eq("id", m.id)) : await run(supabase.from("tpo_packing").insert(mb));
       if (!w.ok) { setBusy(false); return; }
     }
+    if (released.length) { const x = await run(supabase.from("tpo_pm_reserve").delete().in("id", released.map((r) => r.id))); if (x.ok) await R.reloadReserves(); }
     setBusy(false); if (!(isNew && more.some((m) => String(m.brand_name || "").trim()))) { const w = isNew ? [] : moveWarnings(row, { ...row, ...body }); toast(moveMessage(isNew ? "Order saved" : "Saved.", null, w), w.length ? "warn" : undefined); } tpoOrders.reload(); tpoPacking.reload(); onClose();
     if (thenQuote) { try { sessionStorage.setItem("zq_prefill", JSON.stringify({ party_id: body.party_id, order_id: id })); } catch { /* ignore */ } window.location.hash = "quotes"; }
   };
@@ -628,31 +627,6 @@ function OrderForm({ row, onClose }) {
   const A = (label, k, rows = 2) => <Field label={label}><textarea className="form-inp" rows={rows} value={f[k]} onChange={set(k)} /></Field>;
   const types = splitTypes(f.order_type);
   const toggleType = (t) => setF((x) => ({ ...x, order_type: joinTypes(splitTypes(x.order_type).includes(t) ? splitTypes(x.order_type).filter((y) => y !== t) : [...splitTypes(x.order_type), t]) }));
-
-  const PackPart = ({ kind, title, hint }) => {
-    const names = matNames(kind), list = mats.filter((m) => m.kind === kind);
-    return (<>
-      <h4 className="tp-h">{title}</h4>
-      <div className="small-muted" style={{ marginBottom: 6 }}>{hint}</div>
-      {list.length === 0 && <div className="small-muted" style={{ marginBottom: 6 }}>None added yet.</div>}
-      {list.map((m) => { const pmx = !m.by_party ? matOf(m.item_type) : null, avail = pmx ? Math.max(0, Number(pmx.stock_qty) || 0) : m.available_qty, st = availability(m.required_qty, avail), key = m.id || m.key; return (
-        <div key={key} className="tp-mat tp-mat2">
-          {m._adding
-            ? <div style={{ display: "flex", gap: 6 }}><input className="form-inp" autoFocus placeholder="Name of the item Purchase should add" value={m._newName || ""} onChange={(e) => setMat(key, "_newName", e.target.value)} /><button className="btn-primary sm" onClick={() => sendRequest(m, kind, m._newName)}>Ask Purchase</button><button className="btn-ghost sm" onClick={() => setMat(key, "_adding", false)}>Cancel</button></div>
-            : <div style={{ display: "flex", gap: 6, alignItems: "center" }}>{(() => { const mm = tpoPackingMaterials.rows.find((x) => x.material_name === m.item_type); return mm?.photo_path ? <Thumb path={mm.photo_path} size={34} /> : null; })()}<MatPicker value={m.item_type} names={names} onPick={(n) => setMat(key, "item_type", n)} onAdd={() => setMat(key, "_adding", true)} /></div>}
-          <input className="form-inp" placeholder="Quantity required" inputMode="numeric" value={m.required_qty} onChange={(e) => setMat(key, "required_qty", e.target.value)} />
-          {pmx ? <div className="small-muted" title="Live stock from the Purchase app (Velite Healthcare + Pharmaceuticals)" style={{ minWidth: 80 }}>In stock <b>{avail}</b></div>
-            : <input className="form-inp" placeholder={m.by_party ? "Received from party" : "In stock (not in Purchase)"} inputMode="numeric" value={m.available_qty} onChange={(e) => setMat(key, "available_qty", e.target.value)} />}
-          {!pmx && !m.by_party && String(m.item_type || "").trim() && <span className="small-muted" style={{ color: "#b45309" }}>{askedNames.has(String(m.item_type).toLowerCase()) ? "asked Purchase" : "not in Purchase list"}</span>}
-          <Chip text={st} color={PACK_COLOR[st]} />
-          <input className="form-inp" type="date" title="Expected on (when the material is due to arrive)" style={{ maxWidth: 140 }} value={m.expected_date || ""} onChange={(e) => setMat(key, "expected_date", e.target.value)} />
-          <label className="small-muted" style={{ display: "flex", gap: 4, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={!!m.by_party} onChange={(e) => setMat(key, "by_party", e.target.checked)} />Supplied by the party</label>
-          <button className="icon-btn" onClick={() => setMats((x) => x.filter((y) => (y.id || y.key) !== key))} title="Remove">✕</button>
-          {(() => { const note = lineNote(m, f.order_qty); return note ? <div className="rg-note amber" style={{ gridColumn: "1 / -1", margin: 0, padding: "2px 8px" }}>⚠ {note}</div> : null; })()}
-        </div>); })}
-      <button className="btn-ghost sm" onClick={() => addMat(kind)}>＋ Add another</button>{kind === "unprinted" && <button className="btn-ghost sm" style={{ marginLeft: 6 }} onClick={fillFromFormula}>Fill packing lines from the formula</button>}
-    </>);
-  };
 
   const states = stepStates(f, mats.filter((m) => String(m.item_type || "").trim()).length);
   const idx = ORDER_STEPS.findIndex(([k]) => k === step), cur = states[step];
@@ -719,12 +693,13 @@ function OrderForm({ row, onClose }) {
       </div>
       </div>
       <div className="ord-step" style={{ display: step === "packing" ? "block" : "none" }}>
-      {!isNew && isOpen(row) && <><h4 className="tp-h">Material readiness</h4><TpMaterialBlock orderId={row.id} /></>}
+      <h4 className="tp-h">Packing material</h4>
+      <StockHead result={live} />
       {copied && <div className="rg-note grey" style={{ marginBottom: 8 }}>Packing material, approval number and Eq. product were copied from the last order of this product ({copied.party}{copied.date ? `, ${fmtDate(copied.date)}` : ""}). Quantities follow this order's quantity. Change anything that is different.</div>}
-      {PackPart({ kind: "unprinted", title: "Unprinted packing material", hint: "Bottle, jar, cap, pump, dropper… A product can need more than one." })}
-      {PackPart({ kind: "printed", title: "Printed packing material", hint: "Carton, label, tube, insert, hologram… A product can need more than one." })}
+      <PackingList orderId={row?.id || null} orderQty={qtyOf(f.order_qty)} mats={mats} setMat={setMat} setMats={setMats} materials={tpoPackingMaterials.rows} result={live} reserves={R?.reserves} reloadReserves={R?.reloadReserves || (() => {})} askedNames={askedNames} onAsk={sendRequest} onSuggest={fillFromFormula} onRemove={takeOff} />
       <h4 className="tp-h">Packing notes</h4>
       <Field label="Notes on the packing material for this order" hint="For example: use old-old and new-new, new packing material only, tube dispatch 13.12, label to dispatch Tuesday."><textarea className="form-inp" rows={2} value={f.packing_notes} onChange={set("packing_notes")} /></Field>
+      <RawNeeded result={live} />
       </div>
       <div className="ord-step" style={{ display: step === "approval" ? "block" : "none" }}>
       <h4 className="tp-h">Approval and product</h4>
@@ -785,7 +760,7 @@ function OrderForm({ row, onClose }) {
       {!isNew && <><h4 className="tp-h">Stages and due dates</h4><TpStages orderId={row.id} expectedDispatch={f.expected_dispatch_date} hands={hands} /></>}
       {!isNew && <><h4 className="tp-h">History of changes</h4><TpOrderLog orderId={row.id} lookup={Object.fromEntries(tpoEqProducts.rows.map((e) => [e.id, e.product_name]))} /></>}
       {stepNav}
-      {dialog}{reasonDialog}
+      {dialog}
     </Modal>
   );
 }
