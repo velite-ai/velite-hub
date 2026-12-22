@@ -363,6 +363,7 @@ function OrderForm({ row, onClose }) {
   }));
   const saved = useMemo(() => (row ? tpoPacking.rows.filter((p) => p.order_id === row.id) : []), [tpoPacking.rows, row]);
   const [mats, setMats] = useState(() => saved.map((m) => ({ ...m, kind: kindOf(m.item_type, m.kind), by_party: !!m.by_party })));
+  const [startIds] = useState(() => saved.map((m) => m.id)); // the lines on screen when the order was opened: only these can be removed by Save, never a line someone else added meanwhile
   const [busy, setBusy] = useState(false);
   const [more, setMore] = useState([]); // more products on the same order form (new orders only): one order is saved for each
   const [copied, setCopied] = useState(null); const [otherPack, setOtherPack] = useState(false); const [linkIt, setLinkIt] = useState(true); const [addHand, setAddHand] = useState(null);
@@ -563,8 +564,10 @@ function OrderForm({ row, onClose }) {
       if (made) toast(`${made + 1} orders saved (one for each product)`);
     }
     const keep = new Set(mats.filter((m) => m.id).map((m) => m.id));
-    const gone = saved.filter((m) => !keep.has(m.id)).map((m) => m.id);
-    if (gone.length) { const x = await run(supabase.from("tpo_packing").delete().in("id", gone)); if (!x.ok) { setBusy(false); return; } }
+    const gone = startIds.filter((x) => !keep.has(x) && saved.some((m) => m.id === x));
+    if (gone.length) { const x = await run(supabase.from("tpo_packing").delete().in("id", gone).select("id")); if (!x.ok) { setBusy(false); return; }
+      // the database skips a line this login may not delete without giving an error, so count what was really removed
+      if ((x.data || []).length < gone.length) { setBusy(false); tpoPacking.reload(); toast("The packing line could not be removed with your login. Please tell the owner.", "err"); return; } }
     for (const m of mats) {
       if (!String(m.item_type || "").trim()) continue;
       const req = Math.round(nm(m.required_qty) || 0), pm = !m.by_party ? matOf(m.item_type) : null, av = pm ? Math.round(Math.max(0, Number(pm.stock_qty) || 0)) : Math.round(nm(m.available_qty) || 0);
