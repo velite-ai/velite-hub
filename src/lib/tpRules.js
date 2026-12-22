@@ -61,7 +61,7 @@ export const FIELD_LABELS = {
   party_id: "Linked party", product_id: "Linked product", ppc_id: "Agreed rate row", default_rate_per_unit_ex_gst: "Agreed rate", default_primary_pack: "Primary pack", default_shipper_with_box: "Shipper",
   tm_registered: "Trademark registered", tm_affidavit_received: "Trademark affidavit", tm_party_informed: "Party informed (trademark)", tm_reason: "Trademark reason", tm_status: "Trademark status", tm_app_no: "Trademark app no.",
 };
-export const fieldLabel = (k) => FIELD_LABELS[k] || (k.startsWith("reserve_") ? `Reserved: ${k.slice(8)}` : k.startsWith("stage_") ? `Stage: ${STAGE_LABEL[k.slice(6)] || k.slice(6)}` : k.replace(/_/g, " "));
+export const fieldLabel = (k) => FIELD_LABELS[k] || (k.startsWith("reserve_") ? `Reserved: ${k.slice(8)}` : k.startsWith("packline_") ? `Packing line: ${k.slice(9)}` : k.startsWith("stage_") ? `Stage: ${STAGE_LABEL[k.slice(6)] || k.slice(6)}` : k.replace(/_/g, " "));
 // fields that are only links or copies; hidden from the log unless "show all" is ticked
 export const QUIET_FIELDS = new Set(["party_id", "product_id", "ppc_id", "default_rate_per_unit_ex_gst", "default_primary_pack", "default_shipper_with_box", "tm_source_id", "actual_order_date", "qty", "packing_overall_status"]);
 
