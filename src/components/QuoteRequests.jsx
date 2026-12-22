@@ -3,7 +3,7 @@ import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { Modal, Empty, Field, SearchBox, useConfirm } from "./ui";
 import { STATUS, isPrinted, lineCost, quoteBuild, packKey, rateOutliers, buildSnapshot, earlierPrices, termsFor, inr, money, dmy, companyFor } from "../lib/quoteRules";
-import { CompanyField, WrongCompany } from "./QuoteCompany";
+import { CompanyField, QuoteCompanyBar } from "./QuoteCompany";
 import { RepeatCard, RepeatKept } from "./QuoteRepeat";
 import { ProductPick, useProductMaster } from "./ProductPick";
 import { oneApproval } from "../lib/productPick";
@@ -139,7 +139,7 @@ function Detail({ d, r, lines, onClose }) {
     {dialog}
     <div className="small-muted" style={{ marginBottom: 8 }}>{STATUS[r.status]?.[0]} · asked by {r.created_by_name} on {dmy(r.created_at)} · {company?.name || "No company chosen"}{r.approved_by ? ` · approved by ${r.approved_by}` : ""}{d.isApprover && r.status === "requested" && <> · <button type="button" className="btn-ghost sm" onClick={d.refreshBom}>↻ Refresh BOM data</button></>}</div>
     <div style={{ fontSize: 14, marginBottom: 8 }}>{[r.contact_person, r.company_line, r.city, r.state, r.country].filter(Boolean).join(" · ")}{r.email ? ` · ${r.email}` : ""}{r.phone ? ` · ${r.phone}` : ""}</div>
-    <WrongCompany d={d} r={r} lines={lines} />
+    {(r.company_id || r.status === "requested") && <QuoteCompanyBar d={d} r={r} lines={lines} />}
     {repeatApprove && <><RepeatCard d={d} r={r} lines={lines} busy={busy} setBusy={setBusy} valid={valid} /><label style={{ fontSize: 13 }}>Valid for <input className="inp" autoComplete="off" style={{ width: 60 }} type="number" min="1" value={valid} onChange={(e) => setValid(e.target.value)} /> days</label></>}
     {!repeatApprove && lines.map((l) => <LineCard key={l.id} d={d} r={r} l={l} pricing={pricing} price={prices[l.id]} draft={draft[l.id] || {}} setDraft={(v) => setDraft((x) => ({ ...x, [l.id]: { ...x[l.id], ...v } }))} printed={printed} />)}
     {d.isApprover && r.kind === "repeat" && r.status !== "requested" && <RepeatKept d={d} r={r} />}
@@ -326,7 +326,7 @@ function LineCard({ d, r, l, pricing, price, draft, setDraft, printed }) {
 export function NewQuote({ d, onDone, edit }) {
   const empty = () => ({ product_name: "", approval_no: "", formula_code: "", description: "", pack_size: "", qty: "", packaging: [] });
   const er = edit?.r;
-  const [f, setF] = useState(er ? { company_id: er.company_id || "", customer_name: er.customer_name || "", contact_person: er.contact_person || "", company_line: er.company_line || "", city: er.city || "", state: er.state || "", country: er.country || "", email: er.email || "", phone: er.phone || "", party_id: er.party_id || "", contact_id: er.contact_id || "", include_printed: !!er.include_printed, remarks: er.remarks || "", note_id: er.note_id || "" } : { company_id: d.companies.rows.find((c) => c.is_active)?.id || "", customer_name: "", contact_person: "", company_line: "", city: "", state: "", country: "India", email: "", phone: "", party_id: "", contact_id: "", include_printed: false, remarks: "", note_id: d.terms.rows.find((t) => t.kind === "note" && t.default_on)?.id || "" });
+  const [f, setF] = useState(er ? { company_id: er.company_id || "", company_manual: !!er.company_manual, customer_name: er.customer_name || "", contact_person: er.contact_person || "", company_line: er.company_line || "", city: er.city || "", state: er.state || "", country: er.country || "", email: er.email || "", phone: er.phone || "", party_id: er.party_id || "", contact_id: er.contact_id || "", include_printed: !!er.include_printed, remarks: er.remarks || "", note_id: er.note_id || "" } : { company_id: d.companies.rows.find((c) => c.is_active)?.id || "", company_manual: false, customer_name: "", contact_person: "", company_line: "", city: "", state: "", country: "India", email: "", phone: "", party_id: "", contact_id: "", include_printed: false, remarks: "", note_id: d.terms.rows.find((t) => t.kind === "note" && t.default_on)?.id || "" });
   const [lines, setLines] = useState(edit ? edit.lines.map((l) => ({ product_name: l.product_name || "", approval_no: l.approval_no || "", formula_code: l.formula_code || "", description: l.description || "", pack_size: l.pack_size || "", qty: l.qty ?? "", packaging: l.packaging || [] })) : [empty()]); const [picked, setPicked] = useState(null); const [busy, setBusy] = useState(false);
   const terms = d.terms.rows.filter((t) => t.kind === "term" && t.is_active).sort((a, b) => a.sort - b.sort);
   const [sel, setSel] = useState(() => edit ? terms.filter((t) => (er.terms || []).includes(t.body)).map((t) => t.id) : terms.filter((t) => t.default_on).map((t) => t.id));
@@ -345,7 +345,7 @@ export function NewQuote({ d, onDone, edit }) {
     const bad = lines.findIndex((l) => !l.product_name.trim() || !Number(l.qty)); if (bad >= 0) return toast(`Line ${bad + 1}: product and quantity are needed.`, "err");
     setBusy(true);
     const note = d.terms.rows.find((t) => t.id === f.note_id);
-    const body = { company_id: companyFor(lines.map((l) => l.approval_no), d.companies.rows).company?.id || f.company_id || null, party_id: f.party_id || null, contact_id: f.contact_id || null, customer_name: f.customer_name.trim(), contact_person: f.contact_person || null, company_line: f.company_line || null, city: f.city || null, state: f.state || null, country: f.country || null, email: f.email || null, phone: f.phone || null,
+    const body = { company_id: (!f.company_manual && companyFor(lines.map((l) => l.approval_no), d.companies.rows).company?.id) || f.company_id || null, company_manual: !!f.company_manual, party_id: f.party_id || null, contact_id: f.contact_id || null, customer_name: f.customer_name.trim(), contact_person: f.contact_person || null, company_line: f.company_line || null, city: f.city || null, state: f.state || null, country: f.country || null, email: f.email || null, phone: f.phone || null,
       include_printed: f.include_printed, note_id: f.note_id || null, note_text: note?.body || null, terms: termsFor(terms, f.include_printed, sel), remarks: f.remarks || null };
     if (edit) {
       const res = await supabase.rpc("zq_edit_request", { p_request: er.id, p_head: body, p_lines: lines.map((l) => ({ approval_no: l.approval_no, formula_code: l.formula_code, product_name: l.product_name.trim(), description: l.description, pack_size: l.pack_size, qty: Number(l.qty), packaging: l.packaging })) });
@@ -361,7 +361,7 @@ export function NewQuote({ d, onDone, edit }) {
   return <div style={{ maxWidth: 920 }}>
     <p className="small-muted">Fill in who the quote is for and what is needed. The price is set by the approver; you will not see the BOM cost.</p>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,220px),1fr))", gap: 10 }}>
-      <CompanyField companies={d.companies.rows} approvals={lines.map((l) => l.approval_no)} value={f.company_id} onChange={(id) => set("company_id", id)} />
+      <CompanyField companies={d.companies.rows} approvals={lines.map((l) => l.approval_no)} value={f.company_id} manual={f.company_manual} onChange={(id, m) => setF((x) => ({ ...x, company_id: id, company_manual: m }))} />
       <Field label="Find the customer (from Zoho history)"><ContactPicker contacts={d.contacts} onPick={pickContact} /></Field>
       <Field label="Customer / company *"><input className="inp" autoComplete="off" value={f.customer_name} onChange={(e) => set("customer_name", e.target.value)} /></Field>
       <Field label="Contact person (“To,”)"><input className="inp" autoComplete="off" value={f.contact_person} onChange={(e) => set("contact_person", e.target.value)} /></Field>
@@ -430,12 +430,12 @@ function LineForm({ d, l, n, set, remove, printed }) {
 // ---------- settings: company details and terms ----------
 export function QuoteSettings({ d }) {
   const [edit, setEdit] = useState(null);
-  const saveCo = async () => { const b = { name: edit.name.trim(), address: edit.address || null, gstin: edit.gstin || null, is_active: edit.is_active !== false }; if (!b.name) return toast("Company name is needed", "err");
+  const saveCo = async () => { const b = { name: edit.name.trim(), address: edit.address || null, gstin: edit.gstin || null, phone: edit.phone || null, email: edit.email || null, dl_no: edit.dl_no || null, bank_text: edit.bank_text || null, upi: edit.upi || null, is_active: edit.is_active !== false }; if (!b.name) return toast("Company name is needed", "err");
     const q = edit.id ? supabase.from("zq_companies").update(b).eq("id", edit.id) : supabase.from("zq_companies").insert({ ...b, sort: d.companies.rows.length + 1 }); const { error } = await q; if (error) return toast(error.message, "err"); toast("Saved"); setEdit(null); d.companies.reload(); };
   const toggleTerm = async (t, field) => { const { error } = await supabase.from("zq_terms").update({ [field]: !t[field] }).eq("id", t.id); if (error) toast(error.message, "err"); else d.terms.reload(); };
   return <div style={{ maxWidth: 820 }}>
     <h4>Companies that issue quotes</h4>
-    <table className="tbl"><thead><tr><th>Name</th><th>Address</th><th>GSTIN</th><th /></tr></thead><tbody>{d.companies.rows.map((c) => <tr key={c.id}><td>{c.name}{!c.is_active && <small className="small-muted"> (off)</small>}</td><td>{c.address}</td><td>{c.gstin}</td><td>{d.isOwner && <button className="btn-ghost sm" onClick={() => setEdit(c)}>Edit</button>}</td></tr>)}</tbody></table>
+    <table className="tbl"><thead><tr><th>Name</th><th>Address</th><th>GSTIN</th><th /></tr></thead><tbody>{d.companies.rows.map((c) => <tr key={c.id}><td>{c.name}{!c.is_active && <small className="small-muted"> (off)</small>}</td><td>{c.address}</td><td>{c.gstin}{!c.bank_text && <small style={{ display: "block", color: "#b45309" }}>⚠ No bank details yet</small>}</td><td>{d.isOwner && <button className="btn-ghost sm" onClick={() => setEdit(c)}>Edit</button>}</td></tr>)}</tbody></table>
     {d.isOwner && <p><button className="btn-primary sm" onClick={() => setEdit({ name: "", address: "", gstin: "" })}>＋ Add a company (e.g. Velite Pharmaceuticals)</button></p>}
     <h4 style={{ marginTop: 18 }}>Terms &amp; Conditions and notes</h4>
     <div className="small-muted">Tick which terms are on by default for new quotes. People preparing a quote can still change them for that quote.</div>
@@ -445,6 +445,11 @@ export function QuoteSettings({ d }) {
       <Field label="Company name"><input className="inp" autoComplete="off" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
       <Field label="Address (as printed on the quote)"><textarea className="inp" rows="3" value={edit.address || ""} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>
       <Field label="GSTIN"><input className="inp" autoComplete="off" value={edit.gstin || ""} onChange={(e) => setEdit({ ...edit, gstin: e.target.value })} /></Field>
+      <Field label="Phone"><input className="inp" autoComplete="off" value={edit.phone || ""} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} /></Field>
+      <Field label="Email"><input className="inp" autoComplete="off" value={edit.email || ""} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Field>
+      <Field label="D.L. No."><input className="inp" autoComplete="off" value={edit.dl_no || ""} onChange={(e) => setEdit({ ...edit, dl_no: e.target.value })} /></Field>
+      <Field label="Bank details (printed on the proforma invoice)" hint="Bank, branch, account number and IFSC in one line."><textarea className="inp" rows="2" value={edit.bank_text || ""} onChange={(e) => setEdit({ ...edit, bank_text: e.target.value })} /></Field>
+      <Field label="UPI"><input className="inp" autoComplete="off" value={edit.upi || ""} onChange={(e) => setEdit({ ...edit, upi: e.target.value })} /></Field>
       {edit.id && <label><input type="checkbox" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} /> In use</label>}
     </Modal>}
   </div>;

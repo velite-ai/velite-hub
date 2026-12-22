@@ -60,6 +60,10 @@ function Users() {
     const r = await run(supabase.rpc("hub_admin_set_quotes", { p_user: p.id, p_on: !p.quotes_access }), "Quotes access updated");
     if (r.ok) profiles.reload();
   };
+  const setGst = async (p) => {
+    const r = await run(supabase.rpc("hub_admin_set_gst", { p_user: p.id, p_on: !p.gst_access }), "GST rates access updated");
+    if (r.ok) profiles.reload();
+  };
   const setQuotesAdmin = async (p) => {
     const r = await run(supabase.rpc("hub_admin_set_quotes_admin", { p_user: p.id, p_on: !p.quotes_admin }), "Quote approver updated");
     if (r.ok) profiles.reload();
@@ -178,7 +182,7 @@ function Users() {
                   <td>{top ? all : cb(!!p.reg_access, () => setReg(p), "", "Formulas are confidential. Only owners can approve an MSDS.")}</td>
                   <td>{top ? all : cb(!!p.ipr_access, () => setIpr(p), "", "Can add and change trademark records; only owners restore deleted ones.")}</td>
                   <td>{owner ? all : cb(!!p.export_access, () => setExport(p), "", "Export shows buyers, prices and export papers.")}</td>
-                  <td>{owner ? all : <>{cb(!!p.quotes_access, () => setQuotes(p), "", "Can start quote requests and share approved quotes. Cannot see BOM costs or set prices.")}{cb(!!p.quotes_admin, () => setQuotesAdmin(p), "Approve", "Can see BOM costs and earlier prices, set the final price and approve quotes. Owners can always.")}</>}</td>
+                  <td>{owner ? all : <>{cb(!!p.quotes_access, () => setQuotes(p), "", "Can start quote requests and share approved quotes. Cannot see BOM costs or set prices.")}{cb(!!p.quotes_admin, () => setQuotesAdmin(p), "Approve", "Can see BOM costs and earlier prices, set the final price and approve quotes. Owners can always.")}{cb(!!p.gst_access, () => setGst(p), "GST", "For the Accounts team: may confirm the HSN and GST rate of products (Quotes > HSN & GST rates).")}</>}</td>
                   <td>{owner ? all : <>
                     {cb(!!p.npd_access, () => setNpd(p, !p.npd_access, false), "View", "May look at NPD projects and formulas (not third-party projects unless named on them).")}
                     {cb(!!p.npd_edit, () => setNpd(p, true, !p.npd_edit), "Edit", "May change NPD projects, formulas and trials.")}
