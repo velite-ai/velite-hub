@@ -174,9 +174,14 @@ const TABS = [
 ];
 
 function useHashTab(allowed) {
-  const read = () => { const h = window.location.hash.replace("#", "").split("/")[0]; return allowed.includes(h) ? h : "myday"; };
+  // The list of allowed apps is kept in a ref and the listener is added once. Re-adding it on every render lost the browser's Back button:
+  // another listener redrew the page first, and this one was taken off before its turn came.
+  const ok = useRef(allowed); ok.current = allowed;
+  const read = () => { const h = window.location.hash.replace("#", "").split("/")[0]; return ok.current.includes(h) ? h : "myday"; };
   const [tab, setTab] = useState(read);
-  useEffect(() => { const f = () => setTab(read()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); });
+  useEffect(() => { const f = () => setTab(read()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
+  // an app that was not allowed yet when the page opened (access still loading) is opened once it is
+  const key = allowed.join(); useEffect(() => { setTab(read()); }, [key]); // eslint-disable-line
   const go = (k, sub) => { window.location.hash = typeof sub === "string" ? `${k}/${sub}` : k; setTab(k); window.scrollTo(0, 0); };
   return [tab, go];
 }
