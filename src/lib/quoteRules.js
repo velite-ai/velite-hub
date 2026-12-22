@@ -101,3 +101,12 @@ export function buildSnapshot({ qb, lc, misc, sell, formula, printed, pmMarkup, 
     total: r4(qb.total), cost_before_margin: r4(qb.costBefore), bom_sell_price: sell?.price > 0 ? num(sell.price) : null,
   };
 }
+
+// The company follows the approval number: VP... = Velite Pharmaceuticals, RVH-... = Velite Healthcare. Anything else says nothing.
+export const approvalFirm = (no) => { const t = String(no || "").trim(); return /^VP\s*-?\s*\d/i.test(t) ? "VP" : /^R?VH\s*-?\s*\d/i.test(t) ? "VH" : null; };
+// -> { company, mixed, no }: the one company these products belong to, or mixed when they belong to both
+export function companyFor(approvals, companies) {
+  const known = (approvals || []).filter(approvalFirm), codes = [...new Set(known.map(approvalFirm))];
+  if (codes.length !== 1) return { company: null, mixed: codes.length > 1, no: null };
+  return { company: (companies || []).find((c) => c.is_active && c.short_code === codes[0]) || null, mixed: false, no: String(known[0]).trim() };
+}
