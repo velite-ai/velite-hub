@@ -1,35 +1,39 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { Modal } from "../components/ui";
 import { isOpen, qtyOf } from "../lib/tpOrders";
-import { bomPriceFor, valueOf } from "../lib/tpRules";
+import { linkedPriceFor, valueOf } from "../lib/tpRules";
+import { bomPricesFor } from "../lib/tpBomPrice";
 import { fmtDate } from "../lib/dates";
 
-// Orders with no order value: where a price can be filled in from (BOM selling price first, then the agreed rate) and what is still missing. Nothing is written until Apply is pressed.
+// Orders with no order value: where a price can be filled in from (BOM sell price when name, approval number and pack all match, then the agreed rate, then the price of the linked BOM formula) and what is still missing. Nothing is written until Apply is pressed.
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const csvCell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 export default function TpValueGaps({ onClose, openOrder }) {
   const { tpoOrders, tpoCommercials } = useData();
   const maps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
-  const aps = useTable("bom_approvals", { order: "approval_no", ascending: true });
+  const forms = useTable("bom_formulas", { order: "code", ascending: true });
   const prices = useTable("bom_formula_prices", { order: "code", ascending: true });
   const [scope, setScope] = useState("open"); const [picked, setPicked] = useState(null); const [busy, setBusy] = useState(false);
-  const loading = maps.loading || aps.loading || prices.loading;
+  const [exact, setExact] = useState(null); // order id → BOM answer
+  const gaps = useMemo(() => tpoOrders.rows.filter((o) => !o.deleted_at && !(Number(o.order_value) > 0) && (scope === "all" || isOpen(o))), [tpoOrders.rows, scope]);
+  useEffect(() => { let live = true; setExact(null); bomPricesFor(gaps).then((a) => { if (live) setExact(new Map(gaps.map((o, i) => [o.id, a[i]]))); }); return () => { live = false; }; }, [gaps]);
+  const loading = !exact || maps.loading || forms.loading || prices.loading;
   const rows = useMemo(() => {
     if (loading) return [];
-    return tpoOrders.rows.filter((o) => !o.deleted_at && !(Number(o.order_value) > 0) && (scope === "all" || isOpen(o))).map((o) => {
+    return gaps.map((o) => {
       const qty = qtyOf(o.order_qty) || Number(o.qty) || 0;
-      const bom = bomPriceFor({ brand: o.brand_name, pack: o.pack_size, approval: o.retention_approval_number }, maps.rows, aps.rows, prices.rows);
+      const hit = exact.get(o.id), bom = hit?.price ? hit : null, linked = bom ? null : linkedPriceFor({ brand: o.brand_name, pack: o.pack_size }, maps.rows, forms.rows, prices.rows);
       const c = o.party_id && o.product_id ? tpoCommercials.rows.find((x) => x.is_active && x.party_id === o.party_id && x.product_id === o.product_id && Number(x.rate_per_unit_ex_gst) > 0) : null;
       const agreed = c ? Number(c.rate_per_unit_ex_gst) : null;
-      const price = bom ? Number(bom.price) : agreed; const source = bom ? "BOM selling price" : agreed ? "Agreed rate" : "";
+      const price = bom ? bom.price : agreed || (linked ? Number(linked.price) : null); const source = bom ? "BOM sell price" : agreed ? "Agreed rate" : linked ? `Linked formula: ${linked.name}` : "";
       const state = !qty ? "noqty" : !price ? "noprice" : "ready";
       return { o, qty, bom, agreed, price, source, state, value: price && qty ? valueOf(qty, price) : null };
     }).sort((a, b) => (a.state === "ready" ? 0 : 1) - (b.state === "ready" ? 0 : 1) || String(a.o.company_name).localeCompare(String(b.o.company_name)));
-  }, [loading, tpoOrders.rows, tpoCommercials.rows, maps.rows, aps.rows, prices.rows, scope]);
-  // by default tick the rows that can use a BOM price; agreed-rate rows are left for you to tick
+  }, [loading, gaps, exact, tpoCommercials.rows, maps.rows, forms.rows, prices.rows, scope]);
+  // by default tick the rows that can use a BOM price; the others are left for you to tick
   const sel = picked || new Set(rows.filter((r) => r.state === "ready" && r.bom).map((r) => r.o.id));
   const toggle = (id) => setPicked((cur) => { const n = new Set(cur || sel); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const n = { ready: rows.filter((r) => r.state === "ready").length, bom: rows.filter((r) => r.state === "ready" && r.bom).length, noqty: rows.filter((r) => r.state === "noqty").length, noprice: rows.filter((r) => r.state === "noprice").length };

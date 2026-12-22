@@ -1,7 +1,7 @@
 // Third-party orders, phase 1 rules (Dec 2026): what an order needs before it moves on or closes, the BOM price lookup and the change-log wording.
-// The database enforces the same two rules in supabase/tpo_phase1_v1.sql (tpo_orders_guard); keep the two in step.
-import { keyOf } from "./bomNeed";
-import { qtyOf, ageDays, isOpen, isPlanning, MISSING } from "./tpOrders";
+// The database enforces the closing rule too (tpo_orders_guard in supabase/tpo_bom_price_v1.sql); keep the two in step.
+import { keyOf } from "./bomNeed.js";
+import { qtyOf, ageDays, isOpen, isPlanning, MISSING } from "./tpOrders.js";
 
 const blank = (v) => v == null || String(v).trim() === "";
 // a price is there when order_price holds a non-zero digit, or the order value is above zero (older orders hold a value but no price)
@@ -11,20 +11,23 @@ export const hasQty = (o) => Number(o.qty) > 0 || qtyOf(o.order_qty) > 0;
 // batch statuses that come after "Under Designing" (and the closed state)
 export const PAST_DESIGNING = ["Under Printing", "Can be processed", "Under Production", "Production Done", "Order Closed"];
 
-// What is missing for the move from `prev` to `next` (rows of tpo_orders). Only a CHANGE of status is checked, so old orders can still be edited. [] = fine.
+// What stops the move from `prev` to `next` (rows of tpo_orders): only closing an order without its dispatch details. Only a CHANGE of status is checked. [] = fine.
 export function moveBlockers(prev, next) {
-  const out = [];
-  const to = next.batch_status, was = prev?.batch_status;
-  if (PAST_DESIGNING.includes(to) && was !== to) {
-    const m = [!hasQty(next) && "quantity", !hasPrice(next) && "price"].filter(Boolean);
-    if (m.length) out.push({ title: "Cannot move on from Under Designing yet", fill: m });
-  }
-  const closing = (to === "Order Closed" && was !== "Order Closed") || (next.order_status === "Closed" && prev?.order_status !== "Closed");
-  if (closing) {
-    const m = [blank(next.dispatch_date) && "dispatch date", blank(next.invoice_no) && "invoice number", !(Number(next.dispatched_qty) > 0) && "dispatched quantity"].filter(Boolean);
-    if (m.length) out.push({ title: "Cannot close this order yet", fill: m });
-  }
-  return out;
+  const closing = (next.batch_status === "Order Closed" && prev?.batch_status !== "Order Closed") || (next.order_status === "Closed" && prev?.order_status !== "Closed");
+  if (!closing) return [];
+  const m = [blank(next.dispatch_date) && "dispatch date", blank(next.invoice_no) && "invoice number", !(Number(next.dispatched_qty) > 0) && "dispatched quantity"].filter(Boolean);
+  return m.length ? [{ title: "Cannot close this order yet", fill: m }] : [];
+}
+// What is still empty after moving past Under Designing: a warning only, the status changes anyway.
+export function moveWarnings(prev, next) {
+  if (!PAST_DESIGNING.includes(next.batch_status) || prev?.batch_status === next.batch_status) return [];
+  return [!hasQty(next) && "quantity", !hasPrice(next) && "price"].filter(Boolean);
+}
+// The price and value to save when an order has neither (never over something already entered). `price` = the BOM sell price. null = nothing to fill.
+export const priceFill = (o, price) => (!(Number(price) > 0) || hasPrice(o) ? null : { order_price: String(Number(price)), order_value: valueOf(hasQty(o) ? (qtyOf(o.order_qty) || o.qty) : 0, price) ?? 0 });
+// The message after a status change: what was filled from the BOM and what is still missing.
+export function moveMessage(done, fill, missing) {
+  return [done, fill && `Price ₹${fill.order_price} filled from the BOM, please check it.`, missing.length && `Still missing: ${missing.join(", ")}.`].filter(Boolean).join(" ");
 }
 export const blockText = (blockers) => blockers.map((b) => `${b.title}. Fill in: ${b.fill.join(", ")}.`).join(" ");
 
@@ -37,16 +40,13 @@ export const issuesOf = (o, today) => Object.entries(ISSUES).filter(([, [, fn]])
 export const attentionRows = (orders, today) => orders.filter(isPlanning).map((o) => ({ o, issues: issuesOf(o, today) })).filter((x) => x.issues.length)
   .sort((a, b) => b.issues.length - a.issues.length || (ageDays(b.o, today) ?? 0) - (ageDays(a.o, today) ?? 0));
 
-// BOM selling price for a product: through the formula chosen in Match products, else the formula linked to its approval number.
-// maps = tpo_product_formula rows, aps = bom_approvals rows, prices = bom_formula_prices rows. Returns {price, code, via, date, mrp} or null.
-export function bomPriceFor({ brand, pack, approval }, maps, aps, prices) {
+// Sell price of the BOM formula linked to this product in Match products. Only a suggestion: the linked formula can carry another brand's name and price.
+// maps = tpo_product_formula rows, formulas = bom_formulas rows, prices = bom_formula_prices rows. Returns {price, code, name} or null.
+export function linkedPriceFor({ brand, pack }, maps, formulas, prices) {
   if (!String(brand || "").trim()) return null;
-  const chosen = maps.find((m) => m.product_key === keyOf(brand, pack) && m.formula_code)?.formula_code;
-  const ap = String(approval || "").trim().toUpperCase();
-  const viaApproval = chosen || !ap ? null : aps.find((a) => a.formula_code && String(a.approval_no || "").trim().toUpperCase() === ap)?.formula_code;
-  const code = chosen || viaApproval; const row = code ? prices.find((x) => x.code === code) : null;
-  const price = row && Number(row.sell_price) > 0 ? String(Number(row.sell_price)) : "";
-  return price ? { price, code, via: chosen ? "" : ", via approval", date: row.sell_price_date, mrp: Number(row.mrp) > 0 ? Number(row.mrp) : null } : null;
+  const code = maps.find((m) => m.product_key === keyOf(brand, pack) && m.formula_code)?.formula_code;
+  const row = code ? prices.find((x) => x.code === code) : null;
+  return row && Number(row.sell_price) > 0 ? { price: String(Number(row.sell_price)), code, name: formulas.find((x) => x.code === code)?.name || code } : null;
 }
 export const valueOf = (qty, price) => { const q = qtyOf(qty), p = Number(String(price ?? "").replace(/,/g, "")); return q > 0 && p > 0 ? Math.round(q * p * 100) / 100 : null; };
 
