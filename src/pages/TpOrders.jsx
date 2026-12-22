@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, useTable, run, toast } from "../lib/data";
 import { groupOrders, computeNeed } from "../lib/bomNeed";
@@ -13,7 +13,7 @@ import { Thumb } from "./TpMasters";
 import TpOrderLog from "../components/TpOrderLog";
 import TpValueGaps from "./TpValueGaps";
 import { proofUrl, uploadProof, uploadOrderDoc } from "../lib/proofs";
-import { moveBlockers, blockText, bomPriceFor, attentionRows, ISSUES, nextStage, lateStages, lateDays, STAGE_LABEL } from "../lib/tpRules";
+import { moveBlockers, moveWarnings, moveMessage, priceFill, blockText, linkedPriceFor, attentionRows, ISSUES, nextStage, lateStages, lateDays, STAGE_LABEL } from "../lib/tpRules";
 import TpSendToParty from "../components/TpSendToParty";
 import TpStages from "../components/TpStages";
 import TpMaterialBlock from "../components/TpMaterialBlock";
@@ -23,6 +23,7 @@ import { useReason } from "../components/ReasonPrompt";
 import { useReadiness } from "../lib/readiness";
 import TpFormulaAccess from "../components/TpFormulaAccess";
 import { orderGaps, gapText } from "../lib/skipChecks";
+import { bomPricesFor, useBomPrice } from "../lib/tpBomPrice";
 import { ORDER_STEPS, PRODUCTION_FLOW, stepStates } from "../lib/orderSteps";
 import { Who } from "../components/Avatar";
 import { STATUS_COLOR, STATUS_LABEL, shortLines, countStatus, formulaPackingLines } from "../lib/tpReadiness";
@@ -203,7 +204,19 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
         return String(a.created_at || "").localeCompare(String(b.created_at || ""));
       });
   }, [tpoOrders.rows, dispatchOnly, q, show, batch, type, pack, sort, preset, today, matF, R?.map, livePack]); // eslint-disable-line
-  // a status change that the rules do not allow yet: say what is missing and open the order so it can be filled in
+  // moving on with an empty price: take the BOM sell price when it matches exactly; whatever is still empty is only a warning
+  const moveExtras = async (list, v) => {
+    const need = list.filter((o) => moveWarnings(o, { ...o, batch_status: v }).includes("price"));
+    const found = await bomPricesFor(need), fills = new Map();
+    need.forEach((o, i) => { const p = priceFill(o, found[i]?.price); if (p) fills.set(o.id, p); });
+    return fills;
+  };
+  const moveStatus = async (o, v, done, extra = {}) => {
+    const fill = (await moveExtras([o], v)).get(o.id) || null, next = { ...o, ...fill, batch_status: v }, missing = moveWarnings(o, next);
+    const r = await run(supabase.from("tpo_orders").update({ batch_status: v, ...extra, ...fill }).eq("id", o.id));
+    if (r.ok) { toast(moveMessage(done, fill, missing), fill || missing.length ? "warn" : undefined); tpoOrders.reload(); }
+  };
+  // a status change that the rules do not allow yet (closing without the dispatch details): say what is missing and open the order so it can be filled in
   const blocked = (o, v) => { const b = moveBlockers(o, { ...o, batch_status: v }); if (!b.length) return false; toast(blockText(b), "err"); setOpenId(o.id); return true; };
   // starting production while packing material is short: show what is short and ask for a reason (written into the history)
   const shortReason = async (o, v) => {
@@ -211,7 +224,7 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
     const r = R?.map.get(o.id); if (r?.status !== "short") return null;
     return askReason({ title: "Packing material is short", okText: "Start production anyway", body: shortBody(o, r) });
   };
-  const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; if (v === "Production Done" && o.batch_status !== v) { const ok = await ask({ title: "Production is done?", body: `${o.company_name} · ${o.brand_name}\n\nThis order will leave the main list and will no longer be counted in the raw material and packing calculations. It stays open under "Awaiting dispatch" until the dispatch details are entered.`, okText: "Yes, production is done" }); if (!ok) return; const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Moved to Awaiting dispatch"); if (r.ok) tpoOrders.reload(); return; } const why = await shortReason(o, v); if (why === "") return; if (why) { const r = await run(supabase.from("tpo_orders").update({ batch_status: v, material_override_reason: `${todayISO()}: ${why}` }).eq("id", o.id), "Production started (reason saved)"); if (r.ok) tpoOrders.reload(); return; } const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).eq("id", o.id), "Batch status updated"); if (r.ok) tpoOrders.reload(); };
+  const setBatchStatus = async (o, v) => { if (v === "Order Closed" && o.batch_status !== v) { setClosing(o); return; } if (blocked(o, v)) return; if (v === "Production Done" && o.batch_status !== v) { const ok = await ask({ title: "Production is done?", body: `${o.company_name} · ${o.brand_name}\n\nThis order will leave the main list and will no longer be counted in the raw material and packing calculations. It stays open under "Awaiting dispatch" until the dispatch details are entered.`, okText: "Yes, production is done" }); if (!ok) return; await moveStatus(o, v, "Moved to Awaiting dispatch."); return; } const why = await shortReason(o, v); if (why === "") return; if (why) { await moveStatus(o, v, "Production started (reason saved).", { material_override_reason: `${todayISO()}: ${why}` }); return; } await moveStatus(o, v, "Batch status updated."); };
   const edit = openId === "new" ? { draft: true } : openId ? { row: tpoOrders.rows.find((o) => o.id === openId) } : null;
   const clear = () => setPreset(null);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -257,7 +270,7 @@ export function Orders({ preset, setPreset, openId, setOpenId, dispatchOnly = fa
       </div>
       {!dispatchOnly && <div className="nx-chips">{BATCH_STATUSES.filter(([v]) => show === "open" ? v !== "Order Closed" && v !== "Production Done" : true).map(([v, c]) => { const n = tpoOrders.rows.filter((o) => !o.deleted_at && (show === "all" || (show === "open" ? isPlanning(o) : !isOpen(o))) && o.batch_status === v).length; if (!n && batch !== v) return null; return <button key={v} className={batch === v ? "on" : ""} style={{ "--c": c }} onClick={() => { setBatch(batch === v ? "" : v); clear(); }}><i />{v}<b>{n}</b></button>; })}</div>}
       {preset && Object.keys(preset).length > 0 && <div className="rg-note grey" style={{ marginBottom: 8 }}>Showing the orders you picked on the dashboard{preset.material ? `: material ${preset.material === "short" ? "short" : preset.material === "cannot" ? "cannot be checked" : "ready"}` : preset.attention ? ": orders with a problem" : preset.missing ? `: ${MISSING[preset.missing][0].toLowerCase()}` : preset.party ? `: ${preset.party}` : preset.ageMin != null ? ": older orders" : ""}. <button className="btn-ghost sm" onClick={clear}>Show all open orders</button>{preset.missing === "value" && <button className="btn-primary sm" style={{ marginLeft: 8 }} onClick={() => setFill(true)}>💰 Fill them from BOM prices</button>}</div>}
-      {sel.size > 0 && <div className="nx-bulk"><b>{sel.size} selected</b><select className="inp inp-filter" value="" onChange={async (e) => { const v = e.target.value; if (!v) return; if (v === "Order Closed") { toast("Close orders one at a time: each needs its reason (cancelled, fully or partly supplied), dispatch date and invoice number.", "err"); return; } const shortOnes = v === "Under Production" ? tpoOrders.rows.filter((o) => sel.has(o.id) && o.batch_status !== v && R?.map.get(o.id)?.status === "short") : []; if (shortOnes.length) { toast(`${shortOnes.length} of the selected orders are short of packing material (${shortOnes.slice(0, 3).map((o) => o.brand_name).join(", ")}${shortOnes.length > 3 ? "…" : ""}). Start them one at a time so each gets a reason.`, "err"); return; } const stuck = tpoOrders.rows.filter((o) => sel.has(o.id) && moveBlockers(o, { ...o, batch_status: v }).length); if (stuck.length) { toast(`${stuck.length} of the selected orders are not ready for "${v}" (${stuck.slice(0, 3).map((o) => o.brand_name).join(", ")}${stuck.length > 3 ? "…" : ""}). Untick them or fill in what is missing.`, "err"); return; } const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).in("id", [...sel]), `${sel.size} orders set to ${v}`); if (r.ok) { tpoOrders.reload(); setSel(new Set()); } }}><option value="">Set batch status…</option>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select><button className="btn-ghost sm" onClick={() => setSel(new Set())}>Clear</button></div>}
+      {sel.size > 0 && <div className="nx-bulk"><b>{sel.size} selected</b><select className="inp inp-filter" value="" onChange={async (e) => { const v = e.target.value; if (!v) return; if (v === "Order Closed") { toast("Close orders one at a time: each needs its reason (cancelled, fully or partly supplied), dispatch date and invoice number.", "err"); return; } const shortOnes = v === "Under Production" ? tpoOrders.rows.filter((o) => sel.has(o.id) && o.batch_status !== v && R?.map.get(o.id)?.status === "short") : []; if (shortOnes.length) { toast(`${shortOnes.length} of the selected orders are short of packing material (${shortOnes.slice(0, 3).map((o) => o.brand_name).join(", ")}${shortOnes.length > 3 ? "…" : ""}). Start them one at a time so each gets a reason.`, "err"); return; } const chosen = tpoOrders.rows.filter((o) => sel.has(o.id)), fills = await moveExtras(chosen, v); let bad = 0; const plain = chosen.filter((o) => !fills.has(o.id)); if (plain.length) { const r = await run(supabase.from("tpo_orders").update({ batch_status: v }).in("id", plain.map((o) => o.id))); if (!r.ok) bad += plain.length; } for (const [id, fill] of fills) { const r = await run(supabase.from("tpo_orders").update({ batch_status: v, ...fill }).eq("id", id)); if (!r.ok) bad += 1; } const miss = chosen.filter((o) => moveWarnings(o, { ...o, ...fills.get(o.id), batch_status: v }).length); toast([`${chosen.length - bad} orders set to ${v}.`, bad && `${bad} could not be saved.`, fills.size && `${fills.size} prices filled from the BOM, please check them.`, miss.length && `Quantity or price still missing on ${miss.length} (${miss.slice(0, 3).map((o) => o.brand_name).join(", ")}${miss.length > 3 ? "…" : ""}).`].filter(Boolean).join(" "), bad ? "err" : fills.size || miss.length ? "warn" : undefined); tpoOrders.reload(); if (!bad) setSel(new Set()); }}><option value="">Set batch status…</option>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select><button className="btn-ghost sm" onClick={() => setSel(new Set())}>Clear</button></div>}
       <div className="small-muted" style={{ marginBottom: 6 }}>{rows.length} order{rows.length === 1 ? "" : "s"}</div>
       {tpoOrders.loading ? <div className="loading">Loading…</div> : rows.length === 0 ? <Empty>No order matches.</Empty> : (
         <div className="table-wrap"><table className="tbl qc-tbl tp-orders-tbl"><thead><tr><th onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={rows.length > 0 && rows.slice(0, limit).every((o) => sel.has(o.id))} onChange={(e) => setSel(e.target.checked ? new Set(rows.slice(0, limit).map((o) => o.id)) : new Set())} /></th><th>Received</th><th>Age</th><th title="Entered by">By</th><th>Party</th><th>Brand</th><th>Approval</th><th>Eq. product</th><th>Type</th><th>Pack</th><th>Qty</th><th>Price</th><th>Value</th><th>Dispatch</th><th>Batch status</th><th>Next step</th><th>Material</th><th>Packing</th></tr></thead>
@@ -433,22 +446,34 @@ function OrderForm({ row, onClose }) {
     setF((x) => ({ ...x, order_qty: v, order_value: calcValue(v, x.order_price) ?? x.order_value })); setMats((m) => scaleLines(m, v));
   };
   const setPrice = (v) => setF((x) => ({ ...x, order_price: v, order_value: calcValue(x.order_qty, v) ?? x.order_value }));
-  // BOM selling price: through the formula chosen for this product (Raw material needed > Match products), else the formula linked to its approval number
+  // BOM sell price: filled in only when name, approval number and pack size all match. The formula linked in Match products is only offered, with its name.
   const fMaps = useTable("tpo_product_formula", { order: "brand_name", ascending: true });
+  const fForms = useTable("bom_formulas", { order: "code", ascending: true });
   const fPrices = useTable("bom_formula_prices", { order: "code", ascending: true });
-  const bomPrice = useMemo(() => bomPriceFor({ brand: f.brand_name, pack: f.pack_size, approval: f.retention_approval_number }, fMaps.rows, bomAps.rows, fPrices.rows),
-    [fMaps.rows, fPrices.rows, bomAps.rows, f.brand_name, f.pack_size, f.retention_approval_number]);
+  const bomPrice = useBomPrice(f.brand_name, f.retention_approval_number, f.pack_size), bomRate = bomPrice?.price ? String(bomPrice.price) : "";
+  const linked = useMemo(() => (bomRate ? null : linkedPriceFor({ brand: f.brand_name, pack: f.pack_size }, fMaps.rows, fForms.rows, fPrices.rows)), [bomRate, fMaps.rows, fForms.rows, fPrices.rows, f.brand_name, f.pack_size]);
   const agreedRate = ppc?.rate_per_unit_ex_gst != null && Number(ppc.rate_per_unit_ex_gst) > 0 ? String(Number(ppc.rate_per_unit_ex_gst)) : "";
-  // a new order starts with the agreed rate of this party and product
-  useEffect(() => { const start = bomPrice?.price || agreedRate; if (isNew && start && !String(f.order_price || "").trim()) setPrice(start); }, [agreedRate, bomPrice?.price]); // eslint-disable-line react-hooks/exhaustive-deps
+  // an empty price starts with the BOM sell price (a new order: else the agreed rate). Nothing already entered is replaced, neither a price nor a value;
+  // a price that was filled here by itself follows when the product is changed.
+  const autoPrice = useRef("");
+  useEffect(() => {
+    if (!bomPrice || !(isNew || isOpen(row))) return;
+    const start = bomRate || (isNew ? agreedRate : ""), now = String(f.order_price || "").trim();
+    const free = now ? now === autoPrice.current : !(Number(f.order_value) > 0);
+    if (!free || start === now) return;
+    autoPrice.current = start; setF((x) => ({ ...x, order_price: start, order_value: calcValue(x.order_qty, start) ?? (start ? x.order_value : "") }));
+  }, [agreedRate, bomPrice]); // eslint-disable-line react-hooks/exhaustive-deps
   const impliedPrice = !String(f.order_price || "").trim() && qtyOf(f.order_qty) > 0 && Number(f.order_value) > 0 ? Math.round((Number(f.order_value) / qtyOf(f.order_qty)) * 100) / 100 : null;
   const useBtn = (v) => <button type="button" className="btn-ghost sm" style={{ marginLeft: 4 }} onClick={() => setPrice(v)}>Use ₹{v}</button>;
-  const priceHint = (bomPrice && String(f.order_price) !== bomPrice.price) || (agreedRate && String(f.order_price) !== agreedRate) || impliedPrice
-    ? <span>
-      {bomPrice && String(f.order_price) !== bomPrice.price && <div>BOM selling price: <b>₹{bomPrice.price}</b> <small>(formula {bomPrice.code}{bomPrice.via}{bomPrice.date ? `, set ${String(bomPrice.date).slice(0, 10)}` : ""})</small>{useBtn(bomPrice.price)}</div>}
-      {agreedRate && String(f.order_price) !== agreedRate && <div>Agreed rate for this party and product: <b>₹{agreedRate}</b>{useBtn(agreedRate)}</div>}
-      {impliedPrice && <div>The saved value works out to <b>₹{impliedPrice}</b> a piece{useBtn(String(impliedPrice))}</div>}
-    </span> : "Order value = quantity × price.";
+  const typed = String(f.order_price || "").trim(), same = (v) => typed !== "" && Number(typed) === Number(v);
+  const priceHint = <span>
+    {bomRate && (same(bomRate) ? <div style={{ color: "#15803d" }}>From the BOM. You can change it.</div> : <div>BOM sell price: <b>₹{bomRate}</b> <small>({bomPrice.name})</small>{useBtn(bomRate)}</div>)}
+    {!bomRate && !typed && bomPrice && <div>No BOM price: {bomPrice.message}</div>}
+    {linked && !same(linked.price) && <div>Linked BOM formula <b>{linked.name}</b>: ₹{linked.price}{useBtn(linked.price)}</div>}
+    {agreedRate && !same(agreedRate) && <div>Agreed rate for this party and product: <b>₹{agreedRate}</b>{useBtn(agreedRate)}</div>}
+    {impliedPrice && <div>The saved value works out to <b>₹{impliedPrice}</b> a piece{useBtn(String(impliedPrice))}</div>}
+    <div>Order value = quantity × price.</div>
+  </span>;
   const setMat = (key, k, v) => setMats((m) => m.map((x) => ((x.id || x.key) === key ? { ...x, [k]: v, _copied: false, ...(k === "required_qty" ? { auto: false } : {}) } : x)));
   const addMat = (kind) => setMats((m) => [...m, { key: Math.random().toString(36).slice(2), item_type: "", kind, by_party: false, required_qty: "", available_qty: "", remarks: "" }]);
   const matNames = (kind) => [...new Set(tpoPackingMaterials.rows.filter((m) => m.is_active && m.purchase_key && (m.print_kind ? m.print_kind.toLowerCase() : kindOf(m.material_name)) === kind).map((m) => m.material_name))];
@@ -575,7 +600,7 @@ function OrderForm({ row, onClose }) {
       const w = m.id ? await run(supabase.from("tpo_packing").update(mb).eq("id", m.id)) : await run(supabase.from("tpo_packing").insert(mb));
       if (!w.ok) { setBusy(false); return; }
     }
-    setBusy(false); if (!(isNew && more.some((m) => String(m.brand_name || "").trim()))) toast(isNew ? "Order saved" : "Saved"); tpoOrders.reload(); tpoPacking.reload(); onClose();
+    setBusy(false); if (!(isNew && more.some((m) => String(m.brand_name || "").trim()))) { const w = isNew ? [] : moveWarnings(row, { ...row, ...body }); toast(moveMessage(isNew ? "Order saved" : "Saved.", null, w), w.length ? "warn" : undefined); } tpoOrders.reload(); tpoPacking.reload(); onClose();
     if (thenQuote) { try { sessionStorage.setItem("zq_prefill", JSON.stringify({ party_id: body.party_id, order_id: id })); } catch { /* ignore */ } window.location.hash = "quotes"; }
   };
   const remove = async () => {
@@ -709,7 +734,7 @@ function OrderForm({ row, onClose }) {
       <h4 className="tp-h">Production</h4>
       <div className="ord-flow">{PRODUCTION_FLOW.map((s, i) => { const at = PRODUCTION_FLOW.indexOf(f.batch_status); return <span key={s} className={"ord-flow-i" + (s === f.batch_status ? " now" : at > i ? " past" : "")}>{s}</span>; })}</div>
       <div className="form-grid">
-        <Field label="Batch status" hint="Moving past Under Designing needs quantity and price. Production Done moves the order to Awaiting dispatch. Order Closed needs the dispatch details (next step)."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
+        <Field label="Batch status" hint="An empty quantity or price does not stop you; the order keeps showing it as still to do. Production Done moves the order to Awaiting dispatch. Order Closed needs the dispatch details (next step)."><select className="form-inp" value={f.batch_status} onChange={(e) => (e.target.value === "Order Closed" && !isNew && row.batch_status !== "Order Closed" ? setCloseDlg(true) : set("batch_status")(e))}>{BATCH_STATUSES.map(([v]) => <option key={v}>{v}</option>)}</select></Field>
       </div>
       </div>
       <div className="ord-step" style={{ display: step === "dispatch" ? "block" : "none" }}>
