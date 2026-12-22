@@ -4,6 +4,7 @@ import { toast } from "../lib/data";
 import { Modal, Field, useConfirm } from "./ui";
 import { dmy } from "../lib/quoteRules";
 import { buildProformaPdf } from "../lib/proformaPdf";
+import { gstWarnings, hsnOk, hsnRate, lineGst } from "../lib/gstRates";
 import { defaultGst, isInterstate, piTotals, inr, PI_TERMS } from "../lib/proformaRules";
 
 const EMAIL_RE = /^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/;
@@ -41,14 +42,18 @@ function PiEditor({ d, r, lines, prices, company, onClose, onDone }) {
   const c = company || {};
   const [party, setParty] = useState({ name: r.company_line || r.customer_name || "", address: [r.city, r.state, r.country].filter(Boolean).join(", "), state: r.state || "", gstin: "", pan: "", dl_no: "", phone: r.phone || "" });
   const [meta, setMeta] = useState({ transport: "", delivery: "", remarks: "" });
-  const [rows, setRows] = useState(() => lines.map((l) => ({ name: l.product_name + (l.pack_size ? ` (${l.pack_size})` : ""), hsn: "30049029", batch: "", mfg: "", exp: "", qty: Number(l.qty) || 0, free: "", rate: Number(prices[l.id]?.price) || 0, gst: 5 })));
+  const [rows, setRows] = useState(() => lines.map((l) => ({ name: l.product_name + (l.pack_size ? ` (${l.pack_size})` : ""), hsn: "", batch: "", mfg: "", exp: "", qty: Number(l.qty) || 0, free: "", rate: Number(prices[l.id]?.price) || 0, gst: "" })));
+  // HSN and GST: as confirmed by Accounts for the product (else the Zoho suggestion, with a warning). Nothing typed is overwritten.
+  const [rates, setRates] = useState(null);
+  useEffect(() => { let live = true; supabase.rpc("zq_gst_list").then(({ data }) => { if (!live) return; const g = Array.isArray(data) ? data : []; setRates(g); setRows((x) => x.map((y, i) => { if (y.hsn !== "" || y.gst !== "") return y; const w = lineGst(g, lines[i]); return { ...y, hsn: w.hsn, gst: w.gst }; })); }); return () => { live = false; }; }, []); // eslint-disable-line
+  const warn = rates ? gstWarnings(rates, lines, rows) : [];
   const [extras, setExtras] = useState([]); const [manualInter, setManualInter] = useState(null); const [busy, setBusy] = useState(false);
   useEffect(() => { let live = true; if (!r.party_id) return; supabase.from("tpo_parties").select("name, gst_no, billing_address, phone, state").eq("id", r.party_id).maybeSingle().then(({ data }) => { if (!live || !data) return; setParty((p) => ({ ...p, name: data.name || p.name, gstin: data.gst_no || p.gstin, address: data.billing_address || p.address, state: data.state || p.state, phone: data.phone || p.phone })); }); return () => { live = false; }; }, [r.party_id]);
   const inter = manualInter ?? isInterstate(party.gstin, party.state, c.state_code || "03");
   const t = useMemo(() => piTotals(rows, extras, inter), [rows, extras, inter]);
-  const setRow = (i, k, v) => setRows((x) => x.map((y, j) => (j === i ? { ...y, [k]: v, ...(k === "hsn" ? { gst: defaultGst(v) } : {}) } : y)));
+  const setRow = (i, k, v) => setRows((x) => x.map((y, j) => (j === i ? { ...y, [k]: v, ...(k === "hsn" && hsnOk(v) ? { gst: hsnRate(rates, v) ?? defaultGst(v) } : {}) } : y)));
   const setEx = (i, k, v) => setExtras((x) => x.map((y, j) => (j === i ? { ...y, [k]: v } : y)));
-  const bad = rows.some((l) => !(l.qty > 0) || !(l.rate > 0) || !l.hsn) ? "Every line needs HSN, quantity and rate." : !party.name.trim() ? "Enter the party's name." : "";
+  const bad = rows.some((l) => !(l.qty > 0) || !(l.rate > 0) || !l.hsn || l.gst === "") ? "Every line needs HSN, GST rate, quantity and rate." : !party.name.trim() ? "Enter the party's name." : "";
   const make = async () => {
     if (bad) { toast(bad, "err"); return; } setBusy(true);
     const doc = { title: "PROFORMA INVOICE FOR ADVANCE PAYMENT", company: { name: c.name, address: c.address, gstin: c.gstin, phone: c.phone, email: c.email, dl_no: c.dl_no, bank_text: c.bank_text, upi: c.upi },
@@ -73,11 +78,12 @@ function PiEditor({ d, r, lines, prices, company, onClose, onDone }) {
       <Field label="Delivery at"><input className="inp" value={meta.delivery} onChange={(e) => setMeta({ ...meta, delivery: e.target.value })} /></Field>
       <Field label="Remark"><input className="inp" value={meta.remarks} onChange={(e) => setMeta({ ...meta, remarks: e.target.value })} /></Field>
     </div>
+    {warn.length > 0 && <div style={{ border: "1px solid #fcd34d", background: "#fffbeb", borderRadius: 8, padding: "8px 12px", marginTop: 10, fontSize: 13 }}><b>⚠ Please check HSN and GST</b>{warn.map((w) => <div key={w}>{w}</div>)}<div className="small-muted">Accounts confirms them once under Quotes → HSN &amp; GST rates.</div></div>}
     <div style={{ overflowX: "auto", marginTop: 10 }}><table className="tbl" style={{ minWidth: 820 }}>
       <thead><tr><th>#</th><th>Product</th><th>HSN</th><th>Batch</th><th>Mfg</th><th>Exp</th><th>Qty</th><th>Free</th><th>Rate</th><th>GST %</th><th style={{ textAlign: "right" }}>Amount</th></tr></thead>
       <tbody>{rows.map((l, i) => <tr key={i}><td>{i + 1}</td>
         <td><input className="inp" style={{ ...cell, minWidth: 160 }} value={l.name} onChange={(e) => setRow(i, "name", e.target.value)} /></td>
-        <td><input className="inp" style={{ ...cell, width: 90 }} value={l.hsn} onChange={(e) => setRow(i, "hsn", e.target.value)} /></td>
+        <td><input className="inp" style={{ ...cell, width: 112 }} value={l.hsn} onChange={(e) => setRow(i, "hsn", e.target.value)} /></td>
         <td><input className="inp" style={{ ...cell, width: 70 }} value={l.batch} onChange={(e) => setRow(i, "batch", e.target.value)} /></td>
         <td><input className="inp" style={{ ...cell, width: 60 }} placeholder="MM/YY" value={l.mfg} onChange={(e) => setRow(i, "mfg", e.target.value)} /></td>
         <td><input className="inp" style={{ ...cell, width: 60 }} placeholder="MM/YY" value={l.exp} onChange={(e) => setRow(i, "exp", e.target.value)} /></td>

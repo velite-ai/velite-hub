@@ -22,7 +22,7 @@ export function RepeatQuote({ d, onDone, prefill }) {
   const empty = () => ({ product_name: "", approval_no: "", formula: "", pack_size: "", qty: "", slip_rate: "", composition: "", bottle: "", label: "", instruction: "", look: null, order: null, mode: "", mode_note: "" });
   const ix = useProductMaster();
   const [parties, setParties] = useState([]); const [pq, setPq] = useState(""); const [party, setParty] = useState(null); const [card, setCard] = useState(null);
-  const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", contact_person: "", city: "", state: "", email: "", phone: "", address: "", remarks: "" });
+  const [f, setF] = useState({ company_id: d.companies.rows.find((c) => c.is_active)?.id || "", company_manual: false, contact_person: "", city: "", state: "", email: "", phone: "", address: "", remarks: "" });
   const [orders, setOrders] = useState([]); const [lines, setLines] = useState([empty()]); const [busy, setBusy] = useState(false); const [prods, setProds] = useState(null); const [stateNote, setStateNote] = useState("");
   useEffect(() => { supabase.rpc("zq_parties").then(({ data }) => setParties((data || []).filter((p) => p.is_active))); }, []);
   useEffect(() => {
@@ -73,8 +73,8 @@ export function RepeatQuote({ d, onDone, prefill }) {
   const save = async () => {
     if (!party) return toast("Choose the party.", "err");
     const co = companyFor(lines.map((l) => l.approval_no), d.companies.rows);
-    if (co.mixed) return toast("VP products are from Velite Pharmaceuticals and RVH products from Velite Healthcare. Please make a separate quote for each company.", "err");
-    const companyId = co.company?.id || f.company_id;
+    if (co.mixed && !f.company_manual) return toast("VP products are from Velite Pharmaceuticals and RVH products from Velite Healthcare. Please make a separate quote for each company, or choose the company that supplies both.", "err");
+    const companyId = (!f.company_manual && co.company?.id) || f.company_id;
     if (!companyId) return toast("Choose the company the quote is from.", "err");
     // find the BOM rate for any line not looked up yet, so nobody has to remember the button
     const lks = [];
@@ -86,7 +86,7 @@ export function RepeatQuote({ d, onDone, prefill }) {
     }
     for (const [i, l] of lines.entries()) if (!lks[i].source && !l.mode) return toast(`Line ${i + 1}: there is no BOM rate. Tick “Send to the owners without a BOM rate” under the line, then press Apply again.`, "err");
     setBusy(true);
-    const head = { company_id: companyId, party_id: party.id, customer_name: party.name, contact_person: f.contact_person || null, city: f.city || null, state: f.state || null, email: f.email || null, phone: f.phone || null, remarks: f.remarks || null,
+    const head = { company_id: companyId, company_manual: !!f.company_manual, party_id: party.id, customer_name: party.name, contact_person: f.contact_person || null, city: f.city || null, state: f.state || null, email: f.email || null, phone: f.phone || null, remarks: f.remarks || null,
       party_update: { contact_person: f.contact_person, city: f.city, state: f.state, email: f.email, phone: f.phone, address: f.address },
       include_printed: false, terms: termsFor(terms, false, terms.filter((t) => t.default_on).map((t) => t.id)) };
     const res = await rpc("zq_apply_repeat", { p_head: head, p_lines: lines.map((l, idx) => ({ product_name: l.product_name.trim(), approval_no: l.approval_no.trim() || null, pack_size: l.pack_size || null, qty: num(l.qty), mode: lks[idx]?.source ? null : (l.mode || null), mode_note: lks[idx]?.source ? null : (l.mode_note || null), description: l.composition || null,
@@ -100,7 +100,7 @@ export function RepeatQuote({ d, onDone, prefill }) {
     {prefill && <div style={{ background: "#fef3c7", border: "1px solid #f59e0b", borderRadius: 8, padding: "8px 12px", margin: "0 0 10px", fontSize: 13 }}><b>Not sent yet.</b> Your order is saved and filled in below. The request appears under <b>Quote requests</b> only after you pick the BOM product, press <b>Find the BOM rate</b> and then <b>Apply for approval</b> at the bottom.</div>}
     <p className="small-muted">For a party that already exists. The products and the rate come from the BOM: pick the product and its approval number, pack size and BOM sell price fill in. The party’s details come from the party master; correct them here if they are old and the master is updated too. If the BOM has no matching formula it says so: add it to the BOM first. For a new rate or a new party use “New quote”.</p>
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(min(100%,220px),1fr))", gap: 10 }}>
-      <CompanyField companies={d.companies.rows} approvals={lines.map((l) => l.approval_no)} value={f.company_id} onChange={(id) => setF((x) => ({ ...x, company_id: id }))} />
+      <CompanyField companies={d.companies.rows} approvals={lines.map((l) => l.approval_no)} value={f.company_id} manual={f.company_manual} onChange={(id, m) => setF((x) => ({ ...x, company_id: id, company_manual: m }))} />
       <Field label="Party (must already exist) *">
         {party ? <div style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{party.name}</b><button className="btn-ghost sm" onClick={() => { setParty(null); setPq(""); setLines([empty()]); setF((x) => ({ ...x, contact_person: "", city: "", state: "", email: "", phone: "", address: "" })); }}>Change</button></div>
           : <><input className="inp" autoComplete="off" placeholder="Type part of the party name" value={pq} onChange={(e) => setPq(e.target.value)} />

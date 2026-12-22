@@ -181,9 +181,9 @@ function useHashTab(allowed) {
 }
 
 function Shell({ onSignOut, reloadMe }) {
-  const { me, isOwner, isStaff, matLists, canQc, canBatch, canReg, canIpr, canExport, canQuotes, canTpo, canParty, canProd, canTpoView, canNpd, tasks, profiles, cmpItems } = useData();
+  const { me, isOwner, isStaff, matLists, canQc, canBatch, canReg, canIpr, canExport, canQuotes, canGst, canTpo, canParty, canProd, canTpoView, canNpd, tasks, profiles, cmpItems } = useData();
   const hasMyCmp = cmpItems.rows.some((i) => !i.deleted_at && (i.owner_id === me.id || i.checker_id === me.id)); // employees see Compliance only when items are assigned to them
-  const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport) && (!t.tpoTab || canTpo) && (!t.partyTab || canParty) && (!t.prodTab || canProd) && (!t.mastersTab || isOwner || canParty || matLists.length > 0) && (!t.quotesTab || canQuotes) && (!t.tpoViewTab || canTpoView) && (!t.npdTab || canNpd));
+  const tabs = TABS.filter((t) => (!t.owner || isOwner) && (!t.staff || isStaff || hasMyCmp) && (!t.iprTab || canIpr) && (!t.mat || matLists.length > 0) && (!t.qcTab || canQc) && (!t.batchTab || canBatch) && (!t.regTab || canReg) && (!t.expTab || canExport) && (!t.tpoTab || canTpo) && (!t.partyTab || canParty) && (!t.prodTab || canProd) && (!t.mastersTab || isOwner || canParty || matLists.length > 0) && (!t.quotesTab || canQuotes || canGst) && (!t.tpoViewTab || canTpoView) && (!t.npdTab || canNpd));
   const [tab, go] = useHashTab(tabs.map((t) => t.k));
   const [acct, setAcct] = useState(false);
   const tabsRef = useRef(null);
@@ -228,7 +228,7 @@ function Shell({ onSignOut, reloadMe }) {
         {tab === "master" && canParty && <Master />}
         {tab === "production" && canProd && <Production />}
         {tab === "masters" && (isOwner || canParty || matLists.length > 0) && <Masters />}
-        {tab === "quotes" && canQuotes && <Quotes />}
+        {tab === "quotes" && (canQuotes || canGst) && <Quotes />}
         {tab === "tpoview" && canTpoView && <TpoViewer />}
         {tab === "npd" && canNpd && <Npd />}
         {tab === "tasks" && <Tasks />}
