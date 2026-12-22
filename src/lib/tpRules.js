@@ -40,7 +40,7 @@ export const issuesOf = (o, today) => Object.entries(ISSUES).filter(([, [, fn]])
 export const attentionRows = (orders, today) => orders.filter(isPlanning).map((o) => ({ o, issues: issuesOf(o, today) })).filter((x) => x.issues.length)
   .sort((a, b) => b.issues.length - a.issues.length || (ageDays(b.o, today) ?? 0) - (ageDays(a.o, today) ?? 0));
 
-// Sell price of the BOM formula linked to this product in Match products. Only a suggestion: the linked formula can carry another brand's name and price.
+// Sell price of the BOM formula linked to this product in Product Master. Only a suggestion: the linked formula can carry another brand's name and price.
 // maps = tpo_product_formula rows, formulas = bom_formulas rows, prices = bom_formula_prices rows. Returns {price, code, name} or null.
 export function linkedPriceFor({ brand, pack }, maps, formulas, prices) {
   if (!String(brand || "").trim()) return null;

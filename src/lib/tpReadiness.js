@@ -24,7 +24,7 @@ export function computeReadiness(orders, ctx) {
     const res = { status: "ready", qty: orderQty(o), lines: [], reasons: [], raw: [], packingDone: packDone.has(o.id) };
     out.set(o.id, res);
     const f = F.get((ctx.map || {})[keyOf(o.brand_name, o.pack_size)]);
-    if (!f) { res.status = "cannot"; res.reasons.push((ctx.map || {})[keyOf(o.brand_name, o.pack_size)] ? "Formula not found in the BOM copy" : "No formula chosen (Raw material needed > Match products)"); continue; }
+    if (!f) { res.status = "cannot"; res.reasons.push((ctx.map || {})[keyOf(o.brand_name, o.pack_size)] ? "Formula not found in the BOM copy" : "No formula chosen (Product Master)"); continue; }
     const pcs = Number(f.batch_pcs) || 0;
     if (!res.qty) { res.status = "cannot"; res.reasons.push("No quantity on the order"); continue; }
     if (!pcs) { res.status = "cannot"; res.reasons.push("The formula has no batch size in pieces"); continue; }
@@ -69,7 +69,7 @@ export function countStatus(map, ids) { const c = { ready: 0, short: 0, cannot: 
 // Packing lines the formula asks for, for the order form: { lines: [{item_type, kind, required_qty, ratio}], unlinked: [names], formula }
 export function formulaPackingLines(brand, pack, qty, ctx) {
   const f = (ctx.formulas || []).find((x) => x.code === (ctx.map || {})[keyOf(brand, pack)]);
-  if (!f) return { lines: [], unlinked: [], formula: null, why: "No formula is chosen for this product (Raw material needed > Match products)." };
+  if (!f) return { lines: [], unlinked: [], formula: null, why: "No formula is chosen for this product (Product Master)." };
   const pcs = Number(f.batch_pcs) || 0;
   if (!pcs) return { lines: [], unlinked: [], formula: f.code, why: "The formula has no batch size in pieces." };
   const L = new Map((ctx.links || []).map((l) => [l.bom_pm_id, l]));

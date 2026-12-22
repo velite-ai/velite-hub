@@ -9,6 +9,7 @@ import PartyMasterReview from "../components/PartyMasterReview";
 import { Parties, Products, Commercials, Approvals, EqProducts, VeliteProducts, PackingMaterials } from "./TpMasters";
 import Analytics from "./TpAnalytics";
 import TpBom from "./TpBom";
+import ProductMaster from "./ProductMaster";
 import { ReadinessProvider } from "../lib/readiness";
 
 const METHOD = { exact: "counted", weighed: "weighed", rough: "rough look" };
@@ -123,14 +124,15 @@ export function TpoViewer() {
 // Third-party orders: orders of the third-party parties (replaces the Emergent "Velite Order Tracker"), with their parties, products, agreed rates and approvals.
 export default function ThirdParty() {
   const { tpoOrders, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials } = useData();
-  const [view, setView] = useState("dashboard"); const [preset, setPreset] = useState(null); const [openId, setOpenId] = useState(null); const [bomFocus, setBomFocus] = useState(null);
+  const [view, setView] = useState("dashboard"); const [preset, setPreset] = useState(null); const [openId, setOpenId] = useState(null); const [masterQ, setMasterQ] = useState("");
   const wa = useWaMessages(); const waNew = wa.rows.filter((m) => m.direction === "in" && !m.read_at).length;
   const d = dashboardOf(tpoOrders.rows.filter((o) => !o.deleted_at), todayISO());
   const on = (r) => r.rows.filter((x) => x.is_active).length;
-  const NAV = [["dashboard", "🏠", "Dashboard"], ["orders", "📋", "Orders", d.open.length], ["replies", "💬", "Party replies", waNew || null], ["dispatch", "🚚", "Awaiting dispatch", tpoOrders.rows.filter((o) => !o.deleted_at && isAwaitingDispatch(o)).length], ["goahead", "✅", "Packing go-ahead"], ["stockcheck", "☑️", "Stock check"], ["_m", "Masters"], ["parties", "🤝", "Parties", on(tpoParties)], ["products", "🧴", "Products", on(tpoProducts)], ["eq", "🔁", "Eq. Products", on(tpoEqProducts)], ["velite", "🏭", "Velite Products", on(tpoVeliteProducts)], ["commercials", "💰", "Agreed rates", on(tpoCommercials)], ["approvals", "📑", "Approvals", on(tpoApprovals)], ["packmat", "📦", "Packing Materials", on(tpoPackingMaterials)], ["partyreview", "🧹", "Party review"], ["_r", "Reports"], ["bom", "🧪", "Raw material needed"], ["analytics", "📊", "Analytics"]];
-  const SUB = { goahead: "Is the packing material ready for each open order? Live system stock with the physical check beside it", stockcheck: "The packing incharge's physical counts, shown beside the system stock", dashboard: "Overview of your orders and packing status", orders: "Orders still being planned, with their batch and packing status", replies: "WhatsApp messages from parties, and what was sent to them", dispatch: "Production is done. Enter the dispatch details here to close each order", parties: "The third-party parties", products: "Their products", eq: "Equivalent (Eq.) products an order can be matched to", velite: "Velite's own products", packmat: "Packing materials you buy and their stock", partyreview: "Match the master sheet's names to our parties and mark duplicates. Answers are only recorded; nothing is changed in the parties", commercials: "Rates agreed with each party", approvals: "Retention approvals", bom: "Exact raw and packing material for the pending orders, from the BOM formulas", analytics: "Categories, packing shortage, approvals and quiet parties" };
+  const NAV = [["dashboard", "🏠", "Dashboard"], ["orders", "📋", "Orders", d.open.length], ["replies", "💬", "Party replies", waNew || null], ["dispatch", "🚚", "Awaiting dispatch", tpoOrders.rows.filter((o) => !o.deleted_at && isAwaitingDispatch(o)).length], ["goahead", "✅", "Packing go-ahead"], ["stockcheck", "☑️", "Stock check"], ["_m", "Masters"], ["productmaster", "🔗", "Product Master"], ["parties", "🤝", "Parties", on(tpoParties)], ["products", "🧴", "Products", on(tpoProducts)], ["eq", "🔁", "Eq. Products", on(tpoEqProducts)], ["velite", "🏭", "Velite Products", on(tpoVeliteProducts)], ["commercials", "💰", "Agreed rates", on(tpoCommercials)], ["approvals", "📑", "Approvals", on(tpoApprovals)], ["packmat", "📦", "Packing Materials", on(tpoPackingMaterials)], ["partyreview", "🧹", "Party review"], ["_r", "Reports"], ["bom", "🧪", "Raw material needed"], ["analytics", "📊", "Analytics"]];
+  const SUB = { goahead: "Is the packing material ready for each open order? Live system stock with the physical check beside it", stockcheck: "The packing incharge's physical counts, shown beside the system stock", productmaster: "Every product on the open orders, linked to its product in the BOM", dashboard: "Overview of your orders and packing status", orders: "Orders still being planned, with their batch and packing status", replies: "WhatsApp messages from parties, and what was sent to them", dispatch: "Production is done. Enter the dispatch details here to close each order", parties: "The third-party parties", products: "Their products", eq: "Equivalent (Eq.) products an order can be matched to", velite: "Velite's own products", packmat: "Packing materials you buy and their stock", partyreview: "Match the master sheet's names to our parties and mark duplicates. Answers are only recorded; nothing is changed in the parties", commercials: "Rates agreed with each party", approvals: "Retention approvals", bom: "Exact raw and packing material for the pending orders, from the BOM formulas", analytics: "Categories, packing shortage, approvals and quiet parties" };
   const goOrders = (filter) => { setPreset(filter); setView("orders"); setOpenId(null); };
-  const go = (k) => { setView(k); setPreset(null); setOpenId(null); setBomFocus(null); };
+  const go = (k) => { setView(k); setPreset(null); setOpenId(null); setMasterQ(""); };
+  const goMaster = (q) => { go("productmaster"); setMasterQ(q || ""); };
   return (
     <ReadinessProvider>
     <div className="nx nx-ind">
@@ -143,13 +145,14 @@ export default function ThirdParty() {
         <div className="nx-top"><div><h2>{NAV.find((n) => n[0] === view)?.[2]}</h2><p>{SUB[view]}</p></div>
           {(view === "dashboard") && <button className="nx-new" onClick={() => { setView("orders"); setPreset(null); setOpenId("new"); }}>＋ New order</button>}</div>
         {tpoOrders.loading ? <div className="loading">Loading…</div>
-          : view === "dashboard" ? <Dashboard openOrder={(o) => { setView("orders"); setOpenId(o.id); }} goOrders={goOrders} goBom={(q) => { setBomFocus({ tab: "match", q, n: Date.now() }); setView("bom"); setPreset(null); setOpenId(null); }} />
+          : view === "dashboard" ? <Dashboard openOrder={(o) => { setView("orders"); setOpenId(o.id); }} goOrders={goOrders} goBom={goMaster} />
           : view === "orders" ? <Orders preset={preset} setPreset={setPreset} openId={openId} setOpenId={setOpenId} />
           : view === "replies" ? <TpWaInbox msgs={wa} />
           : view === "goahead" ? <PackGoAhead />
           : view === "stockcheck" ? <PackStockCheck />
           : view === "dispatch" ? <Orders dispatchOnly preset={null} setPreset={setPreset} openId={openId} setOpenId={setOpenId} />
-          : view === "bom" ? <TpBom focus={bomFocus} openOrder={(id) => { setView("orders"); setOpenId(id); }} />
+          : view === "bom" ? <TpBom goMaster={goMaster} openOrder={(id) => { setView("orders"); setOpenId(id); }} />
+          : view === "productmaster" ? <ProductMaster key={masterQ} initialQ={masterQ} />
           : view === "analytics" ? <Analytics openOrder={(o) => { setView("orders"); setPreset(null); setOpenId(o.id); }} />
           : view === "parties" ? <Parties /> : view === "products" ? <Products /> : view === "eq" ? <EqProducts /> : view === "velite" ? <VeliteProducts /> : view === "packmat" ? <PackingMaterials /> : view === "partyreview" ? <PartyMasterReview team /> : view === "commercials" ? <Commercials /> : <Approvals />}
       </div>
