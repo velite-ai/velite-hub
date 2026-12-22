@@ -1751,3 +1751,10 @@ img{max-width:100%;}
 .seg.pgt .pgt-tube{--c:#1d4ed8;}
 .seg.pgt .pgt-other{--c:#0f766e;}
 .seg.pgt .pgt-unknown{--c:#92400e;}
+
+/* owners only: who can open this app */
+.acc-line{display:flex;justify-content:flex-end;margin:0 0 6px;}
+.acc-btn{border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:999px;padding:4px 12px;font-size:13px;cursor:pointer;}
+.acc-btn:hover{border-color:#1d4ed8;color:#1d4ed8;}
+.acc-tbl td{vertical-align:top;}
+@media print{.acc-line{display:none;}}

@@ -2,22 +2,24 @@ import Avatar, { photoToData, Who } from "../components/Avatar";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
+import WhoHasAccess from "../components/WhoHasAccess";
 import { ROLES } from "../lib/constants";
 import { fmtDateTime, timeAgo } from "../lib/dates";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 
 export default function Admin() {
-  const [tab, setTab] = useState("users");
+  const [tab, setTab] = useState(() => (window.location.hash === "#admin/access" ? "access" : "users"));
   return (
     <div className="section">
       <div className="section-head">
         <div className="seg">
-          {[["users", "👥 Users"], ["bin", "🗑 Recycle bin"], ["activity", "📜 Activity log"]].map(([k, l]) => (
+          {[["users", "👥 Users"], ["access", "🔑 Who has access"], ["bin", "🗑 Recycle bin"], ["activity", "📜 Activity log"]].map(([k, l]) => (
             <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>
           ))}
         </div>
       </div>
       {tab === "users" && <Users />}
+      {tab === "access" && <WhoHasAccess />}
       {tab === "bin" && <Bin />}
       {tab === "activity" && <Activity />}
     </div>

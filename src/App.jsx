@@ -1,3 +1,4 @@
+import { AccessLine } from "./components/WhoHasAccess";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./supabase";
 import { DataProvider, Toasts, useData, toast } from "./lib/data";
@@ -176,7 +177,7 @@ function useHashTab(allowed) {
   const read = () => { const h = window.location.hash.replace("#", "").split("/")[0]; return allowed.includes(h) ? h : "myday"; };
   const [tab, setTab] = useState(read);
   useEffect(() => { const f = () => setTab(read()); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); });
-  const go = (k) => { window.location.hash = k; setTab(k); window.scrollTo(0, 0); };
+  const go = (k, sub) => { window.location.hash = typeof sub === "string" ? `${k}/${sub}` : k; setTab(k); window.scrollTo(0, 0); };
   return [tab, go];
 }
 
@@ -216,6 +217,7 @@ function Shell({ onSignOut, reloadMe }) {
       </div>
       <Suspense fallback={<div className="loading">Loading…</div>}>
       <div className={`page${(tab === "npd" || tab === "tpo" || tab === "quotes" || tab === "dispatch" || tab === "master" || tab === "production" || tab === "masters") ? " page-wide" : ""}`}>
+        {isOwner && <AccessLine key={tab} tab={tab} go={go} />}
         {tab === "myday" && <MyDay go={go} />}
         {tab === "materials" && matLists.length > 0 && <Materials />}
         {tab === "qc" && canQc && <QcRelease go={go} />}
