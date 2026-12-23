@@ -85,7 +85,7 @@ Deno.serve(async (req: Request) => {
       return { ok: false, id: null, error: String(j?.error ?? (r.status === 404 ? "The CRM has not been updated for this yet." : `The CRM answered ${r.status}`)).slice(0, 400) };
     } catch (e) { return { ok: false, id: null, error: `Could not reach the CRM: ${String((e as Error)?.message ?? e)}`.slice(0, 400) }; }
   };
-  const log = (text: string, id: string | null) => admin.from("tpo_wa_messages").insert({ party_id: o.party_id, order_id: logOrder, entry_id: logEntry, phone: to, direction: "out", msg_type: "template", body: text, wa_message_id: id, status: "sent", sent_by_name: me?.full_name ?? null });
+  const log = (text: string, id: string | null, docPath: string | null = null) => admin.from("tpo_wa_messages").insert({ party_id: o.party_id, order_id: logOrder, entry_id: logEntry, phone: to, direction: "out", msg_type: "template", body: text, wa_message_id: id, status: "sent", sent_by_name: me?.full_name ?? null, doc_path: docPath });
 
   // With an invoice file on the order: the invoice goes first, then the bilty (if there is one and it is not switched off), each as the header document of the approved template.
   if (o.invoice_path) {
@@ -98,7 +98,7 @@ Deno.serve(async (req: Request) => {
       const p8 = [params[0], params[1], params[2], d.label, params[3], params[4], params[5], params[6]];
       const r = await send(TEMPLATE_DOC, p8, { link: signed.signedUrl, filename: d.filename });
       if (!r.ok) { console.log("tpo-wa-send: failed", d.label, entryId ? "bill" : "order", entryId || orderId, r.error); return reply(req, 502, { error: `The WhatsApp message with the ${d.label} was not sent: ${r.error}${done.length ? ` (${done.join(", ")} was already sent.)` : ""}` }); }
-      await log(`📎 ${d.filename}\n\n` + TEXT_DOC.replace(/\{\{(\d+)\}\}/g, (_, n) => p8[Number(n) - 1] ?? ""), r.id);
+      await log(`📎 ${d.filename}\n\n` + TEXT_DOC.replace(/\{\{(\d+)\}\}/g, (_, n) => p8[Number(n) - 1] ?? ""), r.id, d.path);
       done.push(d.label);
     }
     console.log("tpo-wa-send: sent", done.join("+"), entryId ? "bill" : "order", entryId || orderId);

@@ -91,13 +91,13 @@ Deno.serve(async (req: Request) => {
     const ext = (String(ord.bilty_path).split(".").pop() || "pdf").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 5) || "pdf";
     picks.push({ kind: "bilty", path: ord.bilty_path, filename: `Bilty-${clean(ord.lr_no || ord.invoice_no)}.${ext}` });
   }
-  const attachments: { filename: string; content: string }[] = []; const attached: { kind: string; name: string; size: number }[] = []; let total = 0;
+  const attachments: { filename: string; content: string }[] = []; const attached: { kind: string; name: string; size: number; path: string }[] = []; let total = 0;
   for (const f of picks) {
     const { data: blob, error: de } = await admin.storage.from("tpo-proofs").download(f.path);
     if (de || !blob) return reply(req, 500, { error: `Could not read the ${f.kind} file. Upload it again.` });
     const bytes = new Uint8Array(await blob.arrayBuffer()); total += bytes.length;
     if (total > 20 * 1024 * 1024) return reply(req, 400, { error: "The attachments are bigger than 20 MB together." });
-    attachments.push({ filename: f.filename, content: toB64(bytes) }); attached.push({ kind: f.kind, name: f.filename, size: bytes.length });
+    attachments.push({ filename: f.filename, content: toB64(bytes) }); attached.push({ kind: f.kind, name: f.filename, size: bytes.length, path: f.path }); // path: the exact file sent, for "Sent documents"
   }
 
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#111">${esc(body).replace(/\n/g, "<br>")}</div>`;
