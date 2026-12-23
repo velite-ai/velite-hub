@@ -1760,3 +1760,9 @@ img{max-width:100%;}
 @media print{.acc-line{display:none;}}
 
 .rt-hint{flex-basis:100%;color:#b45309;font-size:13px;}
+/* Courier */
+.cr-link { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; color: #1d4ed8; font: inherit; }
+.cr-in { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; } .cr-in .form-inp { width: 150px; margin: 0; } .cr-in select.form-inp { width: 112px; } .cr-in .cr-w { width: 80px; } .cr-in select.cr-u { width: 76px; }
+.cr-to { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+.cr-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.cr-hits { display: grid; gap: 4px; margin-top: 6px; } .cr-hits button { text-align: left; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px 12px; cursor: pointer; font: inherit; } .cr-hits button:hover { background: #f0fdfa; }
