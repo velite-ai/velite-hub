@@ -1,6 +1,7 @@
 // Velite Hub, Third-Party Orders: sends the dispatch details of an order to the party on WhatsApp.
 // The Hub does not hold the Meta token: it asks the CRM (crm.velite.in), which owns the shared blue-tick number, with the shared key
-// VELITE_ROUTER_KEY. Only the approved templates third_party_order_dispatched (text) and third_party_dispatch_document (invoice / bilty as the header document) are sent. Only a signed-in person with Third-Party Orders access may call this.
+// VELITE_ROUTER_KEY. Only the approved templates third_party_order_dispatched (text) and third_party_dispatch_document (invoice / bilty as the header document) are sent,
+// and {action:"reply", to, text}: a typed answer, only within 24 hours of the party's last message (WhatsApp's rule). Only a signed-in person with Third-Party Orders access may call this.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const ALLOWED_ORIGINS = ["https://hub.velite.in"];
@@ -38,6 +39,26 @@ Deno.serve(async (req: Request) => {
 
   let b: Record<string, unknown>;
   try { b = await req.json(); } catch { return reply(req, 400, { error: "Bad request" }); }
+  if (b.action === "reply") {
+    const to = String(b.to ?? "").replace(/\D/g, "").slice(-10), text = String(b.text ?? "").trim();
+    if (to.length !== 10) return reply(req, 400, { error: "Enter a 10 digit mobile number." });
+    if (!text) return reply(req, 400, { error: "Please type your reply." });
+    if (text.length > 4000) return reply(req, 400, { error: "The reply is too long (4000 letters at most)." });
+    const { data: last, error: lastErr } = await admin.from("tpo_wa_messages").select("party_id, created_at").eq("phone", to).eq("direction", "in").order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (lastErr) return reply(req, 500, { error: "Could not read the conversation. Please try again." });
+    if (!last || Date.now() - Date.parse(last.created_at) > 24 * 3600_000 - 5 * 60_000) return reply(req, 409, { error: "More than 24 hours have passed since the party's last message, so WhatsApp does not allow a typed reply now." });
+    let id: string | null = null;
+    try {
+      const r = await fetch(`${crm}/api/hub/send-text`, { method: "POST", headers: { "x-velite-key": key, "Content-Type": "application/json" }, signal: AbortSignal.timeout(25000), body: JSON.stringify({ to, text, sentBy: me?.full_name ?? "Hub" }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j?.ok) { console.log("tpo-wa-send: reply failed", r.status); return reply(req, 502, { error: `The reply was not sent: ${String(j?.error ?? (r.status === 404 ? "the CRM has not been updated for this yet." : `the CRM answered ${r.status}`)).slice(0, 400)}` }); }
+      id = j.messageId ? String(j.messageId) : null;
+    } catch (e) { console.log("tpo-wa-send: reply, no answer", String((e as Error)?.name)); return reply(req, 502, { error: "The CRM did not answer, so it is not certain that the reply went. Please check with the party before sending it again." }); }
+    const { error: logErr } = await admin.from("tpo_wa_messages").insert({ party_id: last.party_id, phone: to, direction: "out", msg_type: "text", body: text, wa_message_id: id, status: "sent", sent_by_name: me?.full_name ?? null });
+    if (logErr) console.error("tpo-wa-send: reply sent, not kept:", logErr.message);
+    return reply(req, 200, { ok: true, ...(logErr ? { warning: "The reply was sent, but it could not be saved here. Do not send it again." } : {}) });
+  }
+
   // One order, or a consignment (bill): one invoice and builty that may cover several orders of the party.
   const entryId = String(b.entry_id ?? "");
   const orderId = String(b.order_id ?? "");
