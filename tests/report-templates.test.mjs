@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildAnswers, stateFromAnswers, validateSpec, emptyLine } from "../src/lib/reportTemplates.js";
+import { buildAnswers, stateFromAnswers, validateSpec, emptyLine, lineHint, suggestItems, unitOf } from "../src/lib/reportTemplates.js";
 
 const spec = { sections: [
   { id: "checks", type: "ticks", label: "Daily checks", options: ["Balances", "pH meter"] },
@@ -29,4 +29,23 @@ test("packing day to report lines", () => {
   assert.deepEqual(l.pack_filled, [{ product: "Face Gel 50 g", qty: "1000", unit: "pcs", opt: "" }]);
   assert.equal(l.pack_packed.length, 2); assert.equal(l.pack_inproc[0].opt, "packed 400 of 2000");
   assert.deepEqual(packLinesFromDay(null).pack_filled, []);
+});
+
+const rec = {"id": "received", "type": "lines", "label": "Received", "hint": "(one line for each material)", "source": "items", "placeholder": "Material name (pick or type)", "opt": {"label": "What was received?", "options": ["Packing material received", "Raw material received & tallied"]}, "optFirst": true, "byOpt": true, "remind": true, "units": ["pcs", "kg", "gm", "ltr", "roll"], "optUnit": {"Raw material received & tallied": "kg"}, "max": 30};
+const RM = rec.opt.options[1], PM = rec.opt.options[0];
+test("received: lines under their kind, with the usual unit, and the form refills", () => {
+  const rows = [{ opt: RM, product: "Xanthan gum", qty: "100", unit: "" }, { opt: PM, product: "Softar tube", qty: "10665", unit: "" }, { opt: RM, product: "Rutin", qty: "250", unit: "gm" }, { opt: "", product: "Tape", qty: "", unit: "" }, emptyLine()];
+  const sp = { sections: [rec] }; assert.equal(validateSpec(sp), null);
+  const a = buildAnswers(sp, { lines: { received: rows } });
+  assert.equal(a[0].value, `${PM}:\n1. Softar tube 10665 pcs\n${RM}:\n1. Xanthan gum 100 kg\n2. Rutin 250 gm\nKind not chosen:\n1. Tape`);
+  assert.equal(stateFromAnswers(sp, a).lines.received.length, 4);
+});
+test("received: a missing quantity is only a reminder", () => {
+  assert.equal(lineHint(rec, { opt: PM, product: "Tape", qty: "" }), "Not filled: quantity");
+  assert.equal(lineHint(rec, emptyLine()), ""); assert.equal(lineHint(rec, { opt: PM, product: "Tape", qty: "2" }), ""); assert.equal(lineHint({ type: "lines" }, { product: "x" }), "");
+});
+test("the unit shown is the unit saved", () => { assert.equal(unitOf({ units: ["kg", "ltr"] }, {}), "kg"); assert.equal(unitOf(rec, { opt: RM, unit: "pcs" }), "pcs"); });
+test("names offered follow the kind", () => {
+  const it = [{ name: "GUM TUBE", type: "Tubes" }, { name: "XANTHAN GUM", type: "Raw Materials" }, { name: "GUM ARABIC", type: "Others" }];
+  assert.deepEqual(suggestItems(it, RM, "gum"), ["GUM ARABIC", "XANTHAN GUM"]); assert.deepEqual(suggestItems(it, PM, "gum"), ["GUM TUBE", "GUM ARABIC"]); assert.deepEqual(suggestItems(it, PM, "g"), []);
 });

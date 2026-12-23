@@ -3,8 +3,8 @@ import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { fmtD, todayISO, addDays } from "../lib/qc";
 import { dayRange } from "../lib/accountsReport";
-import { loadAuto, loadProducts, loadPackDay } from "../lib/reportAuto";
-import { buildAnswers, stateFromAnswers, emptyLine, MAX_LINES, TOMORROW } from "../lib/reportTemplates";
+import { loadAuto, loadProducts, loadPackDay, loadItems } from "../lib/reportAuto";
+import { buildAnswers, stateFromAnswers, emptyLine, unitOf, lineHint, suggestItems, MAX_LINES, TOMORROW } from "../lib/reportTemplates";
 
 const shortDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
 const dayName = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", { weekday: "long" });
@@ -29,7 +29,9 @@ export default function TemplateReport({ spec, title }) {
   const loadMine = async () => { const { data } = await supabase.from("hub_daily_reports").select("*").eq("user_id", me.id).order("report_date", { ascending: false }).limit(30); setMine(data || []); };
   useEffect(() => { loadMine(); }, []); // eslint-disable-line
   const autoKeys = useMemo(() => (spec.sections || []).filter((s) => s.type === "counts").flatMap((s) => s.items.filter((i) => i.auto).map((i) => i.auto)), [spec]);
-  const hasProducts = (spec.sections || []).some((s) => s.type === "lines" && s.product !== false);
+  const hasProducts = (spec.sections || []).some((s) => s.type === "lines" && s.product !== false && s.source !== "items");
+  const hasItems = (spec.sections || []).some((s) => s.source === "items"); const [items, setItems] = useState([]); const [near, setNear] = useState(""); // near = the line being typed in
+  useEffect(() => { if (hasItems) loadItems().then(setItems).catch(() => {}); }, [hasItems]);
   useEffect(() => { if (hasProducts) loadProducts().then(setProducts); }, [hasProducts]);
   useEffect(() => { let live = true; setAuto({}); if (autoKeys.length) loadAuto(autoKeys, me, dayRange(date)).then((a) => { if (live) setAuto(a); }); return () => { live = false; }; }, [date, autoKeys, me.id]); // eslint-disable-line
   useEffect(() => { if (shown.current !== date) { shown.current = date; dirty.current = false; } if (dirty.current) return; setStRaw(stateFromAnswers(spec, current?.answers)); }, [date, current?.id, current?.updated_at, spec]); // eslint-disable-line
@@ -78,14 +80,18 @@ export default function TemplateReport({ spec, title }) {
                 </label>; })}</div></div>;
           if (sec.type === "lines") return <div key={sec.id}>{head(<span className="small-muted">{sec.hint || ""}{sec.auto && autoL?.[sec.auto]?.length ? " (filled from Packing entries; change it if wrong)" : ""}</span>)}
             {sec.auto && autoL?.[sec.auto]?.length > 0 && <button type="button" className="link-btn" style={{ marginBottom: 6 }} onClick={() => setSt((x) => ({ ...x, lines: { ...x.lines, [sec.id]: autoL[sec.auto] } }))}>↻ Refill from Packing</button>}
-            {lines(sec.id).map((r, i) => <div key={i} style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
-              {sec.product !== false && <input className="form-inp" list="rt-products" style={{ flex: 2, minWidth: 180 }} placeholder="Product (pick or type)" value={r.product} onChange={(e) => setLine(sec.id, i, { product: e.target.value })} />}
-              {sec.opt && <select className="form-inp" style={{ flex: 1, minWidth: 120 }} value={r.opt} onChange={(e) => setLine(sec.id, i, { opt: e.target.value })}><option value="">{sec.opt.label}</option>{sec.opt.options.map((o) => <option key={o}>{o}</option>)}</select>}
+            {lines(sec.id).map((r, i) => { const lid = `${sec.id}-${i}`, mine2 = sec.source === "items"; const kind = sec.opt && <select className="form-inp" style={{ flex: 1, minWidth: 120 }} value={r.opt} onChange={(e) => setLine(sec.id, i, { opt: e.target.value })}><option value="">{sec.opt.label}</option>{sec.opt.options.map((o) => <option key={o}>{o}</option>)}</select>;
+              return <div key={i} style={{ display: "flex", gap: 6, marginBottom: 6, flexWrap: "wrap" }}>
+              {sec.optFirst && kind}
+              {sec.product !== false && <input className="form-inp" list={mine2 ? (near === lid ? "rt-items" : undefined) : "rt-products"} style={{ flex: 2, minWidth: 180 }} placeholder={sec.placeholder || "Product (pick or type)"} value={r.product} onFocus={mine2 ? () => setNear(lid) : undefined} onChange={(e) => setLine(sec.id, i, { product: e.target.value })} />}
+              {mine2 && near === lid && <datalist id="rt-items">{suggestItems(items, r.opt, r.product).map((n) => <option key={n} value={n} />)}</datalist>}
+              {!sec.optFirst && kind}
               {sec.qty !== false && <input className="form-inp" type="number" min="0" inputMode="decimal" style={{ width: 110 }} placeholder="Qty" value={r.qty} onChange={(e) => setLine(sec.id, i, { qty: e.target.value })} />}
-              {sec.units ? <select className="form-inp" style={{ width: 80 }} value={r.unit || sec.units[0]} onChange={(e) => setLine(sec.id, i, { unit: e.target.value })}>{sec.units.map((u) => <option key={u}>{u}</option>)}</select> : sec.unit ? <span className="small-muted" style={{ alignSelf: "center" }}>{sec.unit}</span> : null}
+              {sec.units ? <select className="form-inp" style={{ width: 80 }} value={unitOf(sec, r)} onChange={(e) => setLine(sec.id, i, { unit: e.target.value })}>{sec.units.map((u) => <option key={u}>{u}</option>)}</select> : sec.unit ? <span className="small-muted" style={{ alignSelf: "center" }}>{sec.unit}</span> : null}
               {lines(sec.id).length > 1 && <button type="button" className="link-btn" onClick={() => set("lines", sec.id, lines(sec.id).filter((_, k) => k !== i))}>Remove</button>}
-            </div>)}
-            {lines(sec.id).length < MAX_LINES && <button type="button" className="link-btn" onClick={() => set("lines", sec.id, [...lines(sec.id), emptyLine()])}>＋ Add another</button>}</div>;
+              {lineHint(sec, r) && <small className="rt-hint">{lineHint(sec, r)}</small>}
+            </div>; })}
+            {lines(sec.id).length < (sec.max || MAX_LINES) && <button type="button" className="link-btn" onClick={() => set("lines", sec.id, [...lines(sec.id), { ...emptyLine(), opt: sec.optFirst ? lines(sec.id).at(-1).opt : "" }])}>＋ Add another</button>}</div>;
           if (sec.type === "pick") { const p = st.pick[sec.id] || {}; return <div key={sec.id}>{head(null)}
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <select className="form-inp" style={{ maxWidth: 300 }} value={p.value || ""} onChange={(e) => set("pick", sec.id, { ...p, value: e.target.value })}><option value="">Choose…</option>{sec.options.map((o) => <option key={o}>{o}</option>)}</select>

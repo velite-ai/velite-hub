@@ -22,6 +22,18 @@ export async function loadProducts() {
   return out.sort((a, b) => a.localeCompare(b));
 }
 
+// names in the Purchase app's item list (kept in the Hub), once each: offered while typing what was received
+export async function loadItems() {
+  const PAGE = 1000, page = (i) => supabase.from("hub_pv_items").select("name,item_type").order("name").order("id").range(i * PAGE, i * PAGE + PAGE - 1).then((r) => r.data || []);
+  const seen = new Set(), out = [];
+  for (let from = 0; from < 20; from += 4) { // four pages at a time
+    const got = await Promise.all([0, 1, 2, 3].map((k) => page(from + k)));
+    for (const x of got.flat()) { const name = String(x.name || "").replace(/\s+/g, " ").trim(), k = name.toLowerCase(); if (name && !seen.has(k)) { seen.add(k); out.push({ name, type: x.item_type || "" }); } }
+    if (got[3].length < PAGE) break;
+  }
+  return out;
+}
+
 import { packLinesFromDay } from "./packReportLines";
 export async function loadPackDay(isoDate) {
   const { data, error } = await supabase.rpc("prod_pack_day", { p_date: isoDate });

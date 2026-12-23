@@ -1758,3 +1758,5 @@ img{max-width:100%;}
 .acc-btn:hover{border-color:#1d4ed8;color:#1d4ed8;}
 .acc-tbl td{vertical-align:top;}
 @media print{.acc-line{display:none;}}
+
+.rt-hint{flex-basis:100%;color:#b45309;font-size:13px;}
