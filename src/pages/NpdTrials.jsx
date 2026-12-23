@@ -5,6 +5,9 @@ import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, Field, Modal } from "../components/ui";
 import { downloadCsv } from "../lib/csv";
 import { npdPdf } from "../lib/npdPdf";
+import { npdSheetPdf } from "../lib/npdSheetPdf";
+import { phText } from "../lib/npdSheet";
+import { useSheetCompany } from "../components/NpdSheetCompany";
 import { trialState, nextVersion, r2 } from "../lib/npd";
 import { guessTemplate, trialChecks } from "../lib/npdCheck";
 import { ImportTrials } from "./NpdTools";
@@ -119,15 +122,13 @@ function BatchSheet({ trial: t, items, formula, project, canEdit, reload }) {
   const total = r2(items.reduce((s, i) => s + (Number(i.percentage) || 0), 0));
   const groups = []; items.forEach((i) => { const k = String(i.phase || "").trim() || "—"; let x = groups.find((y) => y.k === k); if (!x) { x = { k, rows: [] }; groups.push(x); } x.rows.push(i); }); groups.sort((a, b) => a.k.localeCompare(b.k));
   let n = 0;
-  const pdf = async (mode) => { try { await npdPdf({ mode, landscape: false, title: `Trial batch sheet: ${t.batch_no || ""}`, fileName: `batch-sheet-${t.batch_no || "trial"}.pdf`,
-    subtitle: [project.product_name, project.code, project.client_name, formula && `Formula v${formula.version_number}`, t.trial_date && fmtDate(t.trial_date), g && `Batch ${fmtG(g)}`, t.prepared_by && `Prepared by ${t.prepared_by}`, project.confidential && "CONFIDENTIAL"].filter(Boolean).join(" · "),
-    head: ["Sr", "Ingredient / INCI", "Phase", "%", g ? "Qty" : "Qty (set batch size)", "Weighed", "Actual"], rows: groups.flatMap((x) => x.rows).map((i, k) => [k + 1, i.ingredient_name + (i.trade_name && i.trade_name !== i.ingredient_name ? ` (${i.trade_name})` : ""), i.phase || "", (Number(i.percentage) || 0).toFixed(4), g ? fmtG(qty(i)) : "", w[i.id]?.w ? "Yes" : "[   ]", w[i.id]?.actual ?? ""]),
-    totalRow: ["", "Total", "", total.toFixed(4), g ? fmtG(g) : "", "", ""], columnStyles: { 3: { halign: "right" }, 4: { halign: "right" } },
-    extra: (doc) => { const y = doc.lastAutoTable.finalY + 40; doc.setFontSize(9); doc.text("Prepared by: ______________________", 28, y); doc.text("Checked by: ______________________", 300, y); } }); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
+  const [company, companyBox] = useSheetCompany(project, canEdit);
+  const pdf = async (mode) => { try { await npdSheetPdf("batch", { code: project.code, version: formula.version_number, product: project.product_name || project.code, company, client: project.client_name, date: t.trial_date && fmtDate(t.trial_date), batchNo: t.batch_no, grams: g, purpose: t.purpose,
+    preparedBy: t.prepared_by, checkedBy: t.checked_by, ph: phText(formula.ph_min, formula.ph_max), confidential: project.confidential, printed: fmtDate(todayISO()), weighed: w, lines: groups.flatMap((x) => x.rows) }, `batch-sheet-${t.batch_no || "trial"}.pdf`, mode); } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); } };
   if (!formula) return <div className="rg-note amber">This trial has no formula linked. Use <b>Edit Trial</b> to choose one.</div>;
   return (
     <div>
-      <div className="fx-bs-h"><div><h4 style={{ margin: 0 }}>Trial Batch Sheet</h4><div className="small-muted">Formula: version {formula.version_number}</div></div><span className="fx-sp" /><button className="btn-ghost sm" onClick={() => pdf("download")}>⬇ PDF</button><button className="btn-ghost sm" onClick={() => pdf("print")}>🖨 Print</button></div>
+      <div className="fx-bs-h"><div><h4 style={{ margin: 0 }}>Trial Batch Sheet</h4><div className="small-muted">Formula: version {formula.version_number}</div></div><span className="fx-sp" />{companyBox}<button className="btn-ghost sm" onClick={() => pdf("download")}>⬇ PDF</button><button className="btn-ghost sm" onClick={() => pdf("print")}>🖨 Print</button></div>
       <div className="fx-size"><label>Batch Size: <input className="form-inp" style={{ width: 110 }} inputMode="decimal" value={size} onChange={(e) => setSize(e.target.value)} disabled={!canEdit} /></label>
         <select className="inp inp-filter" value={unit} onChange={(e) => setUnit(e.target.value)} disabled={!canEdit}><option value="g">g</option><option value="kg">kg</option></select>
         {canEdit && <button className="btn-primary sm" onClick={saveSize} disabled={busy}>Save</button>}

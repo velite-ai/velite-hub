@@ -17,6 +17,9 @@ export async function npdPdf({ title, subtitle, head, rows, fileName, landscape 
     didDrawPage: () => { doc.setFontSize(7.5); doc.setTextColor(120); doc.text(footer, 28, H - 14); doc.text(`Page ${doc.internal.getNumberOfPages()}`, W - 28, H - 14, { align: "right" }); doc.setTextColor(0); },
   });
   if (extra) extra(doc, autoTable);
+  outputPdf(doc, fileName, mode);
+}
+export function outputPdf(doc, fileName, mode) {
   if (mode === "download") { doc.save(fileName); return; }
   // print: load the PDF in a hidden frame and open the browser's print box (falls back to a new tab)
   const url = URL.createObjectURL(doc.output("blob"));

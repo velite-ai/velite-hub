@@ -3,7 +3,7 @@
 import logo from "../assets/velite-logo.png";
 import { money, dmy } from "./quoteRules";
 
-const loadLogo = () => new Promise((res) => {
+export const loadLogo = () => new Promise((res) => {
   const img = new Image(); img.onload = () => { const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext("2d").drawImage(img, 0, 0); res({ data: c.toDataURL("image/png"), w: img.naturalWidth, h: img.naturalHeight }); };
   img.onerror = () => res(null); img.src = logo;
 });
