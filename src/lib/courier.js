@@ -102,6 +102,17 @@ export function parseTracker(rows, addresses = [], from = "2026-01-01", parties 
   }
   return out;
 }
+// Goods already here from the Console often have no docket no.: the same party, courier company and nearest date in the old sheet is the same courier.
+// Orders before 9 Oct 2026 were all marked dispatched on 8 Oct, so for that day an earlier sheet date (up to 40 days) also fits. One sheet row joins one courier.
+export function joinGoods(rows, goods) {
+  const open = goods.filter((g) => fromElsewhere(g) && live(g) && !g.sheet_ref && !key(g.docket_no) && g.sent_on), taken = new Set(goods.map((g) => key(g.docket_no)).filter(Boolean)), pairs = [];
+  const inv = (t) => (String(t || "").toUpperCase().match(/\bV-?\s?\d{4}\b/) || [""])[0].replace(/\D/g, "");
+  rows.forEach((r, i) => { if (!isGoods(r.type) || !r.docket || taken.has(key(r.docket))) return; const on = r.sent_on || r.on;
+    open.forEach((g, j) => { if (g.vendor !== r.vendor || !matchName(r.name, [{ k: nameKey(g.to_name), kind: "x" }])) return; const d = Math.round((Date.parse(on) - Date.parse(g.sent_on)) / 864e5), a = inv(`${r.contents} ${r.note}`), b = inv(g.invoice_no); if (a && b && a !== b) return;
+      if ((a && a === b) || (d <= 4 && d >= (g.sent_on === "2026-10-08" ? -40 : -4))) pairs.push([a && a === b ? -1 : Math.abs(d), i, j]); }); });
+  const ri = new Set(), gj = new Set(), out = rows.slice(); pairs.sort((x, y) => x[0] - y[0] || y[1] - x[1]).forEach(([, i, j]) => { if (ri.has(i) || gj.has(j)) return; ri.add(i); gj.add(j); out[i] = { ...rows[i], join_id: open[j].id }; });
+  return out;
+}
 export const addDays = (iso, n) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 // ---- the address list (Excel): Kind, Name, Contact, Address, City, State, PIN, Phone, Franchisee code, Third-party name, Check
 export const ADDR_HEAD = ["Kind", "Name", "Contact", "Address", "City", "State", "PIN", "Phone", "Franchisee code", "Third-party name", "Check"];
