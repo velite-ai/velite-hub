@@ -88,6 +88,18 @@ export function parseSlip(v) {
   return { row: { boxes, packed_on: day, slip_no: String(v.slip_no || "").trim() || null, note: String(v.note || "").trim() || null } };
 }
 
+// Editing a packing slip: things worth a second look (reminders only, the change still saves).
+// row = the order the slip is on now; used = its boxes already sent or on a lorry
+export function slipEditNotes({ slip, row, form, today }) {
+  const out = [], moved = form.order_id !== row.id, boxes = Math.round(Number(String(form.boxes ?? "").replace(/,/g, ""))) || 0;
+  const used = n(row.packed) - n(row.balance), left = n(row.packed) - n(slip.boxes) + (moved ? 0 : boxes);
+  if (used > left) out.push(`${used} box${used === 1 ? " is" : "es are"} already sent or on a lorry for this order, but only ${left} would be packed.`);
+  if (moved) out.push("The slip moves to another order. The invoice value and payment typed on the old order stay there.");
+  if (form.packed_on && form.packed_on > today) out.push("The date is after today: the boxes will not show until that day.");
+  return out;
+}
+export const lastEdit = (slip) => { const e = (slip?.edits || []).at(-1); return e ? { by: e.by, at: e.at, boxes: n(e.was?.boxes) } : null; };
+
 // ---- Phase 2: tick boxes for today's lorry, and group the day's bills by how they are sent ----
 
 // A tick for one party: quantities per order become ONE bill with one line per order (the party's single invoice / builty).
