@@ -74,6 +74,10 @@ function Users() {
     const r = await run(supabase.rpc("hub_admin_set_npd", { p_user: p.id, p_view: view, p_edit: edit }), "NPD access updated");
     if (r.ok) profiles.reload();
   };
+  const setCourier = async (p) => {
+    const r = await run(supabase.rpc("hub_admin_set_courier", { p_user: p.id, p_on: !p.courier_access }), "Courier access updated");
+    if (r.ok) profiles.reload();
+  };
   const setTpo = async (p) => {
     const r = await run(supabase.rpc("hub_admin_set_tpo", { p_user: p.id, p_on: !p.tpo_access }), "Third-party orders access updated");
     if (r.ok) profiles.reload();
@@ -151,6 +155,7 @@ function Users() {
             <th title="Quote history, customers and (soon) making and sending quotes. Shows prices.">Quotes</th>
             <th title="New-product projects and formulas">NPD</th>
             <th title="Parties, rates, approvals and orders. Even managers need this tick. View = look only.">Third-party</th>
+            <th title="Address book, sample requests, labels, dockets and courier costs.">Courier</th>
             <th>Status</th><th>Actions</th>
           </tr></thead>
           <tbody>
@@ -195,6 +200,7 @@ function Users() {
                     {!p.tpo_access && [["needs", "View raw"], ["packing", "View pack"]].map(([k, l]) => (
                       <span key={k}>{cb((p.tpo_views || []).includes(k), () => setTpoViews(p, k), l, "Look and download only. No rates or prices, nothing can be changed.")}</span>))}
                   </>}</td>
+                  <td>{owner ? all : cb(!!p.courier_access, () => setCourier(p), "", "Address book, sample requests, labels, docket numbers and courier costs.")}</td>
                   <td><span className={`ac-chip ${p.status === "approved" ? "ac-on" : "ac-off"}`}>{p.status}</span></td>
                   <td className="ac-act">
                     {p.id !== me.id && (p.status === "approved"

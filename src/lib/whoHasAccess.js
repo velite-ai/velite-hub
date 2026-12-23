@@ -7,6 +7,7 @@ const ADMIN = "Admin → Users";
 export const APPS = [
   { k: "tpo", name: "Third-Party Orders", where: ADMIN, of: (p) => p.tpo_access ? F() : (p.tpo_views || []).length ? P(`Look only: ${[(p.tpo_views || []).includes("needs") && "raw material needed", (p.tpo_views || []).includes("packing") && "packing materials"].filter(Boolean).join(", ")}`) : null },
   { k: "dispatch", name: "Dispatch", where: `${ADMIN} (Third-party)`, of: (p) => p.tpo_access ? F() : null },
+  { k: "courier", name: "Courier", where: ADMIN, of: (p) => p.courier_access ? F("Also sees courier costs") : null },
   { k: "master", name: "Party master", where: `${ADMIN} (Third-party)`, of: (p) => p.tpo_access ? F() : p.party_master_access ? P("Party details only: no orders, rates or credit terms") : null },
   { k: "production", name: "Production", where: "Production → Access & audit", of: (p) => { const a = [p.production_access && "own batches and formula for the day", p.production_plan_access && "planning", p.production_store_access && "store (tick Dispensed)"].filter(Boolean); return a.length ? P(cap(a.join(", "))) : null; } },
   { k: "quotes", name: "Quotes", where: ADMIN, of: (p) => p.quotes_admin ? F("Sees BOM cost and approves") : p.quotes_access ? P(`Makes and shares quotes; cannot see BOM cost or approve${p.gst_access ? ". Confirms GST rates" : ""}`) : p.gst_access ? P("HSN & GST rates only") : null },
