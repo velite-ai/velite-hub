@@ -5,7 +5,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { fmtDate, fmtDateTime, todayISO, addDaysISO } from "../lib/dates";
 import { downloadCsv } from "../lib/csv";
-import { TYPES, KINDS, VENDORS, PACKING, SENDERS, STATE, ADDR_HEAD, typeFor, senderFor, isGoods, guessVendor, trackOf, toKg, kgText, live, fromElsewhere, stateOf, warningsOf, placeOf, monthsOf, pick, byType, shareText, key, nameKey, parseTracker, partyNames, parseAddresses } from "../lib/courier";
+import { TYPES, KINDS, VENDORS, PACKING, SENDERS, STATE, ADDR_HEAD, typeFor, senderFor, isGoods, guessVendor, trackOf, toKg, kgText, live, fromElsewhere, stateOf, warningsOf, placeOf, monthsOf, pick, byType, shareText, key, nameKey, parseTracker, joinGoods, partyNames, parseAddresses } from "../lib/courier";
 import { LABEL_SIZES, drawLabels, labelList } from "../lib/courierLabel";
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -234,7 +234,9 @@ function LoadOld({ onClose, onDone }) {
     setD({ addr, track, n: track ? parseTracker(track).length : 0 }); if (!addr && !track) toast("No address list or courier sheet was found in this file.", "err"); } catch { toast("Could not read this file.", "err"); } setBusy(""); };
   const send = async (fn, rows, label) => { const t = { added: 0, completed: 0, skipped: 0 }; for (let i = 0; i < rows.length; i += 150) { setBusy(`${label} ${i + 1} to ${Math.min(i + 150, rows.length)} of ${rows.length}…`); const r = await run(supabase.rpc(fn, { p_rows: rows.slice(i, i + 150) })); if (!r.ok) return null; for (const k in t) t[k] += r.data?.[k] || 0; } return t; };
   const go = async () => { const out = {}; if (d.addr?.length) { out.a = await send("courier_import_addresses", d.addr, "Addresses"); if (!out.a) { setBusy(""); onDone(); return; } }
-    if (d.track) { const { data, error } = await supabase.from("courier_addresses").select("id, name, kind").eq("active", true).limit(1000); if (error) { toast("Could not read the address book.", "err"); setBusy(""); return; } out.c = await send("courier_import_history", parseTracker(d.track, data, "2026-01-01", partyNames(frPartners.rows.map((p) => p.name), tpoParties.rows.map((p) => p.name))), "Couriers"); }
+    if (d.track) { const { data, error } = await supabase.from("courier_addresses").select("id, name, kind").eq("active", true).limit(1000); if (error) { toast("Could not read the address book.", "err"); setBusy(""); return; }
+      const g = await supabase.from("couriers").select("id, type, origin, vendor, docket_no, sent_on, to_name, invoice_no, sheet_ref, cancelled_at").in("origin", ["console", "dispatch"]).order("sent_on", { ascending: false }).limit(1000); if (g.error) { toast("Could not read the couriers already here.", "err"); setBusy(""); return; }
+      out.c = await send("courier_import_history", joinGoods(parseTracker(d.track, data, "2026-01-01", partyNames(frPartners.rows.map((p) => p.name), tpoParties.rows.map((p) => p.name))), g.data), "Couriers"); }
     setBusy(""); setDone(out); onDone(); };
   return <Modal title="Load old records" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button>{!done && <button className="btn-primary" disabled={!d || !!busy || (!d.addr && !d.track)} onClick={go}>Load</button>}</>}>
     <p style={{ marginTop: 0 }}>Choose the Excel file with the old addresses and this year's courier sheet. Loading the same file again does no harm: nothing is entered twice.</p>

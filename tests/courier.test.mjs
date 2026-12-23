@@ -24,3 +24,10 @@ test("labels: one per box, any size, long addresses fit", () => {
   assert.equal(labelList([r]).length, 5); assert.equal(labelList([r], false).length, 1); assert.equal(labelList([{ ...r, packing: "Envelope" }]).length, 1);
   assert.equal(drawLabels({ jsPDF }, [r], "a4x4").getNumberOfPages(), 2); assert.equal(drawLabels({ jsPDF }, [r], "roll").getNumberOfPages(), 5); });
 test("message and totals", () => { const r = { type: "tp_sample", to_name: "R", vendor: "Trackon", docket_no: "5001", sent_on: "2026-12-01", contents: "Cream", sender: "Velite Healthcare", charge: 80 }; assert.match(C.shareText(r), /Docket no\.: 5001/); assert.equal(C.byType([r]).tp_sample.charge, 80); assert.equal(C.pick([r], { q: "5001" }).length, 1); assert.equal(C.pick([r], { type: "lab" }).length, 0); });
+test("goods from the Console without a docket join their row in the old sheet, once", () => {
+  const g = (id, to_name, sent_on, more) => ({ id, to_name, sent_on, vendor: "Trackon", origin: "console", docket_no: null, ...more }), r = (name, on, docket, more) => ({ name, on, sent_on: on, docket, vendor: "Trackon", type: "fr_goods", contents: "1CASE +BILL", ...more });
+  const ids = (rows, goods) => C.joinGoods(rows, goods).map((x) => x.join_id || null);
+  assert.deepEqual(ids([r("M/s VIKAS PHARMA", "2026-11-03", "1"), r("VIKAS PHARMA", "2026-11-04", "2")], [g("a", "VIKAS PHARMA", "2026-11-04")]), [null, "a"]);
+  assert.deepEqual(ids([r("NEO NEEDS", "2026-09-19", "3")], [g("b", "NEO NEEDS", "2026-10-08")]), ["b"]); assert.deepEqual(ids([r("NEO NEEDS", "2026-09-19", "3")], [g("b", "NEO NEEDS", "2026-10-09")]), [null]);
+  assert.deepEqual(ids([r("NEO NEEDS", "2026-11-04", "4")], [g("c", "NEO NEEDS", "2026-11-04", { vendor: "DTDC" })]), [null]); assert.deepEqual(ids([r("NEO NEEDS", "2026-11-04", "4")], [g("c", "NEO NEEDS", "2026-11-04", { sheet_ref: "S:1" })]), [null]);
+  assert.deepEqual(ids([r("NEO NEEDS", "2026-11-04", "5", { type: "fr_sample" })], [g("d", "NEO NEEDS", "2026-11-04")]), [null]); assert.deepEqual(ids([r("NEO NEEDS", "2026-11-04", "77")], [g("e", "NEO NEEDS", "2026-11-04"), g("f", "X", "2026-11-04", { docket_no: "77" })]), [null]); });
