@@ -4,8 +4,10 @@ import { useData, toast } from "../lib/data";
 import { fmtDate, todayISO } from "../lib/dates";
 import { Empty, useConfirm } from "../components/ui";
 import { downloadCsv } from "../lib/csv";
-import { npdPdf } from "../lib/npdPdf";
-import { formulaTotal, nextVersion, latestFormula, batchSheet, r2 } from "../lib/npd";
+import { npdSheetPdf } from "../lib/npdSheetPdf";
+import { phText } from "../lib/npdSheet";
+import { useSheetCompany } from "../components/NpdSheetCompany";
+import { formulaTotal, nextVersion, latestFormula, batchSheet, catLabel, r2 } from "../lib/npd";
 import { formulaChecks, guessTemplate } from "../lib/npdCheck";
 import { ImportFormula, CloneFormula, NewVersion } from "./NpdTools";
 
@@ -95,17 +97,12 @@ function FormulaView({ project, canEdit, formula, formulas, items, prevItems, in
   const changeStatus = async (v) => { setStatus(v); if (!dirty) { const r = await supabase.from("npd_formulas").update({ status: v }).eq("id", formula.id); if (r.error) toast(r.error.message, "err"); else { toast("Status updated"); onSaved(); } } else setDirty(true); };
   const outLines = ordered.filter((l) => l.ingredient_name.trim());
   const exportCsv = () => downloadCsv(`formula-${project.code}-v${formula.version_number}.csv`, [["Phase", "Ingredient", "Trade name", "%", "Role", "Remarks"], ...outLines.map((l) => [l.phase, l.ingredient_name, l.trade_name, l.percentage, l.role_note, l.remarks]), ["", "Total", "", total.toFixed(2), "", ""]]);
+  const [company, companyBox] = useSheetCompany(project, canEdit);
   const pdf = async (mode) => {
-    const sh = size ? batchSheet(outLines.map((l) => ({ ...l, percentage: nm(l.percentage) || 0 })), size) : null;
-    const rows = outLines.map((l, i) => [l.phase, l.ingredient_name + (l.trade_name && l.trade_name !== l.ingredient_name ? ` (${l.trade_name})` : ""), nm(l.percentage) == null ? "" : String(nm(l.percentage)), ...(sh ? [sh[i].grams >= 1000 ? `${(sh[i].grams / 1000).toFixed(3)} kg` : `${sh[i].grams} g`] : []), l.role_note, l.remarks]);
     try {
-      await npdPdf({ mode, landscape: false, title: `Formula v${formula.version_number}: ${project.product_name || project.code}`, fileName: `formula-${project.code}-v${formula.version_number}.pdf`,
-        subtitle: [project.code, project.client_name, project.brand_name && `Brand: ${project.brand_name}`, `Status: ${status}`, formula.version_date && fmtDate(formula.version_date), formula.prepared_by && `Prepared by ${formula.prepared_by}`, (meta.ph_min !== "" || meta.ph_max !== "") && `pH ${meta.ph_min || "?"} to ${meta.ph_max || "?"}`, size && `Batch of ${size} kg`, project.confidential && "CONFIDENTIAL"].filter(Boolean).join(" · "),
-        head: ["Phase", "Ingredient", "%", ...(sh ? [`For ${size} kg`] : []), "Role", "Remarks"], rows, totalRow: ["", "Total", total.toFixed(2), ...(sh ? [""] : []), "", ""], columnStyles: { 2: { halign: "right" } },
-        extra: (doc) => { let y = doc.lastAutoTable.finalY + 18; const H = doc.internal.pageSize.getHeight(); const line = (t, bold) => { if (y > H - 50) { doc.addPage(); y = 40; } doc.setFont("helvetica", bold ? "bold" : "normal"); doc.setFontSize(bold ? 10 : 8.5); doc.text(doc.splitTextToSize(t, 530), 28, y); y += bold ? 14 : 11 * Math.ceil(t.length / 120); };
-          line(`Completeness check: ${chk.verdict.label} (score ${chk.score}/100)`, true); chk.items.filter((i) => i.level === "bad" || i.level === "warn").forEach((i) => line(`${i.level === "bad" ? "FIX" : "CHECK"}: ${i.title}${i.detail ? ` - ${i.detail}` : ""}`));
-          if (chk.cost.perKg) { y += 4; line(`Raw material cost about Rs ${chk.cost.perKg.toFixed(2)} per kg (${chk.cost.coveredPct}% of the formula has a price)`); }
-          if (meta.notes) { y += 4; line("Chemist notes", true); line(meta.notes); } } });
+      await npdSheetPdf("formula", { code: project.code, version: formula.version_number, product: project.product_name || project.code, company, client: project.client_name, category: catLabel(project.product_category), status: STATUSES.find((x) => x[0] === status)?.[1] || status,
+        date: formula.version_date && fmtDate(formula.version_date), preparedBy: formula.prepared_by || formula.created_by_name, ph: phText(meta.ph_min, meta.ph_max), confidential: project.confidential, printed: fmtDate(todayISO()), notes: meta.notes, reason: meta.reason, grams: (nm(size) || 0) * 1000,
+        lines: outLines.map((l) => ({ ...l, percentage: nm(l.percentage) || 0 })) }, `formula-${project.code}-v${formula.version_number}.pdf`, mode);
     } catch (e) { toast(`Could not make the PDF: ${e?.message || e}`, "err"); }
   };
   const idx = formulas.findIndex((f) => f.id === formula.id);
@@ -123,6 +120,7 @@ function FormulaView({ project, canEdit, formula, formulas, items, prevItems, in
         {canEdit && <button className="btn-ghost sm" onClick={() => onClone(outLines)} title="Copy this formula as a new version here, or into another project">⧉ Clone</button>}
         <button className="btn-ghost sm" onClick={exportCsv}>📗 Excel</button>
         {canEdit && <button className="btn-ghost sm" onClick={() => setImporting(true)}>⬆ Import</button>}
+        {companyBox}
         <button className="btn-ghost sm" onClick={() => pdf("print")}>🖨 Print</button>
         <button className="btn-ghost sm" onClick={() => pdf("download")}>⬇ PDF</button>
         {canEdit && <button className="btn-ghost sm fx-del" onClick={onDelete}>🗑 Delete</button>}
