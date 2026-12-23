@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
 import { toast } from "../lib/data";
 import { fmtDateTime } from "../lib/dates";
+import { openSentFile } from "./SentDocuments";
+import { docLabel } from "../lib/sentDocs";
 import { Field, Modal, useConfirm } from "./ui";
 import { dispatchMail, dispatchGaps, parseEmails, whatsappPreview, whatsappDocPreview, mobile10 } from "../lib/dispatchMail";
 
@@ -10,7 +12,7 @@ export default function TpSendToParty({ row, partyEmail, partyPhone, compact }) 
   const col = row.entry_id ? "entry_id" : "order_id"; // a consignment (bill) or one order
   const [log, setLog] = useState([]); const [wlog, setWlog] = useState([]); const [open, setOpen] = useState(false); const [wopen, setWopen] = useState(false); const [ask, dialog] = useConfirm();
   const load = useCallback(async () => {
-    const { data } = await supabase.from("tpo_dispatch_mails").select("id, to_addrs, cc_addrs, subject, body, status, error, sent_by_name, sent_at").eq(col, row.id).order("sent_at", { ascending: false });
+    const { data } = await supabase.from("tpo_dispatch_mails").select("id, to_addrs, cc_addrs, subject, body, status, error, sent_by_name, sent_at, attachments").eq(col, row.id).order("sent_at", { ascending: false });
     setLog(data || []);
     const w = await supabase.from("tpo_wa_messages").select("id, phone, status, sent_by_name, created_at").eq(col, row.id).eq("direction", "out").order("created_at", { ascending: false });
     setWlog(w.data || []);
@@ -30,7 +32,7 @@ export default function TpSendToParty({ row, partyEmail, partyPhone, compact }) 
         {sent.length > 0 && <span className="small-muted" style={{ color: "#15803d", fontWeight: 700 }}>✔ Sent {fmtDateTime(sent[0].sent_at)}</span>}
       </div>
       {log.length > 0 && <div style={{ marginTop: 6 }}>{log.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }} title={m.error || m.subject}>
-        {m.status === "sent" ? "✔" : "✖"} {fmtDateTime(m.sent_at)} · {m.sent_by_name || "—"} · to {m.to_addrs.join(", ")}{(m.attachments || []).length > 0 && <> · 📎 {m.attachments.map((a) => a.kind).join(" + ")}</>}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
+        {m.status === "sent" ? "✔" : "✖"} {fmtDateTime(m.sent_at)} · {m.sent_by_name || "—"} · to {m.to_addrs.join(", ")}{(m.attachments || []).length > 0 && <> · {m.attachments.map((a, i) => a.path ? <button key={i} type="button" className="link-btn" title={a.name} onClick={() => openSentFile(a.path)}>📎 {docLabel(a.kind)}</button> : <span key={i}>📎 {docLabel(a.kind)} </span>)}</>}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
       {wlog.length > 0 && <div style={{ marginTop: 6 }}>{wlog.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }}>💬 ✔ {fmtDateTime(m.created_at)} · {m.sent_by_name || "—"} · WhatsApp to {m.phone}</div>)}</div>}
       {wopen && <WaPreview row={row} phone0={mobile10(row.contact_no) || mobile10(partyPhone)} alreadySent={wlog.length > 0} ask={ask} onClose={() => setWopen(false)} onDone={() => { setWopen(false); load(); }} />}
       {open && <Preview row={row} to0={to0} partyHasEmail={!!partyEmail} alreadySent={sent.length > 0} ask={ask} onClose={() => setOpen(false)} onDone={() => { setOpen(false); load(); }} onFail={load} />}
