@@ -132,3 +132,12 @@ test("invoice value is typed, not the order value; a bill carries it only when t
   const part = buildTick({ party: "ACME", orders: [r1], qty: { a: "4" }, how: "", names: [], day: "d" });
   assert.equal(part.row.amount, null); assert.equal(part.row.received, null);
 });
+
+import { slipEditNotes, lastEdit } from "../src/lib/dispatchReady.js";
+test("editing a slip: reminders only when something needs a look", () => {
+  const row = { id: "o1", packed: 20, balance: 5 }, slip = { boxes: 20 }, f = (x) => ({ slip, row, today: "2026-12-23", form: { order_id: "o1", boxes: "20", packed_on: "2026-12-22", ...x } });
+  assert.deepEqual(slipEditNotes(f({})), []); assert.deepEqual(slipEditNotes(f({ boxes: "15" })), []);
+  assert.match(slipEditNotes(f({ boxes: "14" }))[0], /15 boxes are already sent.*only 14/);
+  assert.equal(slipEditNotes(f({ order_id: "o2" })).length, 2); assert.match(slipEditNotes(f({ packed_on: "2026-12-24" }))[0], /after today/);
+});
+test("last edit of a slip", () => { assert.equal(lastEdit({}), null); assert.deepEqual(lastEdit({ edits: [{ by: "A", at: "x", was: { boxes: 8 } }] }), { by: "A", at: "x", boxes: 8 }); });
