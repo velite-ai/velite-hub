@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "../supabase";
+import NoteBox from "./NoteBox";
 import { useData, run, toast } from "../lib/data";
 import { Empty } from "./ui";
 import { fmtD, todayISO, addDays } from "../lib/qc";
@@ -130,8 +131,8 @@ export default function AccountsReport() {
         {open.length === 0 ? <div className="small-muted">Nothing open in the compliance list.</div>
           : <div style={seg}>{open.map((o) => <label key={o.key} className="ac-cb"><input type="checkbox" checked={tomorrowSel.includes(o.text)} onChange={() => toggleTomorrow(o.text)} /> {o.text}</label>)}</div>}
 
-        <h4 style={{ margin: "16px 0 6px" }}>6. Anything else? <span className="small-muted">(optional, one line)</span></h4>
-        <input className="form-inp" maxLength={160} value={other} onChange={(e) => setOther(e.target.value)} />
+        <h4 style={{ margin: "16px 0 6px" }}>6. Anything else? <span className="small-muted">(optional)</span></h4>
+        <NoteBox value={other} onChange={setOther} />
 
         <div style={{ marginTop: 14 }}><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : current ? "Update report" : "Submit report"}</button></div>
       </div>

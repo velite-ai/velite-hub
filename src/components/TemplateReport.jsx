@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
+import NoteBox from "./NoteBox";
 import { useData, run, toast } from "../lib/data";
 import { fmtD, todayISO, addDays } from "../lib/qc";
 import { dayRange } from "../lib/accountsReport";
@@ -100,7 +101,7 @@ export default function TemplateReport({ spec, title }) {
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <select className="form-inp" style={{ maxWidth: 300 }} value={t.value || ""} onChange={(e) => setSt((s) => ({ ...s, tomorrow: { ...t, value: e.target.value } }))}><option value="">Choose…</option>{TOMORROW.map((o) => <option key={o}>{o}</option>)}</select>
               {t.value === TOMORROW[1] && <input className="form-inp" style={{ flex: 1, minWidth: 200 }} placeholder="What? (a few words)" maxLength={120} value={t.note || ""} onChange={(e) => setSt((s) => ({ ...s, tomorrow: { ...t, note: e.target.value } }))} />}</div></div>; }
-          return <div key={sec.id}>{head(<span className="small-muted">(optional, one line)</span>)}<input className="form-inp" maxLength={160} value={st.line[sec.id] || ""} onChange={(e) => set("line", sec.id, e.target.value)} /></div>; })}
+          return <div key={sec.id}>{head(<span className="small-muted">(optional)</span>)}<NoteBox value={st.line[sec.id]} onChange={(v) => set("line", sec.id, v)} /></div>; })}
         <div style={{ marginTop: 14 }}><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : current ? "Update report" : "Submit report"}</button></div>
       </div>
     </>
