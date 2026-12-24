@@ -2,6 +2,8 @@ import { orderProgress, progressText, addressOptions, itemsText, linesUnits } fr
 import { partyProducts, partyOptions, linkedParty, matchByName, dispatchPrefill, applyPrefill, unlinkedCount } from "../lib/dispatchParty.js";
 import { norm, view } from "../lib/partyMaster.js";
 import { BillSend, ConsignSend, NotSentStrip, useSends } from "../components/ConsignSend";
+import { sameDocket } from "../lib/partConsign";
+import { orderIdsOf } from "../lib/consignSent";
 import DispatchReady from "../components/DispatchReady";
 import { readyRows, frReadyRows, readyStats, balanceRows, lorryGroups, howOf } from "../lib/dispatchReady.js";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -151,7 +153,7 @@ export default function Dispatch() {
               <tfoot><tr><td /><td><b>Total</b></td><td /><td>{going.length} bill{going.length === 1 ? "" : "s"}</td><td className="r"><b>{tot(going)}</b></td><td colSpan={4} /></tr></tfoot></table></div>}</div>
         <div className="fx-card"><div className="fx-card-h"><h3>Dispatched ({tot(gone)} boxes · {gone.length} bill{gone.length === 1 ? "" : "s"})</h3></div>
           {gone.length === 0 ? <Empty>Nothing dispatched yet.</Empty> :
-            <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{gone.map((e) => <Row key={e.id} e={e} actions={isConsoleLinked(e) ? <span className="small-muted">from the console</span> : <><button className="fx-mini" onClick={() => setDispatching([e])}>Details</button><BillSend entry={e} sends={sends} /><button className="fx-mini" onClick={() => { if (window.confirm("Put this bill back to “still to dispatch”?")) patch([e.id], { dispatched_on: null, lr_no: null, lr_date: null, vehicle_no: null, eway_no: null }, "Put back"); }}>Undo</button></>} />)}</tbody></table></div>}</div>
+            <div className="table-wrap"><table className="tbl dp-t">{head("")}<tbody>{gone.map((e) => <Row key={e.id} e={e} actions={isConsoleLinked(e) ? <span className="small-muted">from the console</span> : <><button className="fx-mini" onClick={() => setDispatching([e])}>Details</button><BillSend entry={e} sends={sends} /><button className="fx-mini" onClick={() => { if (window.confirm("Put this bill back to “still to dispatch”?")) patch([e.id], { dispatched_on: null, lr_no: null, lr_date: null, vehicle_no: null, eway_no: null }, "Put back"); }}>Undo</button><button className="fx-mini" style={RED} title="Take this bill off, for example when it was entered twice" onClick={() => setCancelling(e)}>Remove…</button></>} />)}</tbody></table></div>}</div>
       </>}
 
       {tab === "history" && <div className="fx-card"><div className="fx-card-h"><h3>Last 90 days: what went out, day by day</h3><span className="fx-sp" /><button className="btn-ghost sm" onClick={histCsv}>📗 Excel</button></div>
@@ -166,6 +168,7 @@ export default function Dispatch() {
   );
 }
 
+const RED = { color: "#b91c1c" };
 export function EntryForm({ entry: e, seed, day, frOrders, entries, names, onNewCarrier, onClose, onSaved, onCancel, onAnother }) {
   const { tpoOrders, tpoParties, frPartners, partyProfiles, tpoProducts, tpoCommercials, partyAddresses, dispatchEntryOrders } = useData();
   const [fullRange, setFullRange] = useState(false);
@@ -230,7 +233,7 @@ export function EntryForm({ entry: e, seed, day, frOrders, entries, names, onNew
     setBusy(false); toast(e ? "Saved" : "Boxes added"); onSaved();
   };
   return (
-    <Modal wide title={e ? "Edit bill" : "Add boxes ready for dispatch"} onClose={onClose} actions={<>{onCancel && <button className="btn-ghost" style={{ marginRight: "auto", color: "#b91c1c" }} onClick={onCancel}>Cancel this bill…</button>}{onAnother && <button className="btn-ghost" onClick={onAnother}>＋ Another consignment of this order</button>}<button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
+    <Modal wide title={e ? "Edit bill" : "Add boxes ready for dispatch"} onClose={onClose} actions={<>{onCancel && <button className="btn-ghost" style={{ marginRight: "auto", color: "#b91c1c" }} onClick={onCancel}>Remove this bill…</button>}{onAnother && <button className="btn-ghost" onClick={onAnother}>＋ Another consignment of this order</button>}<button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
       <div className="fx-tabs" style={{ marginTop: 0 }}>{[["tp", "Third-party"], ["fr", "Franchisee"]].map(([k, l]) => <button key={k} className={f.source === k ? "on" : ""} onClick={() => setF((x) => x.source === k ? x : ({ ...x, source: k, tpo_party_id: "", fr_partner_code: "" }))}>{l}</button>)}</div>
       {f.source === "fr" && !e && (open.length > 0
         ? <Field label="From the console (franchisee app)" hint="Fills party, invoice and value from the order; you still type the number of boxes."><select className="form-inp" value={f.fr_order_id} onChange={(ev) => pickFr(ev.target.value)}><option value="">— choose an order, or type below —</option>{open.map((o) => <option key={o.id} value={o.id}>{o.party_name} · {o.id} · {o.status}</option>)}</select></Field>
@@ -326,13 +329,23 @@ function DispatchForm({ rows, names, onNewCarrier, onClose, onSaved }) {
   );
 }
 
+// a bill / consignment taken off with a reason: before or after it was dispatched. Nothing is erased (dispatch_log keeps who, when and why).
 function CancelForm({ entry: e, onClose, onSaved }) {
+  const { dispatchEntries, dispatchEntryOrders, tpoOrders } = useData();
   const [why, setWhy] = useState(""); const [busy, setBusy] = useState(false);
-  const save = async () => { if (!why.trim()) { toast("Say why it is being cancelled.", "err"); return; } setBusy(true); const r = await run(supabase.from("dispatch_entries").update({ cancelled_at: new Date().toISOString(), cancel_reason: why.trim(), plan_date: null }).eq("id", e.id), "Bill cancelled"); setBusy(false); if (r.ok) onSaved(); };
+  const ids = orderIdsOf(e, dispatchEntryOrders.rows), orders = ids.map((id) => tpoOrders.rows.find((o) => o.id === id)).filter(Boolean);
+  const twin = ids.flatMap((id) => sameDocket(id, e, dispatchEntries.rows, dispatchEntryOrders.rows))[0];
+  const closed = orders.some((o) => o.order_status === "Closed" || o.batch_status === "Order Closed");
+  const save = async () => { if (!why.trim()) { toast("Please type the reason.", "err"); return; } setBusy(true); const r = await run(supabase.from("dispatch_entries").update({ cancelled_at: new Date().toISOString(), cancel_reason: why.trim(), plan_date: null }).eq("id", e.id), "Removed"); setBusy(false); if (r.ok) onSaved(); };
   return (
-    <Modal title={`Cancel: ${e.party_name} · ${e.cases} boxes`} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-danger" onClick={save} disabled={busy}>Cancel this bill</button></>}>
-      <div className="small-muted" style={{ marginBottom: 8 }}>The bill stays in the log with this reason; it is not counted any more.</div>
-      <Field label="Why?"><input className="form-inp" value={why} onChange={(x) => setWhy(x.target.value)} autoFocus /></Field>
+    <Modal title={`Remove: ${e.party_name} · ${e.cases} box${Number(e.cases) === 1 ? "" : "es"}`} onClose={onClose} actions={<><button type="button" className="btn-ghost" onClick={onClose}>Keep it</button><button type="button" className="btn-danger" onClick={save} disabled={busy}>{busy ? "Removing…" : "Remove"}</button></>}>
+      <div style={{ marginBottom: 8 }}><b>{e.product || "—"}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : "not dispatched yet"}{e.ref_no ? ` · invoice ${e.ref_no}` : " · no invoice number"}{e.lr_no ? ` · LR ${e.lr_no}` : ""}</div>
+      {twin && <div className="rg-note amber" style={{ marginBottom: 8 }}>The same docket is also on: {twin.cases} box{Number(twin.cases) === 1 ? "" : "es"}, {twin.dispatched_on ? `sent ${fmtDate(twin.dispatched_on)}` : "not dispatched"}, {twin.ref_no ? `invoice ${twin.ref_no}` : "no invoice number"}. That one stays. Remove the entry that has fewer details.</div>}
+      {orders.length > 1 && <div className="rg-note amber" style={{ marginBottom: 8 }}>⚠ This bill has {orders.length} orders on it: {orders.map((o) => o.brand_name).join(", ")}. It is removed from all of them.</div>}
+      {closed && <div className="rg-note amber" style={{ marginBottom: 8 }}>The order is closed and stays closed. If goods are still to go, open the order again after this.</div>}
+      <div className="small-muted" style={{ marginBottom: 8 }}>It will not be counted any more. The reason and your name are kept.</div>
+      <Field label="Why?"><input className="form-inp" value={why} onChange={(x) => setWhy(x.target.value)} placeholder="For example: entered twice" autoFocus /></Field>
+      {twin && !why && <button type="button" className="btn-ghost sm" onClick={() => setWhy("Entered twice")}>Entered twice</button>}
     </Modal>
   );
 }
@@ -344,18 +357,19 @@ export function Consignments({ order }) {
   const names = useMemo(() => dispatchTransporters.rows.filter((r) => r.active !== false).map((r) => r.name), [dispatchTransporters.rows]);
   const live = tpoOrders.rows.find((o) => o.id === order.id) || order;
   const p = useMemo(() => orderProgress(live, dispatchEntries.rows, dispatchEntryOrders.rows), [live, dispatchEntries.rows, dispatchEntryOrders.rows]);
-  const [form, setForm] = useState(null); const [details, setDetails] = useState(null); const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(null); const [details, setDetails] = useState(null); const [editing, setEditing] = useState(null); const [removing, setRemoving] = useState(null);
   const sends = useSends();
   const seed = { source: "tp", party_name: live.company_name || "", tpo_party_id: live.party_id || "", tpo_order_id: live.id, product: live.brand_name || "" };
   const rows = [...p.parts].sort((a, b) => String(a.entry.created_at).localeCompare(String(b.entry.created_at)));
   return (<>
     <h4 className="tp-h">Consignments (dispatch board)</h4>
     <div className="small-muted" style={{ marginBottom: 6 }}>{p.count ? `${progressText(p) || `${p.count} consignment${p.count === 1 ? "" : "s"}`}.` : "Nothing is booked for dispatch yet."} The order closes by itself when everything has been dispatched.</div>
-    {rows.map((x, i) => { const e = x.entry; return <div key={e.id} className="cns-row">{e.dispatched_on ? "🚚" : "📦"} <b>#{i + 1}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : e.plan_date ? `ticked for ${fmtDate(e.plan_date)}` : "ready, not ticked"} · {x.cases} box{x.cases === 1 ? "" : "es"}{x.units ? ` · ${x.units} ${p.unit || "pcs"}` : ""}{e.ref_no ? ` · invoice ${e.ref_no}` : ""}{e.instruction || e.transporter ? ` · ${[e.instruction, e.transporter].filter(Boolean).join(" / ")}` : ""}{e.lr_no ? ` · LR ${e.lr_no}` : ""}{e.ship_to ? ` · to ${e.ship_to}` : ""}{e.payment_note ? ` · ${e.payment_note}` : ""} <button type="button" className="fx-mini" style={{ marginLeft: 6 }} onClick={() => setEditing(e)}>Edit</button> <button type="button" className="fx-mini" onClick={() => setDetails([e])}>{e.dispatched_on ? "Dispatch details" : "Mark dispatched…"}</button><ConsignSend entry={e} orderId={live.id} sends={sends} /></div>; })}
+    {rows.map((x, i) => { const e = x.entry; return <div key={e.id} className="cns-row">{e.dispatched_on ? "🚚" : "📦"} <b>#{i + 1}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : e.plan_date ? `ticked for ${fmtDate(e.plan_date)}` : "ready, not ticked"} · {x.cases} box{x.cases === 1 ? "" : "es"}{x.units ? ` · ${x.units} ${p.unit || "pcs"}` : ""}{e.ref_no ? ` · invoice ${e.ref_no}` : ""}{e.instruction || e.transporter ? ` · ${[e.instruction, e.transporter].filter(Boolean).join(" / ")}` : ""}{e.lr_no ? ` · LR ${e.lr_no}` : ""}{e.ship_to ? ` · to ${e.ship_to}` : ""}{e.payment_note ? ` · ${e.payment_note}` : ""} <button type="button" className="fx-mini" style={{ marginLeft: 6 }} onClick={() => setEditing(e)}>Edit</button> <button type="button" className="fx-mini" onClick={() => setDetails([e])}>{e.dispatched_on ? "Dispatch details" : "Mark dispatched…"}</button>{!isConsoleLinked(e) && <button type="button" className="fx-mini" style={RED} title="Take this consignment off, for example when it was entered twice" onClick={() => setRemoving(e)}>Remove…</button>}<ConsignSend entry={e} orderId={live.id} sends={sends} /></div>; })}
     <div className="small-muted" style={{ marginTop: 4 }}>After adding a consignment, press <b>Mark dispatched…</b> to enter the transporter and LR number. Then add its invoice and builty here and send them to the party.</div>
     <button type="button" className="btn-ghost sm" style={{ marginTop: 6 }} onClick={() => setForm({})}>＋ Add a consignment</button>
     {form && <EntryForm entry={null} seed={seed} day={istDate()} frOrders={frOrders.rows} entries={dispatchEntries.rows} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
     {editing && <EntryForm entry={editing} day={istDate()} frOrders={frOrders.rows} entries={dispatchEntries.rows} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={null} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
+    {removing && <CancelForm entry={removing} onClose={() => setRemoving(null)} onSaved={() => { setRemoving(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
     {details && <DispatchForm rows={details} names={names} onNewCarrier={() => dispatchTransporters.reload()} onClose={() => setDetails(null)} onSaved={() => { setDetails(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
   </>);
 }

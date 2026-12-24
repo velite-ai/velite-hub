@@ -59,7 +59,7 @@ export function ConsignSend({ entry, orderId, sends }) {
   return (
     <div className="cns-box">
       {sends.ready && (entry.dispatched_on || st.any) && <div style={{ marginBottom: 6 }}><Sent st={st} /></div>}
-      {twins.length > 0 && <div className="rg-note amber" style={{ marginBottom: 6 }}>⚠ Docket {entry.lr_no} is also on another consignment of this order ({twins.map((t) => `${t.cases} box${t.cases === 1 ? "" : "es"}${t.dispatched_on ? `, sent ${fmtDate(t.dispatched_on)}` : ""}`).join("; ")}). Was it entered twice?</div>}
+      {twins.length > 0 && <div className="rg-note amber" style={{ marginBottom: 6 }}>⚠ Docket {entry.lr_no} is also on another consignment of this order ({twins.map((t) => `${t.cases} box${t.cases === 1 ? "" : "es"}${t.dispatched_on ? `, sent ${fmtDate(t.dispatched_on)}` : ""}`).join("; ")}). Was it entered twice? If yes, press Remove… on one of them.</div>}
       {(needInv || needPcs) && <div className="cns-line">
         {needInv && <input className="form-inp" aria-label="Invoice number" placeholder="Invoice number" value={inv} onChange={(e) => setInv(e.target.value)} />}
         {needPcs && <input className="form-inp" aria-label="Pieces" inputMode="numeric" placeholder="Pieces in it" value={pcs} onChange={(e) => setPcs(e.target.value)} />}
