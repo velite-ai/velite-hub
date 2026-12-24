@@ -5,7 +5,7 @@ const F = (note = "") => ({ level: "full", note }), P = (note) => ({ level: "par
 const ADMIN = "Admin → Users";
 
 export const APPS = [
-  { k: "tpo", name: "Third-Party Orders", where: ADMIN, of: (p) => p.tpo_access ? F() : (p.tpo_views || []).length ? P(`Look only: ${[(p.tpo_views || []).includes("needs") && "raw material needed", (p.tpo_views || []).includes("packing") && "packing materials"].filter(Boolean).join(", ")}`) : null },
+  { k: "tpo", name: "Third-Party Orders", where: ADMIN, of: (p) => p.tpo_access ? F() : (p.tpo_views || []).length ? P(`Look only: ${[(p.tpo_views || []).includes("needs") && "raw material needed", (p.tpo_views || []).includes("packing") && "packing materials"].filter(Boolean).join(", ")}${(p.tpo_views || []).includes("reserve") ? ". Can reserve packing" : ""}`) : null },
   { k: "dispatch", name: "Dispatch", where: `${ADMIN} (Third-party)`, of: (p) => p.tpo_access ? F() : null },
   { k: "courier", name: "Courier", where: ADMIN, of: (p) => p.courier_access ? F("Also sees courier costs") : null },
   { k: "master", name: "Party master", where: `${ADMIN} (Third-party)`, of: (p) => p.tpo_access ? F() : p.party_master_access ? P("Party details only: no orders, rates or credit terms") : null },

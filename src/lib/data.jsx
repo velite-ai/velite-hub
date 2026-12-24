@@ -90,8 +90,9 @@ export function DataProvider({ me, children }) {
   const npdGates = useLater("npd_gates", { enabled: canNpd, order: "created_at", ascending: true });
   const npdStability = useLater("npd_stability_plans", { enabled: canNpd, order: "created_at", ascending: true });
   const canTpo = isOwner || !!me.tpo_access;               // Third-party orders: owners and people ticked in Admin
-  const tpoViews = me.tpo_views || [];                      // read-only views of the Third-Party module for named people (Admin): "needs" = Raw material needed, "packing" = Packing Materials
+  const tpoViews = me.tpo_views || [];                      // read-only views of the Third-Party module for named people (Admin): "needs" = Raw material needed, "packing" = Packing Materials; "reserve" = may also reserve packing
   const canTpoView = !canTpo && tpoViews.length > 0;
+  const canReserve = canTpo || (tpoViews.includes("packing") && tpoViews.includes("reserve"));
   const canProd = isOwner || !!me.production_access || !!me.production_plan_access || !!me.production_store_access;       // Production: owners, and people given access in Production → Access
   const canParty = canTpo || !!me.party_master_access;      // Party master: Third-Party Orders people, and people ticked "Party master" in Admin
   const tpoParties = useLater("tpo_parties", { enabled: canParty, order: "name", ascending: true });
@@ -151,7 +152,7 @@ export function DataProvider({ me, children }) {
   const cmpDocs = useLater("hub_cmp_docs", { enabled: isStaff, order: "created_at", ascending: true });
   const chkHeads = useLater("hub_chk_heads", { enabled: isStaff, order: "dept", ascending: true });
 
-  const value = { canCourier, couriers, courierAddresses, dispatchAdvances, qcLog, canQcDelete, canQuotes, canGst, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canParty, canProd, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, dispatchEntries, frOrders, dispatchTransporters, frPartners, partyProfiles, partyAddresses, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo, appParties, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
+  const value = { canReserve, canCourier, couriers, courierAddresses, dispatchAdvances, qcLog, canQcDelete, canQuotes, canGst, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canParty, canProd, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, dispatchEntries, frOrders, dispatchTransporters, frPartners, partyProfiles, partyAddresses, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo, appParties, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
     iprNotices, iprThird, iprDocs, iprMatters, iprOptions,
     cmpItems, cmpLib, cmpFirms, cmpAssign, cmpLic, chkPoints, chkAnswers, chkHeads, cmpDocs, notifs };
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;

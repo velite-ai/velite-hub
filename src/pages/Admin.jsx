@@ -1,4 +1,5 @@
 import Avatar, { photoToData, Who } from "../components/Avatar";
+import { toggleView } from "../lib/packReserve";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
@@ -87,8 +88,8 @@ function Users() {
     if (r.ok) profiles.reload();
   };
   const setTpoViews = async (p, key) => {
-    const cur = p.tpo_views || []; const next = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
-    const r = await run(supabase.rpc("hub_admin_set_tpo_views", { p_user: p.id, p_views: next }), "View-only access updated");
+    const cur = p.tpo_views || []; const next = toggleView(cur, key);
+    const r = await run(supabase.rpc("hub_admin_set_tpo_views", { p_user: p.id, p_views: next }), "Access updated");
     if (r.ok) profiles.reload();
   };
   const setIpr = async (p) => {
@@ -197,8 +198,8 @@ function Users() {
                   <td>{owner ? all : <>
                     {cb(!!p.tpo_access, () => setTpo(p), "Full", "Parties, agreed rates, approvals and orders.")}
                     {!p.tpo_access && cb(!!p.party_master_access, () => setPartyMaster(p), "Party master", "Only the Party master tab: party details, the party form and BOM / CRM links. No orders, rates, dispatch or franchisee credit terms.")}
-                    {!p.tpo_access && [["needs", "View raw"], ["packing", "View pack"]].map(([k, l]) => (
-                      <span key={k}>{cb((p.tpo_views || []).includes(k), () => setTpoViews(p, k), l, "Look and download only. No rates or prices, nothing can be changed.")}</span>))}
+                    {!p.tpo_access && [["needs", "View raw"], ["packing", "View pack"], ["reserve", "Reserve pack"]].map(([k, l]) => (
+                      <span key={k}>{cb((p.tpo_views || []).includes(k), () => setTpoViews(p, k), l, k === "reserve" ? "May also reserve packing material for orders, and release it. Includes View pack. No rates or prices." : "Look and download only. No rates or prices, nothing can be changed.")}</span>))}
                   </>}</td>
                   <td>{owner ? all : cb(!!p.courier_access, () => setCourier(p), "", "Address book, sample requests, labels, docket numbers and courier costs.")}</td>
                   <td><span className={`ac-chip ${p.status === "approved" ? "ac-on" : "ac-off"}`}>{p.status}</span></td>
