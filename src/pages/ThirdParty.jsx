@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { useData, run, toast } from "../lib/data";
+import { useData, useTable, run, toast } from "../lib/data";
+import { useConfirm } from "../components/ui";
+import { reserveInfo, toReserve, isShort } from "../lib/packReserve";
 import { supabase } from "../supabase";
 import { todayISO } from "../lib/dates";
 import { dashboardOf, isAwaitingDispatch, isOpen, availability } from "../lib/tpOrders";
@@ -11,7 +13,7 @@ import { Parties, Products, Commercials, Approvals, EqProducts, VeliteProducts, 
 import Analytics from "./TpAnalytics";
 import TpBom from "./TpBom";
 import ProductMaster from "./ProductMaster";
-import { ReadinessProvider } from "../lib/readiness";
+import { ReadinessProvider, useReadiness } from "../lib/readiness";
 
 const METHOD = { exact: "counted", weighed: "weighed", rough: "rough look" };
 // Latest physical check per packing material (people who may see the packing view).
@@ -58,14 +60,16 @@ function PackStockCheck() {
 
 // Packing go-ahead: the packing incharge answers, per open order, whether the packing material is ready. The database function stamps name and time and changes nothing else.
 function PackGoAhead() {
-  const { tpoOrders, tpoPacking, tpoPackingMaterials } = useData();
+  const { tpoOrders, tpoPacking, tpoPackingMaterials, canTpo, canReserve } = useData();
+  const reserves = useTable("tpo_pm_reserve", { order: "created_at", ascending: true }), stages = useTable("tpo_order_stages", { enabled: canTpo, order: "due_date", ascending: true }), R = useReadiness(); const [ask, dialog] = useConfirm();
+  const info = useMemo(() => reserveInfo(tpoOrders.rows, tpoPacking.rows, tpoPackingMaterials.rows, reserves.rows, new Set([...tpoOrders.rows.filter((o) => o.pack_done).map((o) => o.id), ...stages.rows.filter((s) => s.stage === "packing" && s.done_date).map((s) => s.order_id)])), [tpoOrders.rows, tpoPacking.rows, tpoPackingMaterials.rows, reserves.rows, stages.rows]);
   const checks = useStockChecks(); const matByName = useMemo(() => { const m = {}; for (const x of tpoPackingMaterials.rows) if (x.purchase_key) m[x.material_name] = x; return m; }, [tpoPackingMaterials.rows]);
   const [filter, setFilter] = useState("todo"); const [q, setQ] = useState(""); const [busy, setBusy] = useState("");
   const lines = {}; tpoPacking.rows.forEach((l) => { (lines[l.order_id] ||= []).push(l); });
   const all = tpoOrders.rows.filter((o) => !o.deleted_at && isOpen(o));
-  const list = all.filter((o) => (filter === "all" || (filter === "todo" ? !o.pack_go_status : o.pack_go_status === filter))
+  const list = all.filter((o) => (filter === "all" || (filter === "reserve" ? toReserve(info.get(o.id)).length > 0 : filter === "todo" ? !o.pack_go_status : o.pack_go_status === filter))
     && (!q.trim() || [o.company_name, o.brand_name, o.pack_size].join(" ").toLowerCase().includes(q.trim().toLowerCase())));
-  const n = (k) => all.filter((o) => (k === "todo" ? !o.pack_go_status : o.pack_go_status === k)).length;
+  const n = (k) => all.filter((o) => (k === "reserve" ? toReserve(info.get(o.id)).length > 0 : k === "todo" ? !o.pack_go_status : o.pack_go_status === k)).length;
   const give = async (o, status) => {
     let note = null;
     if (status === "hold") { note = window.prompt("Why is it on hold? (for example: cartons short, label not received)"); if (note == null) return; if (!note.trim()) { toast("Write the reason for the hold", "err"); return; } }
@@ -73,11 +77,32 @@ function PackGoAhead() {
     const r = await run(supabase.rpc("tpo_pack_goahead", { p_order: o.id, p_status: status, p_note: note }), status === "go" ? "Go-ahead given" : "Put on hold");
     setBusy(""); if (r.ok) tpoOrders.reload();
   };
+  const nn = (x) => Number(x || 0).toLocaleString("en-IN");
+  const reserve = async (o, items) => { // items: [{ key, name, need, free }]
+    const short = items.filter(isShort);
+    if (short.length && !(await ask({ title: "Not enough free stock", body: `${short.map((i) => `${i.name}: needs ${nn(i.need)}, free ${nn(i.free)}`).join("\n")}\n\nYou can still reserve the full quantity for this order.`, okText: "Reserve anyway" }))) return;
+    setBusy(o.id);
+    const r = await run(supabase.from("tpo_pm_reserve").upsert(items.map((i) => ({ order_id: o.id, purchase_key: i.key, qty: i.need })), { onConflict: "order_id,purchase_key" }), items.length > 1 ? `${items.length} items reserved` : `${nn(items[0].need)} reserved`);
+    if (r.ok) await Promise.all([reserves.reload(), R?.reloadReserves?.()]); setBusy("");
+  };
+  const release = async (o, i) => {
+    if (!(await ask({ title: "Release this reservation?", body: `${i.name}: ${nn(i.held)} will be free for other orders.`, okText: "Release" }))) return;
+    setBusy(o.id);
+    const r = await run(supabase.from("tpo_pm_reserve").delete().eq("order_id", o.id).eq("purchase_key", i.key), "Reservation released");
+    if (r.ok) await Promise.all([reserves.reload(), R?.reloadReserves?.()]); setBusy("");
+  };
+  const resCell = (o, l, first) => { // the item may be listed twice: the button shows once
+    const f = info.get(o.id), m = l.by_party ? null : matByName[l.item_type], i = m && f?.items.find((x) => x.key === m.purchase_key);
+    if (!i) return "—"; if (!first) return <small className="small-muted">see above</small>;
+    if (!f.active || !canReserve) return i.held ? nn(i.held) : "—";
+    if (i.held) return <span style={{ whiteSpace: "nowrap" }}><b style={{ color: "#15803d" }}>✓ {nn(i.held)}</b> {i.need > 0 && i.need !== i.held && <button className="btn-ghost sm" disabled={busy === o.id} onClick={() => reserve(o, [i])}>Change to {nn(i.need)}</button>} <button className="link-btn" disabled={busy === o.id} onClick={() => release(o, i)}>Release</button></span>;
+    return i.need > 0 ? <span><button className="btn-primary sm" disabled={busy === o.id} onClick={() => reserve(o, [i])}>Reserve {nn(i.need)}</button>{isShort(i) && <small style={{ display: "block", color: "#b45309" }}>⚠ only {nn(i.free)} free</small>}</span> : <small className="small-muted">no quantity</small>;
+  };
   const fmt = (v) => (v ? new Date(v).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }) : "");
   return (
     <div className="pg-go">
       <div className="qc-filters" style={{ marginBottom: 10 }}>
-        <div className="seg">{[["todo", "Waiting for you"], ["go", "Go ahead"], ["hold", "On hold"], ["all", "All open"]].map(([k, l]) => <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l} <span className="fcount">{k === "all" ? all.length : n(k)}</span></button>)}</div>
+        <div className="seg">{[["todo", "Waiting for you"], ...(canReserve ? [["reserve", "To reserve"]] : []), ["go", "Go ahead"], ["hold", "On hold"], ["all", "All open"]].map(([k, l]) => <button key={k} className={filter === k ? "on" : ""} onClick={() => setFilter(k)}>{l} <span className="fcount">{k === "all" ? all.length : n(k)}</span></button>)}</div>
         <input className="inp inp-filter" style={{ flex: 1, minWidth: 180 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔎 Search party, product…" />
       </div>
       {list.length === 0 ? <div className="small-muted">No orders here.</div> : list.map((o) => (
@@ -86,33 +111,36 @@ function PackGoAhead() {
             <div><b>{o.company_name}</b> · {o.brand_name}{o.pack_size ? ` · ${o.pack_size}` : ""}<small className="small-muted"> · qty {o.order_qty ?? o.qty ?? "—"}{o.expected_dispatch_date ? ` · dispatch ${o.expected_dispatch_date}` : ""}</small></div>
             <div className="pg-act">
               {o.pack_go_status && <span className={"pg-state " + o.pack_go_status}>{o.pack_go_status === "go" ? "Go ahead" : "On hold"}<small> {o.pack_go_by_name} · {fmt(o.pack_go_at)}</small></span>}
+              {canReserve && toReserve(info.get(o.id)).length > 1 && <button className="btn-ghost sm" disabled={busy === o.id} onClick={() => reserve(o, toReserve(info.get(o.id)))}>📦 Reserve all ({toReserve(info.get(o.id)).length})</button>}
               <button className="btn-primary sm" disabled={busy === o.id || o.pack_go_status === "go"} onClick={() => give(o, "go")}>✅ Go ahead</button>
               <button className="btn-ghost sm" disabled={busy === o.id} onClick={() => give(o, "hold")}>⏸ Hold</button>
             </div>
           </div>
           {o.pack_go_status === "hold" && o.pack_go_note && <div className="pg-note">Reason: {o.pack_go_note}</div>}
-          <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Packing item</th><th>Needed</th><th>System stock</th><th>Physical check</th><th>Status</th><th>Expected</th></tr></thead>
-            <tbody>{(lines[o.id] || []).length === 0 ? <tr><td colSpan={6} className="small-muted">No packing lines entered for this order.</td></tr>
-              : lines[o.id].map((l) => { const mat = !l.by_party ? matByName[l.item_type] : null, sys = mat ? Math.max(0, Number(mat.stock_qty) || 0) : null, shown = sys ?? l.available_qty, ck = mat ? checks.latest[mat.id] : null, st = l.by_party ? (l.availability_status || "—") : availability(l.required_qty, shown), short = ck && l.required_qty != null && ck.counted_qty < l.required_qty;
-                return <tr key={l.id}><td>{l.item_type}{l.by_party ? <small className="small-muted"> · by the party</small> : null}</td><td>{l.required_qty ?? "—"}</td><td>{shown ?? "—"}{mat ? <small className="small-muted" title="Live from the Purchase app"> live</small> : null}</td><td>{ck ? <span style={{ color: short ? "#b91c1c" : undefined }}>{ck.method === "exact" ? "" : "≈ "}{Number(ck.counted_qty).toLocaleString("en-IN")}<small className="small-muted"> · {METHOD[ck.method]} · {new Date(ck.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })} · {ck.by_name || ""}</small>{short ? <b> · short</b> : null}</span> : <span className="small-muted">not checked</span>}</td><td>{st}</td><td>{l.expected_date || "—"}</td></tr>; })}</tbody></table></div>
+          <div className="table-wrap"><table className="tbl qc-tbl"><thead><tr><th>Packing item</th><th>Needed</th><th>System stock</th><th>Reserved</th><th>Physical check</th><th>Status</th><th>Expected</th></tr></thead>
+            <tbody>{(lines[o.id] || []).length === 0 ? <tr><td colSpan={7} className="small-muted">No packing lines entered for this order.</td></tr>
+              : lines[o.id].map((l, at) => { const mat = !l.by_party ? matByName[l.item_type] : null, sys = mat ? Math.max(0, Number(mat.stock_qty) || 0) : null, shown = sys ?? l.available_qty, ck = mat ? checks.latest[mat.id] : null, st = l.by_party ? (l.availability_status || "—") : availability(l.required_qty, shown), short = ck && l.required_qty != null && ck.counted_qty < l.required_qty;
+                return <tr key={l.id}><td>{l.item_type}{l.by_party ? <small className="small-muted"> · by the party</small> : null}</td><td>{l.required_qty ?? "—"}</td><td>{shown ?? "—"}{mat ? <small className="small-muted" title="Live from the Purchase app"> live</small> : null}</td><td>{resCell(o, l, lines[o.id].findIndex((x) => !x.by_party && x.item_type === l.item_type) === at)}</td><td>{ck ? <span style={{ color: short ? "#b91c1c" : undefined }}>{ck.method === "exact" ? "" : "≈ "}{Number(ck.counted_qty).toLocaleString("en-IN")}<small className="small-muted"> · {METHOD[ck.method]} · {new Date(ck.checked_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })} · {ck.by_name || ""}</small>{short ? <b> · short</b> : null}</span> : <span className="small-muted">not checked</span>}</td><td>{st}</td><td>{l.expected_date || "—"}</td></tr>; })}</tbody></table></div>
+          {info.get(o.id)?.active && info.get(o.id).extra.map((i) => <div key={i.key} className="small-muted" style={{ padding: "4px 2px", color: "#b45309" }}>⚠ {i.name}: {nn(i.held)} reserved, but it is not on this order's packing list. {canReserve && <button className="link-btn" disabled={busy === o.id} onClick={() => release(o, i)}>Release</button>}</div>)}
         </div>))}
+      {dialog}
     </div>
   );
 }
 
 // Read-only planning view for the people an owner ticked in Admin: only the reports they need, nothing else of the Third-Party module
 export function TpoViewer() {
-  const { tpoViews, tpoOrders } = useData();
-  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"], ["goahead", "✅", "Packing go-ahead", "For each open order: is the packing material ready? Give the go-ahead or put it on hold."], ["stockcheck", "☑️", "Stock check", "Enter the physical stock you find. It is shown beside the system stock for the team."]].filter((t) => tpoViews.includes(t[0]) || ((t[0] === "goahead" || t[0] === "stockcheck") && tpoViews.includes("packing"))); // whoever sees Packing Materials also gets the go-ahead tab
+  const { tpoViews, tpoOrders, canReserve } = useData();
+  const TABS = [["needs", "🧪", "Raw material needed", "Exact raw material for the pending orders, from the BOM formulas"], ["packing", "📦", "Packing Materials", "Packing materials, their stock and the open orders that need them"], ["goahead", "✅", canReserve ? "Reserve packing & go-ahead" : "Packing go-ahead", canReserve ? "For each open order: reserve the packing material it needs, then give the go-ahead or put it on hold." : "For each open order: is the packing material ready? Give the go-ahead or put it on hold."], ["stockcheck", "☑️", "Stock check", "Enter the physical stock you find. It is shown beside the system stock for the team."]].filter((t) => tpoViews.includes(t[0]) || ((t[0] === "goahead" || t[0] === "stockcheck") && tpoViews.includes("packing"))); // whoever sees Packing Materials also gets the go-ahead tab
   const [view, setView] = useState(TABS[0]?.[0]);
   const cur = TABS.find((t) => t[0] === view) || TABS[0];
   if (!cur) return null;
   return (
     <div className="nx nx-ind">
       <aside className="nx-side">
-        <div className="nx-brand"><span className="nx-logo">📋</span><div><b>Material planning</b><small>View only</small></div></div>
+        <div className="nx-brand"><span className="nx-logo">📋</span><div><b>Material planning</b><small>{canReserve ? "View and reserve packing" : "View only"}</small></div></div>
         {TABS.map((t) => <button key={t[0]} className={`nx-link${cur[0] === t[0] ? " on" : ""}`} onClick={() => setView(t[0])}><span>{t[1]}</span>{t[2]}</button>)}
-        <div className="nx-side-foot">You can look and download. Changes are made by the owner.</div>
+        <div className="nx-side-foot">{canReserve ? "You can look, download and reserve packing. Other changes are made by the Third-Party team." : "You can look and download. Changes are made by the owner."}</div>
       </aside>
       <div className="nx-main">
         <div className="nx-top"><div><h2>{cur[2]}</h2><p>{cur[3]}</p></div></div>
