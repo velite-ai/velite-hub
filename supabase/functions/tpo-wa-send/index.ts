@@ -3,6 +3,7 @@
 // VELITE_ROUTER_KEY. Only the approved templates third_party_order_dispatched (text) and third_party_dispatch_document (invoice / bilty as the header document) are sent,
 // and {action:"reply", to, text}: a typed answer, only within 24 hours of the party's last message (WhatsApp's rule). Only a signed-in person with Third-Party Orders access may call this.
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { partOf, productText } from "./partConsign.js";
 
 const ALLOWED_ORIGINS = ["https://hub.velite.in"];
 const TEMPLATE = "third_party_order_dispatched";
@@ -70,13 +71,25 @@ Deno.serve(async (req: Request) => {
     if (en.source !== "tp") return reply(req, 400, { error: "Only third-party bills can be sent from here." });
     const { data: lines } = await admin.from("dispatch_entry_orders").select("order_id, units").eq("entry_id", entryId);
     const ids = (lines ?? []).map((l) => l.order_id); if (!ids.length && en.tpo_order_id) ids.push(en.tpo_order_id);
-    const { data: ords } = ids.length ? await admin.from("tpo_orders").select("id, party_id, brand_name, pack_size").in("id", ids) : { data: [] as { id: string; party_id: string | null; brand_name: string | null; pack_size: string | null }[] };
+    // deno-lint-ignore no-explicit-any
+    const { data: ords } = ids.length ? await admin.from("tpo_orders").select("id, party_id, brand_name, pack_size, qty, ordered_qty, order_status, batch_status").in("id", ids) : { data: [] as any[] };
     const byId = new Map((ords ?? []).map((x) => [x.id, x]));
     const nameOf = (x?: { brand_name: string | null; pack_size: string | null }) => [clean(x?.brand_name), clean(x?.pack_size)].filter(Boolean).join(" ");
     const items = (lines?.length ? lines.map((l) => ({ name: nameOf(byId.get(l.order_id)) || clean(en.product) || "Item", units: Number(l.units) || 0 })) : [{ name: nameOf(byId.get(en.tpo_order_id ?? "")) || clean(en.product) || "Item", units: Number(en.units) || 0 }]);
     const total = items.reduce((t, x) => t + x.units, 0);
     // only the quantity is stated per product; the same text as the screen's preview (src/lib/dispatchBill.js)
-    const product = items.length > 1 ? items.map((x) => (x.units > 0 ? `${x.name} – ${Number(x.units).toLocaleString("en-IN")} pcs` : x.name)).join(", ") : items[0].name;
+    // {part: true}: the sender left "part consignment" ticked, so each product that is a part of its order says so
+    let parts: unknown[] = [];
+    if (b.part === true && ids.length) {
+      const { data: ol } = await admin.from("dispatch_entry_orders").select("entry_id, order_id, units").in("order_id", ids);
+      const { data: direct } = await admin.from("dispatch_entries").select("id").in("tpo_order_id", ids);
+      const eids = [...new Set([entryId, ...(ol ?? []).map((l) => l.entry_id), ...(direct ?? []).map((x) => x.id)])];
+      const { data: ents, error: pe } = await admin.from("dispatch_entries").select("id, tpo_order_id, units, dispatched_on, cancelled_at, lr_no").in("id", eids);
+      const { data: all, error: le } = await admin.from("dispatch_entry_orders").select("entry_id, order_id, units").in("entry_id", eids);
+      if (pe || le) return reply(req, 500, { error: "Could not work out the part consignment. Please try again." });
+      parts = (lines?.length ? lines.map((l) => l.order_id) : [en.tpo_order_id]).map((id) => partOf(byId.get(id), { ...en, id: entryId }, ents ?? [], all ?? []));
+    }
+    const product = productText(items, parts);
     o = { company_name: en.party_name, brand_name: product, pack_size: "", invoice_no: en.ref_no, dispatched_qty: total, dispatch_date: en.dispatched_on, transporter: en.transporter, lr_no: en.lr_no, invoice_path: en.invoice_path, bilty_path: en.bilty_path, party_id: en.tpo_party_id ?? (ords?.[0]?.party_id ?? null) };
     logEntry = en.id; logOrder = en.tpo_order_id ?? null;
     if (!o.dispatch_date || !clean(o.invoice_no) || !(total > 0)) return reply(req, 400, { error: "Mark the bill dispatched and save its invoice number and pieces first." });

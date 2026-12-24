@@ -28,6 +28,6 @@ test("a single-order bill reads like the order's own message", () => {
   assert.match(m.body, /Product: Sun Gel 50g/); assert.match(m.subject, /Sun Gel 50g/);
 });
 test("a bill cannot be sent until dispatched, invoiced and pieces are known", () => {
-  assert.deepEqual(billGaps({ ...bill, dispatched_on: null, ref_no: "" }, billItems(bill, [], orders)), ["mark it dispatched first", "invoice number", "pieces (Edit → Orders on this bill → Pieces)"]);
+  assert.deepEqual(billGaps({ ...bill, dispatched_on: null, ref_no: "" }, billItems(bill, [], orders)), ["mark it dispatched", "invoice number", "pieces"]);
   assert.deepEqual(billGaps(bill, [{ name: "x", units: 5, cases: 1 }]), []);
 });

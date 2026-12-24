@@ -6,6 +6,7 @@ import { supabase } from "../supabase";
 import { todayISO } from "../lib/dates";
 import { dashboardOf, isAwaitingDispatch, isOpen, availability } from "../lib/tpOrders";
 import { Dashboard, Orders } from "./TpOrders";
+import { NotSentStrip, useSends } from "../components/ConsignSend";
 import SentDocuments from "../components/SentDocuments";
 import TpWaInbox, { useWaMessages } from "../components/TpWaInbox";
 import PartyMasterReview from "../components/PartyMasterReview";
@@ -15,6 +16,7 @@ import TpBom from "./TpBom";
 import ProductMaster from "./ProductMaster";
 import { ReadinessProvider, useReadiness } from "../lib/readiness";
 
+const SendReminder = () => <NotSentStrip sends={useSends()} />;
 const METHOD = { exact: "counted", weighed: "weighed", rough: "rough look" };
 // Latest physical check per packing material (people who may see the packing view).
 function useStockChecks() {
@@ -180,7 +182,7 @@ export default function ThirdParty() {
           : view === "sentdocs" ? <SentDocuments msgs={wa} openOrder={(id) => { setView("orders"); setPreset(null); setOpenId(id); }} />
           : view === "goahead" ? <PackGoAhead />
           : view === "stockcheck" ? <PackStockCheck />
-          : view === "dispatch" ? <Orders dispatchOnly preset={null} setPreset={setPreset} openId={openId} setOpenId={setOpenId} />
+          : view === "dispatch" ? <><SendReminder /><Orders dispatchOnly preset={null} setPreset={setPreset} openId={openId} setOpenId={setOpenId} /></>
           : view === "bom" ? <TpBom goMaster={goMaster} openOrder={(id) => { setView("orders"); setOpenId(id); }} />
           : view === "productmaster" ? <ProductMaster key={masterQ} initialQ={masterQ} />
           : view === "analytics" ? <Analytics openOrder={(o) => { setView("orders"); setPreset(null); setOpenId(o.id); }} />
