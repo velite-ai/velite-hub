@@ -1,9 +1,12 @@
 import { useMemo, useState } from "react";
 import { supabase } from "../supabase";
-import { useTable, run, toast } from "../lib/data";
+import { useData, useTable, run, toast } from "../lib/data";
 import { todayISO, fmtDate } from "../lib/dates";
 import { Field, Modal } from "./ui";
 import { qtyOf } from "../lib/tpOrders";
+import { partsOfOrder } from "../lib/partConsign";
+import { notSent } from "../lib/consignSent";
+import { useSends } from "./ConsignSend";
 
 // Closing an order: Cancelled by the party, or Supplied (fully, or partly with the quantity supplied).
 // A partial supply keeps the order open with the balance quantity; a full supply closes it (it leaves the Orders list).
@@ -12,6 +15,8 @@ export default function TpCloseOrder({ order, onClose, onDone }) {
   const mine = useMemo(() => sup.rows.filter((s) => s.order_id === order.id), [sup.rows, order.id]);
   const prior = mine.reduce((t, s) => t + Number(s.supplied_qty || 0), 0);
   const ordered = qtyOf(order.order_qty) || Number(order.qty) || 0;
+  const { dispatchEntries, dispatchEntryOrders } = useData(); const sends = useSends();
+  const unsent = sends.ready ? notSent(partsOfOrder(order.id, dispatchEntries.rows, dispatchEntryOrders.rows).map((x) => x.entry), dispatchEntryOrders.rows, sends.mails, sends.was).length : 0;
   const [reason, setReason] = useState("supplied");
   const [mode, setMode] = useState("full");
   const [qty, setQty] = useState(String(ordered || ""));
@@ -56,6 +61,7 @@ export default function TpCloseOrder({ order, onClose, onDone }) {
         {chip(reason === "supplied", "Supplied", "#16a34a", () => setReason("supplied"))}{chip(reason === "cancelled", "Cancelled by the party", "#dc2626", () => setReason("cancelled"))}</div></Field>
       {reason === "cancelled" && <Field label="Note (optional)" hint="Written into the order's history."><input className="form-inp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. party asked to cancel on phone" /></Field>}
       {reason === "supplied" && <>
+        {unsent > 0 && <div className="rg-note amber" style={{ marginBottom: 8 }}>⚠ {unsent} consignment{unsent === 1 ? "" : "s"} of this order: the invoice and builty were not sent to the party yet. You can still close the order.</div>}
         <Field label="How much was supplied?"><div className="nx-chips" style={{ margin: 0 }}>
           {chip(mode === "full", "Fully supplied", "#16a34a", () => pick("full"))}{chip(mode === "partial", "Partially supplied", "#ca8a04", () => pick("partial"))}</div></Field>
         <div className="small-muted" style={{ marginBottom: 6 }}>Ordered: <b>{ordered || "—"}</b> pcs{prior > 0 ? <> · already supplied before: <b>{prior}</b></> : null}</div>

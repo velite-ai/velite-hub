@@ -5,10 +5,11 @@ import { fmtDateTime } from "../lib/dates";
 import { openSentFile } from "./SentDocuments";
 import { docLabel } from "../lib/sentDocs";
 import { Field, Modal, useConfirm } from "./ui";
+import { withPart } from "../lib/dispatchBill";
 import { dispatchMail, dispatchGaps, parseEmails, whatsappPreview, whatsappDocPreview, mobile10 } from "../lib/dispatchMail";
 
 // "Send to party": preview the dispatch email, send it, and keep a log on the order. Uses the saved order (save first if you just changed the dispatch details).
-export default function TpSendToParty({ row, partyEmail, partyPhone, compact }) {
+export default function TpSendToParty({ row, partyEmail, partyPhone, compact, gaps: ownGaps, parts, onSent }) {
   const col = row.entry_id ? "entry_id" : "order_id"; // a consignment (bill) or one order
   const [log, setLog] = useState([]); const [wlog, setWlog] = useState([]); const [open, setOpen] = useState(false); const [wopen, setWopen] = useState(false); const [ask, dialog] = useConfirm();
   const load = useCallback(async () => {
@@ -18,15 +19,15 @@ export default function TpSendToParty({ row, partyEmail, partyPhone, compact }) 
     setWlog(w.data || []);
   }, [row.id, col]);
   useEffect(() => { load(); }, [load]);
-  const gaps = dispatchGaps(row); const noInvoiceFile = !row.invoice_path; const sent = log.filter((m) => m.status === "sent");
+  const gaps = ownGaps || dispatchGaps(row); const noInvoiceFile = !row.invoice_path; const sent = log.filter((m) => m.status === "sent");
   const to0 = row.email_address || partyEmail || "";
   return (
     <>
       {!compact && <h4 className="tp-h">Send to party</h4>}
       <div className="qc-filters" style={{ flexWrap: "wrap", gap: 8 }}>
-        <button type="button" className="btn-primary sm" onClick={() => setOpen(true)} disabled={gaps.length > 0 || noInvoiceFile}>✉ Send dispatch details by email…</button>
-        <button type="button" className="btn-primary sm" style={{ background: "#16a34a", borderColor: "#16a34a" }} onClick={() => setWopen(true)} disabled={gaps.length > 0}>💬 Send on WhatsApp…</button>
-        {gaps.length > 0 && <span className="small-muted">Save first: {gaps.join(", ")}.</span>}
+        <button type="button" className="btn-primary sm" onClick={() => setOpen(true)} disabled={gaps.length > 0 || noInvoiceFile}>{compact ? "✉ Email…" : "✉ Send dispatch details by email…"}</button>
+        <button type="button" className="btn-primary sm" style={{ background: "#16a34a", borderColor: "#16a34a" }} onClick={() => setWopen(true)} disabled={gaps.length > 0}>{compact ? "💬 WhatsApp…" : "💬 Send on WhatsApp…"}</button>
+        {gaps.length > 0 && <span className="small-muted" style={compact ? { color: "#b45309" } : undefined}>{compact ? "To send" : "Save first"}: {gaps.join(", ")}.</span>}
         {gaps.length === 0 && noInvoiceFile && <span className="small-muted" style={{ color: "#b45309" }}>Upload the invoice PDF to enable the email (it is sent as an attachment).</span>}
         {gaps.length === 0 && !to0.trim() && <span className="small-muted" style={{ color: "#b45309" }}>⚠ No email address on this order or party. You can type one in the preview.</span>}
         {sent.length > 0 && <span className="small-muted" style={{ color: "#15803d", fontWeight: 700 }}>✔ Sent {fmtDateTime(sent[0].sent_at)}</span>}
@@ -34,16 +35,21 @@ export default function TpSendToParty({ row, partyEmail, partyPhone, compact }) 
       {log.length > 0 && <div style={{ marginTop: 6 }}>{log.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }} title={m.error || m.subject}>
         {m.status === "sent" ? "✔" : "✖"} {fmtDateTime(m.sent_at)} · {m.sent_by_name || "—"} · to {m.to_addrs.join(", ")}{(m.attachments || []).length > 0 && <> · {m.attachments.map((a, i) => a.path ? <button key={i} type="button" className="link-btn" title={a.name} onClick={() => openSentFile(a.path)}>📎 {docLabel(a.kind)}</button> : <span key={i}>📎 {docLabel(a.kind)} </span>)}</>}{m.status === "failed" && <b style={{ color: "#b91c1c" }}> · not sent: {m.error}</b>}</div>)}</div>}
       {wlog.length > 0 && <div style={{ marginTop: 6 }}>{wlog.map((m) => <div key={m.id} className="small-muted" style={{ padding: "2px 0" }}>💬 ✔ {fmtDateTime(m.created_at)} · {m.sent_by_name || "—"} · WhatsApp to {m.phone}</div>)}</div>}
-      {wopen && <WaPreview row={row} phone0={mobile10(row.contact_no) || mobile10(partyPhone)} alreadySent={wlog.length > 0} ask={ask} onClose={() => setWopen(false)} onDone={() => { setWopen(false); load(); }} />}
-      {open && <Preview row={row} to0={to0} partyHasEmail={!!partyEmail} alreadySent={sent.length > 0} ask={ask} onClose={() => setOpen(false)} onDone={() => { setOpen(false); load(); }} onFail={load} />}
+      {wopen && <WaPreview row={row} parts={parts} phone0={mobile10(row.contact_no) || mobile10(partyPhone)} alreadySent={wlog.length > 0} ask={ask} onClose={() => setWopen(false)} onDone={() => { setWopen(false); load(); onSent?.(); }} />}
+      {open && <Preview row={row} parts={parts} to0={to0} partyHasEmail={!!partyEmail} alreadySent={sent.length > 0} ask={ask} onClose={() => setOpen(false)} onDone={() => { setOpen(false); load(); onSent?.(); }} onFail={load} />}
       {dialog}
     </>
   );
 }
 
-function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail, partyHasEmail }) {
+const looksPart = (parts) => (parts || []).some((p) => p?.suggested);
+const PartTick = ({ parts, on, set }) => (parts || []).some(Boolean) ? <label style={{ display: "block", margin: "6px 0", fontSize: 14 }}><input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} /> Tell the party that this is a <b>part consignment</b></label> : null;
+
+function Preview({ row: plain, parts, to0, alreadySent, ask, onClose, onDone, onFail, partyHasEmail }) {
+  const [part, setPart] = useState(looksPart(parts)); const row = useMemo(() => (part ? withPart(plain, parts) : plain), [plain, parts, part]);
   const base = useMemo(() => dispatchMail(row), [row]);
-  const [to, setTo] = useState(to0); const [cc, setCc] = useState(""); const [subject, setSubject] = useState(base.subject); const [body, setBody] = useState(base.body); const [busy, setBusy] = useState(false); const [withBilty, setWithBilty] = useState(!!row.bilty_path);
+  const tickPart = (v) => { setPart(v); const m = dispatchMail(v ? withPart(plain, parts) : plain); setSubject(m.subject); setBody(m.body); };
+  const [to, setTo] = useState(to0); const [cc, setCc] = useState(""); const [subject, setSubject] = useState(base.subject); const [body, setBody] = useState(base.body); const [busy, setBusy] = useState(false); const [withBilty, setWithBilty] = useState(!!plain.bilty_path);
   const send = async () => {
     const t = parseEmails(to), c = parseEmails(cc);
     if (!t.list.length) { toast("Enter the party's email address", "err"); return; }
@@ -71,21 +77,23 @@ function Preview({ row, to0, alreadySent, ask, onClose, onDone, onFail, partyHas
         {row.bilty_path ? <label style={{ display: "block" }}><input type="checkbox" checked={withBilty} onChange={(e) => setWithBilty(e.target.checked)} /> Bilty / LR copy</label>
           : <div className="small-muted" style={{ color: row.lr_no ? "#b45309" : undefined }}>{row.lr_no ? "⚠ No bilty file uploaded for LR " + row.lr_no + ": it will not be attached." : "No bilty file uploaded."}</div>}
       </div>
+      <PartTick parts={parts} on={part} set={tickPart} />
       <Field label="Subject"><input className="form-inp" value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>
       <Field label="Message (written automatically, change it if you like)"><textarea className="form-inp" rows={13} value={body} onChange={(e) => setBody(e.target.value)} /></Field>
     </Modal>
   );
 }
 
-function WaPreview({ row, phone0, alreadySent, ask, onClose, onDone }) {
-  const [phone, setPhone] = useState(phone0); const [busy, setBusy] = useState(false); const [withBilty, setWithBilty] = useState(!!row.bilty_path);
+function WaPreview({ row: plain, parts, phone0, alreadySent, ask, onClose, onDone }) {
+  const [phone, setPhone] = useState(phone0); const [busy, setBusy] = useState(false); const [withBilty, setWithBilty] = useState(!!plain.bilty_path);
+  const [part, setPart] = useState(looksPart(parts)); const row = useMemo(() => (part ? withPart(plain, parts) : plain), [plain, parts, part]);
   const docs = !!row.invoice_path; const text = useMemo(() => docs ? whatsappDocPreview(row, "Invoice") : whatsappPreview(row), [row, docs]);
   const send = async () => {
     const d = mobile10(phone);
     if (d.length !== 10) { toast("Enter a 10 digit mobile number", "err"); return; }
     if (!(await ask({ title: alreadySent ? "Send it AGAIN on WhatsApp?" : "Send on WhatsApp now?", body: `${alreadySent ? "A WhatsApp message for this order was already sent. " : ""}To: +91 ${d}\nA message cannot be taken back once sent.`, okText: "Send" }))) return;
     setBusy(true);
-    const { error } = await supabase.functions.invoke("tpo-wa-send", { body: { ...(row.entry_id ? { entry_id: row.id } : { order_id: row.id }), to: d, force: alreadySent, bilty: withBilty } });
+    const { error } = await supabase.functions.invoke("tpo-wa-send", { body: { ...(row.entry_id ? { entry_id: row.id } : { order_id: row.id }), to: d, force: alreadySent, bilty: withBilty, part } });
     setBusy(false);
     if (error) { let msg = error.message; try { const j = await error.context.json(); if (j?.error) msg = j.error; } catch { /* keep generic */ } toast(msg, "err"); return; }
     toast(docs ? (withBilty && row.bilty_path ? "WhatsApp sent: invoice, then bilty" : "WhatsApp sent with the invoice") : "WhatsApp message sent"); onDone();
@@ -100,6 +108,7 @@ function WaPreview({ row, phone0, alreadySent, ask, onClose, onDone }) {
         <div>☑ Invoice PDF</div>
         {row.bilty_path ? <label style={{ display: "block" }}><input type="checkbox" checked={withBilty} onChange={(e) => setWithBilty(e.target.checked)} /> Bilty / LR copy</label> : <div className="small-muted">No bilty file uploaded.</div>}
       </div>}
+      <PartTick parts={parts} on={part} set={setPart} />
       <div className="form-label">Message{docs ? " (the bilty message says “Bilty / LR copy” instead of “Invoice”)" : ""}</div>
       <div style={{ whiteSpace: "pre-wrap", background: "#dcf8c6", borderRadius: 10, padding: "10px 12px", fontSize: 14, lineHeight: 1.45, color: "#111", border: "1px solid #bfe3a8" }}>{text}</div>
     </Modal>

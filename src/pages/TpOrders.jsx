@@ -21,6 +21,7 @@ import { RawNeeded, StockHead } from "../components/TpMaterialBlock";
 import PackingList, { savedStock } from "../components/PackingList";
 import TpCloseOrder, { SuppliesList } from "../components/TpCloseOrder";
 import { Consignments } from "./Dispatch";
+import { partsOfOrder } from "../lib/partConsign";
 import { useReadiness } from "../lib/readiness";
 import TpFormulaAccess from "../components/TpFormulaAccess";
 import { orderGaps, gapText } from "../lib/skipChecks";
@@ -349,6 +350,7 @@ function OrderForm({ row, onClose }) {
   const { tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, tpoPacking, tpoEqProducts, tpoPackingMaterials, tpoDealingHands } = d;
   const [ask, dialog] = useConfirm(); const R = useReadiness();
   const isNew = !row; const [closeDlg, setCloseDlg] = useState(false);
+  const hasParts = !!row && partsOfOrder(row.id, d.dispatchEntries.rows, d.dispatchEntryOrders.rows).length > 0;
   const [step, setStep] = useState("order");
   const [f, setF] = useState(() => ({
     order_date: row?.order_date || todayISO(), po_number: row?.po_number || "", mrp_option: row?.mrp_option || "", export_country: row?.export_country || "", advance_received_date: row?.advance_received_date || "", expected_dispatch_date: row?.expected_dispatch_date || "",
@@ -754,6 +756,8 @@ function OrderForm({ row, onClose }) {
           <label className="btn-ghost sm" style={{ cursor: "pointer" }}>{upBusy ? "Uploading…" : f.proof_path ? "Replace file" : "⬆ Upload file"}<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" capture={undefined} style={{ display: "none" }} disabled={upBusy} onChange={(e) => { pickProof(e.target.files[0]); e.target.value = ""; }} /></label>
           {f.tracking_url && /^https?:\/\//i.test(f.tracking_url) && <a className="btn-ghost sm" href={f.tracking_url} target="_blank" rel="noreferrer">🔎 Track shipment</a>}
         </div>}</Field>
+      {/* the full order's own papers: orders without consignments; with consignments the papers are beside each consignment above, and older ones stay readable here */}
+      {(!hasParts || f.invoice_path || f.bilty_path) && (() => { const box = <>
       <Field label="Invoice and bilty to share with the party" hint="Invoice: PDF. Bilty / LR copy: PDF or photo. Up to 8 MB each. Both go as attachments when you press “Send dispatch details by email”.">
         {isNew ? <div className="small-muted">Save the order first, then add the files.</div> : <div style={{ display: "flex", gap: 14, alignItems: "center", flexWrap: "wrap" }}>
           {[["invoice", "Invoice (PDF)", "application/pdf", f.invoice_path], ["bilty", "Bilty / LR copy", "application/pdf,image/jpeg,image/png,image/webp", f.bilty_path]].map(([k, t, acc, path]) => <div key={k} style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -763,6 +767,7 @@ function OrderForm({ row, onClose }) {
           </div>)}
         </div>}</Field>
       {!isNew && <TpSendToParty row={row} partyEmail={(tpoParties.rows.find((p) => p.id === row.party_id) || {}).email || ""} partyPhone={(tpoParties.rows.find((p) => p.id === row.party_id) || {}).phone || ""} />}
+      </>; return hasParts ? <details style={{ margin: "8px 0" }}><summary className="small-muted" style={{ cursor: "pointer" }}>Papers saved on the full order (sent the earlier way). For a consignment use its own buttons above.</summary>{box}</details> : box; })()}
       </div>
       <div className="ord-step" style={{ display: step === "delivery" ? "block" : "none" }}>
       <h4 className="tp-h">Contact and delivery</h4>
