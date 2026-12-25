@@ -25,3 +25,10 @@ test("franchisee: console payment and advance are added", () => {
   const r = frReadyRows({ frOrders: [{ id: "f", party_code: "C", party_name: "X", net_payable: 1000, payment_amount: 200, status: "New" }], packed: [{ fr_order_id: "f", boxes: 1, packed_on: "2026-12-22" }], entries: [], info: [], day, advances: [a("adjust", 300, { source: "fr", party_key: "C", fr_order_id: "f" })] })[0];
   assert.equal(r.paid, 200); assert.equal(r.received, 500);
 });
+
+import { editPlan } from "../src/lib/dispatchAdvance.js";
+test("correcting an advance: totals, the adjustments that change, and what is refused", () => {
+  const L = [{ id: "a", kind: "advance", amount: 40000 }, { id: "u", kind: "adjust", amount: 40000 }, { id: "x", kind: "advance", amount: 999, cancelled_at: "z" }];
+  assert.deepEqual(editPlan(L, "a", 48000), { got: 48000, used: 40000, left: 8000, change: {}, bad: false });
+  assert.deepEqual(editPlan(L, "a", 48000, { u: "48,000" }), { got: 48000, used: 48000, left: 0, change: { u: 48000 }, bad: false });
+  assert.equal(editPlan(L, "a", 30000).left, -10000); assert.deepEqual(editPlan(L, "a", 40000, { u: "40000" }).change, {}); assert.equal(editPlan(L, "a", 40000, { u: "" }).bad, true); assert.equal(editPlan(L, "a", 40000, { u: "0" }).bad, true); });

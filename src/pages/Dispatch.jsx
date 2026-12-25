@@ -43,7 +43,7 @@ function HowTo() {
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: 6 }}>
         {step("A", "Enter the advance", "In “① Packed & plan” press “💰 Advance payment”. Choose the party, type the amount and date, and press “Save advance”. No order is needed.")}
         {step("B", "Adjust it before dispatch", "Type the invoice value, open the party and press “Adjust advance” on the order. The pending amount goes down; the rest stays for the next order.")}
-        {step("C", "Made a mistake?", "Press “💰 Advance payment”, click the party, then “Undo” or “Cancel” on that line and type the reason.")}
+        {step("C", "Made a mistake?", "Press “💰 Advance payment”, click the party, then “Edit” to correct the amount or date (it can also correct the amount adjusted in the order). “Undo” or “Cancel” takes a line off. Always type the reason.")}
       </div>
       <div className="small-muted" style={{ marginTop: 6 }}>⚠ If the money already shows under Payment received, do not enter it again as an advance.</div>
     </div>

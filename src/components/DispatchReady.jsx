@@ -90,7 +90,7 @@ export default function DispatchReady({ rows, day, q, names, kind = "tp" }) {
             <button className="btn-primary sm" style={{ marginLeft: 8 }} disabled={busy === p.key} onClick={() => sendToday(p)}>{busy === p.key ? "Saving…" : "③ Send today"}</button>
             <span className="small-muted" style={{ marginLeft: 8 }}>{fr ? "One bill per order: type the boxes against each order." : "One bill for this party: type the boxes against each order."}</span></td></tr>}
         </Fragment>)}</tbody></table></div>}
-    {book && <AdvanceBook kind={kind} day={day} seed={book.seed} onClose={() => setBook(null)} />}
+    {book && <AdvanceBook kind={kind} day={day} seed={book.seed} rows={rows} onClose={() => setBook(null)} />}
     {adjust && <AdjustAdvance r={adjust} left={left.get(adjust.partyId) || 0} onClose={() => setAdjust(null)} />}
     {slip && <SlipForm kind={kind} seed={slip} day={day} byName={byName} onClose={() => setSlip(null)} onSaved={() => { setSlip(null); dispatchPacked.reload(); }} />}
   </div>;
