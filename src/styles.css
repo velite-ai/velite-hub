@@ -1458,8 +1458,7 @@ img.av-photo{border-radius:50%;object-fit:cover;display:inline-block;flex:none}
 .hol-emo{display:inline-flex;align-items:center;gap:4px;border:1px solid #d5dde8;background:#fff;border-radius:999px;padding:3px 10px;cursor:pointer;font-size:15px;color:#334155}
 .hol-emo:hover{background:#f1f5f9}.hol-emo.on{background:#e0e7ff;border-color:#6366f1;color:#312e81}
 .hol-emo b{font-size:12px}
-.hol-act{display:flex;flex-direction:column;gap:6px}
-@media (max-width:640px){.hol-card{flex-wrap:wrap}.hol-act{flex-direction:row}}
+@media (max-width:640px){.hol-card{flex-wrap:wrap}}
 
 /* ===== Responsive layer: every tab on a PC, a tablet and a phone ===== */
 img{max-width:100%;}
