@@ -34,3 +34,12 @@ export function parseAmount(v) {
   const t = String(v ?? "").replace(/[,₹\s]/g, ""), x = Number(t);
   return t && Number.isFinite(x) && x > 0 ? r2(x) : null;
 }
+
+// correcting an advance: the party's other lines stay, this one and the named adjustments change. lines = the party's lines, adj = { id: amount as typed }
+export function editPlan(lines, id, amount, adj = {}) {
+  const on = lines.filter(live), uses = on.filter((a) => a.kind === "adjust"), bad = uses.some((a) => a.id in adj && !parseAmount(adj[a.id]));
+  const got = r2(on.filter((a) => a.kind === "advance").reduce((s, a) => s + (a.id === id ? n(amount) : n(a.amount)), 0));
+  const used = r2(uses.reduce((s, a) => s + (a.id in adj ? n(parseAmount(adj[a.id])) : n(a.amount)), 0));
+  const change = {}; for (const a of uses) if (a.id in adj && parseAmount(adj[a.id]) && parseAmount(adj[a.id]) !== n(a.amount)) change[a.id] = parseAmount(adj[a.id]);
+  return { got, used, left: r2(got - used), change, bad };
+}
