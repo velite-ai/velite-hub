@@ -15,6 +15,7 @@ import { formulaLabel } from "../lib/prodGeneric";
 import GenericFormulas from "./ProdGeneric";
 import BulkBatches, { BulkSheet, PlanBulk } from "./ProdMother";
 import BatchLog from "./ProdLog";
+import { LotInput, useLots } from "./ProdTrace";
 import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -117,7 +118,7 @@ function BatchSheet({ id, onClose }) {
   const { me } = useData();
   const [b, setB] = useState(null); const [dr, setDr] = useState({}); const [note, setNote] = useState(""); const [fin, setFin] = useState(false); const [bulk, setBulk] = useState(false);
   const load = useCallback(async () => { const r = await rpc("prod_sheet_open", { p_plan: id }); if (!r.ok) { onClose(); return; } setB(r.data); }, [id]); // eslint-disable-line
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load]); const lots = useLots(!!b?.can_dispense);
   if (!b) return <Modal title="Opening…" onClose={onClose}><Empty>Loading…</Empty></Modal>;
   const tp = tickProgress(b.lines); const ph = phState(b.final_ph, b.ph_min, b.ph_max);
   const setD = (sr, k, v) => setDr((t) => ({ ...t, [sr]: { ...(t[sr] || {}), [k]: v } }));
@@ -155,7 +156,7 @@ function BatchSheet({ id, onClose }) {
             <td>{l.portion && !l.first ? <span className="small-muted">{l.dispensed_at ? "✅ dispensed with the first part" : "Not yet"}</span> : l.dispensed_at ? <div>✅ <b>{l.dispensed_by}</b> · {hhmm(l.dispensed_at)}{l.dispensed_kg != null ? ` · ${l.dispensed_kg} kg` : ""}{l.lot ? ` · lot ${l.lot}` : ""}{l.portion && <span className="small-muted"> · whole {l.total} kg</span>}{b.can_dispense && !l.added_at && !(l.parts || []).some((x) => x.added_at) && <> <button className="fx-mini" onClick={() => tick(l, "dispensed", false)}>Undo</button></>}</div>
               : b.can_dispense ? <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                 <input type="number" step="0.001" placeholder="kg (optional)" style={{ width: 110 }} value={d.kg ?? ""} onChange={(e) => setD(l.sr, "kg", e.target.value)} />
-                <input placeholder="lot (optional)" style={{ width: 120 }} value={d.lot ?? ""} onChange={(e) => setD(l.sr, "lot", e.target.value)} />
+                <LotInput name={l.ingredient} lots={lots} value={d.lot} onChange={(v) => setD(l.sr, "lot", v)} />
                 <button className="btn-primary" style={dis} onClick={() => tick(l, "dispensed", true)}>{l.portion ? `Dispensed (${l.total} kg)` : "Dispensed"}</button></div> : <span className="small-muted">Not yet</span>}</td>
             <td>{l.added_at ? <div>✅ <b>{l.added_by}</b> · {hhmm(l.added_at)}{b.can_add && <> <button className="fx-mini" onClick={() => (l.portion ? tickPart(l, g.id, false) : tick(l, "added", false))}>Undo</button></>}</div>
               : b.can_add ? <button className="btn-primary" style={dis} disabled={!l.dispensed_at} title={l.dispensed_at ? "" : "The store has not dispensed this yet"} onClick={() => (l.portion ? tickPart(l, g.id, true) : tick(l, "added", true))}>Added</button> : <span className="small-muted">—</span>}</td></tr>; })}</Fragment>)}</tbody></table></div>

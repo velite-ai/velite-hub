@@ -5,6 +5,7 @@ import { Modal, Field, Empty } from "../components/ui";
 import { stateOf, STATE_LABEL, STATE_COLOR, fmtM } from "../lib/qc";
 import { KINDS } from "../lib/batches";
 import { division, kgFromPieces, motherWarnings, piecesFromKg, yieldOf } from "../lib/prodMother";
+import { LotInput, useLots } from "./ProdTrace";
 import { byApproval } from "../lib/prodGeneric";
 
 // Bulk batches: the bulk (mother, V-050) of a generic formula and the brands filled from it (children, V-050A, V-050B ...).
@@ -105,7 +106,7 @@ export function BulkSheet({ id, onClose }) {
   const { isOwner } = useData();
   const [m, setM] = useState(null); const [dlg, setDlg] = useState(null); const [y, setY] = useState(null); const [dr, setDr] = useState({}); const [busy, setBusy] = useState(false);
   const load = useCallback(async () => { const r = await rpc("prod_mother_open", { p_plan: id }); if (!r.ok) { onClose(); return; } setM(r.data); setY({ samples: r.data.samples_kg, loss: r.data.loss_kg, note: r.data.balance_note || "" }); }, [id]); // eslint-disable-line
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load]); const lots = useLots(!!m?.can_dispense);
   if (!m) return <Modal title="Opening…" onClose={onClose}><Empty>Loading…</Empty></Modal>;
   const act = async (name, args, msg) => { setBusy(true); const r = await run(supabase.rpc(name, args), msg); setBusy(false); if (r.ok) await load(); return r.ok; };
   const kids = m.children.filter((c) => c.status !== "cancelled"), gone = m.children.filter((c) => c.status === "cancelled"), d = division(m.batch_kg, kids);
@@ -139,7 +140,7 @@ export function BulkSheet({ id, onClose }) {
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Ingredient</th><th>BOM code</th><th>Required (kg)</th><th>Dispensed (store)</th><th>Added</th></tr></thead>
           <tbody>{c.extras.map((e) => { const x = dr[c.id + e.sr] || {}, open = c.status === "planned"; return <tr key={e.sr}><td>{e.ingredient}</td><td className="small-muted">{e.rm_id}</td><td><b>{e.kg ?? "—"}</b></td>
             <td>{e.dispensed_at ? <>✅ <b>{e.dispensed_by}</b> · {when(e.dispensed_at)}{e.dispensed_kg != null ? ` · ${e.dispensed_kg} kg` : ""}{e.lot ? ` · lot ${e.lot}` : ""}{open && m.can_dispense && !e.added_at && <> <button className="fx-mini" onClick={() => tick(c, e, "dispensed", false)}>Undo</button></>}</>
-              : open && m.can_dispense ? <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><input type="number" step="0.0001" placeholder="kg (optional)" style={{ width: 110 }} value={x.kg ?? ""} onChange={(ev) => draft(c, e, { kg: ev.target.value })} /><input placeholder="lot (optional)" style={{ width: 120 }} value={x.lot ?? ""} onChange={(ev) => draft(c, e, { lot: ev.target.value })} /><button className="btn-primary sm" disabled={busy} onClick={() => tick(c, e, "dispensed", true)}>Dispensed</button></div> : <span className="small-muted">Not yet</span>}</td>
+              : open && m.can_dispense ? <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><input type="number" step="0.0001" placeholder="kg (optional)" style={{ width: 110 }} value={x.kg ?? ""} onChange={(ev) => draft(c, e, { kg: ev.target.value })} /><LotInput name={e.ingredient} lots={lots} value={x.lot} onChange={(v) => draft(c, e, { lot: v })} /><button className="btn-primary sm" disabled={busy} onClick={() => tick(c, e, "dispensed", true)}>Dispensed</button></div> : <span className="small-muted">Not yet</span>}</td>
             <td>{e.added_at ? <>✅ <b>{e.added_by}</b> · {when(e.added_at)}{open && m.can_add && <> <button className="fx-mini" onClick={() => tick(c, e, "added", false)}>Undo</button></>}</> : open && m.can_add ? <button className="btn-primary sm" disabled={busy || !e.dispensed_at} title={e.dispensed_at ? "" : "The store has not dispensed this yet"} onClick={() => tick(c, e, "added", true)}>Added</button> : <span className="small-muted">{m.status === "done" ? "Not yet" : "After the bulk is finished"}</span>}</td></tr>; })}</tbody></table></div></div>)}
 
       {live && <div style={{ marginTop: 16, padding: 12, border: "1px solid #cbd5e1", borderRadius: 8 }}><h4 style={{ margin: "0 0 6px" }}>Where the bulk went</h4>

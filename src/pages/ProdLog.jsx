@@ -5,6 +5,7 @@ import { Modal, Field, Empty } from "../components/ui";
 import { stateOf, STATE_LABEL, STATE_COLOR, fmtM } from "../lib/qc";
 import { FIRM_COLORS } from "./compliance/common";
 import { downloadCsv } from "../lib/csv";
+import { TraceBatch, TraceLot, TraceReports } from "./ProdTrace";
 import { logCsv, suggestBom, toQuery } from "../lib/prodLog";
 
 // The log of every batch and product, with search. The server decides what each person gets: in an ingredient search everybody
@@ -20,8 +21,14 @@ const qty = (r) => [r.pieces != null ? `${n(r.pieces)} pcs` : null, r.kg != null
 
 export default function BatchLog() {
   const { isOwner, me } = useData(); const planner = isOwner || !!me.production_plan_access;
-  const [links, setLinks] = useState(false);
-  return links ? <LinkProducts onBack={() => setLinks(false)} /> : <Log isOwner={isOwner} onLinks={planner ? () => setLinks(true) : null} />;
+  const [mode, setMode] = useState("log"); const [open, setOpen] = useState(null);
+  if (mode === "links") return <LinkProducts onBack={() => setMode("log")} />;
+  return (
+    <div className="qcp">
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>{[["log", "🔎 All batches"], ["lot", "🧪 Trace a raw material lot"], ...(planner ? [["reports", "📊 Reports"]] : [])].map(([k, l]) => <button key={k} className={mode === k ? "btn-primary sm" : "btn-ghost sm"} onClick={() => setMode(k)}>{l}</button>)}</div>
+      {mode === "log" ? <Log isOwner={isOwner} onLinks={planner ? () => setMode("links") : null} /> : mode === "lot" ? <TraceLot onOpen={setOpen} /> : <TraceReports />}
+      {open && <LogDetail row={open} trace onClose={() => setOpen(null)} />}
+    </div>);
 }
 
 function Log({ isOwner, onLinks }) {
@@ -87,20 +94,21 @@ function Log({ isOwner, onLinks }) {
   );
 }
 
-function LogDetail({ row, onClose }) {
-  const [d, setD] = useState(null);
+function LogDetail({ row, trace = false, onClose }) {
+  const [d, setD] = useState(null); const [tab, setTab] = useState(trace);
   useEffect(() => { rpc("prod_log_open", { p_id: row.id, p_src: row.src }).then((r) => (r.ok ? setD(r.data) : onClose())); }, []); // eslint-disable-line
   if (!d) return <Modal title={row.batch_no || row.product} onClose={onClose}><Empty>Loading…</Empty></Modal>;
   const facts = [["Generic name", d.generic], ["Approval number", d.approval], ["Party", d.party], ["Mfg", d.mfg && fmtM(d.mfg)], ["Exp", d.exp && fmtM(d.exp)], ["Quantity", qty(d)], ["Stage", d.stage === "made" ? "Made" : "Planned"],
     ["Production", d.plan && `${d.plan.is_bulk && d.src === "batch" ? `bulk ${d.bulk_no}, ` : ""}planned ${d.plan.date}, formula version ${d.plan.version}`]].filter(([, v]) => v);
   return (
     <Modal title={`${d.batch_no || "No number yet"} · ${d.product}`} onClose={onClose} wide actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
-      <Firm id={d.firm} />{d.flagged && <span className="small-muted"> ⚠ still to be checked under Batch Detail → Import &amp; check</span>}
+      <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>{[[false, "Details"], [true, "Trace"]].map(([k, l]) => <button key={l} className={tab === k ? "btn-primary sm" : "btn-ghost sm"} onClick={() => setTab(k)}>{l}</button>)}</div>
+      {tab ? <TraceBatch id={d.id} src={d.src} /> : <><Firm id={d.firm} />{d.flagged && <span className="small-muted"> ⚠ still to be checked under Batch Detail → Import &amp; check</span>}
       <table className="tbl" style={{ margin: "8px 0 14px" }}><tbody>{facts.map(([k, v]) => <tr key={k}><td className="small-muted" style={{ width: 150 }}>{k}</td><td>{v}</td></tr>)}
         {d.src === "batch" && <tr><td className="small-muted">Finished pack QC</td><td><Qc q={d.qc} stage="fp" /></td></tr>}{d.plan?.is_bulk && <tr><td className="small-muted">Bulk QC</td><td><Qc q={d.bulk_qc} stage="bulk" /></td></tr>}</tbody></table>
       {d.family && <><b>{d.plan?.is_bulk ? "Brands of this bulk" : "Split batch: made together"}</b><div style={{ margin: "6px 0 14px" }}>{d.family.map((x) => <div key={x.batch_no + x.product} style={x.me ? { fontWeight: 700 } : undefined}>{x.batch_no} · {x.product}{x.status === "planned" && <span className="small-muted"> · planned</span>}</div>)}</div></>}
       {d.owner && <><b>Ingredients</b> {d.ing_src === "made" ? <span className="small-muted">(owners only) kg per 100 kg, from the formula version this batch was planned with</span> : d.ing_src === "bom" ? <span className="small-muted">(owners only) from the BOM app: {(d.bom || []).join(" · ")}. The formula actually made can differ.</span> : <span className="small-muted">not known: link this product under “Link old products”</span>}
-        <div style={{ marginTop: 6 }}>{(d.ingredients || []).map((i, k) => <div key={k}>{i.name}{i.per100 != null && <span className="small-muted"> · {i.per100}{i.last ? " · added for this brand at the last step" : ""}</span>}</div>)}</div></>}
+        <div style={{ marginTop: 6 }}>{(d.ingredients || []).map((i, k) => <div key={k}>{i.name}{i.per100 != null && <span className="small-muted"> · {i.per100}{i.last ? " · added for this brand at the last step" : ""}</span>}</div>)}</div></>}</>}
     </Modal>
   );
 }
