@@ -6,6 +6,7 @@ import { FIRM_COLORS } from "./compliance/common";
 import { stateOf, STATE_LABEL, STATE_COLOR, fmtD, fmtM, monthLabel, monthKey, todayISO } from "../lib/qc";
 import { ProductPick, linkProducts, useProductMaster } from "../components/ProductPick";
 import { productOf, splitName, stillPicked } from "../lib/productPick";
+import BatchLog from "./ProdLog";
 import { KINDS, MARKETS, normBatch, groupOf, letterOf, readBatchSheet, expiryFor, shelfOf, lastShelfMonths, uspFor, parsePack, packFromName, lastPack, packText, suggestBatchNo, piecesFor } from "../lib/batches";
 
 // Batch Detail: the production batch-coding register (replaces the "Batch Detail" Google Sheet).
@@ -61,12 +62,13 @@ export default function BatchDetail() {
         {canBatchEdit && <button className="qc-add" onClick={() => setEdit({ draft: true })}>＋ New batch</button>}
       </div>
       <div className="tk-views qc-tabs">
-        {[["list", "📋 Batches"], ["planned", `📅 Planned${planned.length ? ` (${planned.length})` : ""}`], ...(canBatchEdit ? [["products", "🧾 Products"]] : []), ...(canBatchEdit ? [["check", `🔍 Import & check${toCheck ? ` (${toCheck})` : ""}`]] : [])].map(([k, l]) => (
+        {[["list", "📋 Batches"], ["planned", `📅 Planned${planned.length ? ` (${planned.length})` : ""}`], ["log", "🔎 Log & search"], ...(canBatchEdit ? [["products", "🧾 Products"]] : []), ...(canBatchEdit ? [["check", `🔍 Import & check${toCheck ? ` (${toCheck})` : ""}`]] : [])].map(([k, l]) => (
           <button key={k} className={view === k ? "on" : ""} onClick={() => setView(k)}>{l}</button>))}
       </div>
       {batches.loading ? <div className="loading">Loading…</div> : (
         view === "list" ? <List rows={rows} stateFor={stateFor} onOpen={(r) => setEdit({ row: r })} />
         : view === "planned" ? <Planned rows={planned} onOpen={(r) => setEdit({ row: r })} canEdit={canBatchEdit} reload={batches.reload} />
+        : view === "log" ? <BatchLog />
         : view === "products" ? <Products rows={products.rows} reload={products.reload} />
         : <Check rows={rows} products={products.rows} onOpen={(r) => setEdit({ row: r })} reload={() => { batches.reload(); products.reload(); }} />
       )}

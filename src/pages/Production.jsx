@@ -14,6 +14,7 @@ import { buildProducts, findProduct, baseProduct, productKey } from "../lib/prod
 import { formulaLabel } from "../lib/prodGeneric";
 import GenericFormulas from "./ProdGeneric";
 import BulkBatches, { BulkSheet, PlanBulk } from "./ProdMother";
+import BatchLog from "./ProdLog";
 import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -27,7 +28,7 @@ const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 1
 export default function Production() {
   const { isOwner, me } = useData();
   const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access, store = !!me.production_store_access;
-  const tabs = [...((batch || store) ? [["today", isOwner ? "Today's batches" : "My batches"]] : []), ...(planner ? [["plan", "Plan"], ["bulk", "Bulk batches"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(planner ? [["generic", "Generic formulas"]] : []), ...(isOwner ? [["formulas", "Product formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
+  const tabs = [...((batch || store) ? [["today", isOwner ? "Today's batches" : "My batches"]] : []), ...(planner ? [["plan", "Plan"], ["bulk", "Bulk batches"], ["log", "Batch log"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(planner ? [["generic", "Generic formulas"]] : []), ...(isOwner ? [["formulas", "Product formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
   const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
@@ -42,6 +43,7 @@ export default function Production() {
       {tab === "need" && planner && <Need />}
       {tab === "actual" && planner && <Actual />}
       {tab === "bulk" && planner && <BulkBatches />}
+      {tab === "log" && planner && <BatchLog />}
       {tab === "generic" && planner && <GenericFormulas />}
       {tab === "formulas" && isOwner && <Formulas />}
       {tab === "machines" && isOwner && <Machines />}
