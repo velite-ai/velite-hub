@@ -1766,6 +1766,9 @@ img{max-width:100%;}
 .cr-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .cr-hits { display: grid; gap: 4px; margin-top: 6px; } .cr-hits button { text-align: left; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 9px 12px; cursor: pointer; font: inherit; } .cr-hits button:hover { background: #f0fdfa; }
 
+.cr-ideas { background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; } .cr-ideas > div { display: flex; gap: 10px; justify-content: space-between; align-items: center; border-top: 1px solid #ccfbf1; padding-top: 8px; margin-top: 8px; } .cr-ideas .fx-mini { flex: none; }
+.cr .cr-ok { background: #15803d; border-color: #15803d; color: #fff; }
+
 /* one consignment and its papers (order form → Dispatch, dispatch board) */
 .cns-row{font-size:13px;padding:8px 10px;margin-bottom:8px;border:1px solid #e2e8f0;border-radius:10px;}
 .cns-box{margin-top:6px;padding-top:8px;border-top:1px dashed #e2e8f0;font-size:13px;}

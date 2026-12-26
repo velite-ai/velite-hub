@@ -5,7 +5,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { fmtDate, fmtDateTime, todayISO, addDaysISO } from "../lib/dates";
 import { downloadCsv } from "../lib/csv";
-import { TYPES, KINDS, VENDORS, PACKING, SENDERS, STATE, ADDR_HEAD, typeFor, senderFor, isGoods, guessVendor, trackOf, toKg, kgText, live, fromElsewhere, stateOf, warningsOf, placeOf, monthsOf, pick, byType, shareText, key, nameKey, parseTracker, joinGoods, partyNames, parseAddresses } from "../lib/courier";
+import { TYPES, KINDS, VENDORS, PACKING, SENDERS, STATE, ADDR_HEAD, typeFor, senderFor, isGoods, guessVendor, trackOf, toKg, kgText, live, fromElsewhere, stateOf, warningsOf, placeOf, monthsOf, pick, byType, shareText, key, nameKey, parseTracker, joinGoods, partyNames, parseAddresses, notDelivered, daysSince, doneBad, handover, handoverRows, handoverTotal, addressIdeas, LATE_DAYS } from "../lib/courier";
 import { LABEL_SIZES, drawLabels, labelList } from "../lib/courierLabel";
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -29,6 +29,7 @@ export default function Courier() {
   const all = couriers.rows, today = todayISO(); const rows = useMemo(() => all.filter(live), [all]);
   const toSend = useMemo(() => rows.filter((r) => !r.sent_on).sort((a, b) => a.created_at.localeCompare(b.created_at)), [rows]);
   const sentToday = rows.filter((r) => r.sent_on === today), missing = useMemo(() => { const from = addDaysISO(today, -14); return rows.filter((r) => r.sent_on && r.sent_on < today && r.sent_on >= from && r.origin !== "sheet" && (!key(r.docket_no) || r.weight_kg == null)); }, [rows, today]);
+  const late = useMemo(() => notDelivered(rows, today), [rows, today]);
   const reload = () => { couriers.reload(); courierAddresses.reload(); };
   const cancel = async (r) => { if (!(await ask({ title: "Cancel this courier?", message: `${r.to_name}: ${r.contents || "no contents written"}. It stays in the records as cancelled.`, okText: "Cancel courier", danger: true }))) return; const x = await run(supabase.from("couriers").update({ cancelled_at: new Date().toISOString(), cancel_reason: `Cancelled by ${me.full_name}` }).eq("id", r.id), "Courier cancelled"); if (x.ok) { setOpen(null); couriers.reload(); } };
   const shared = { all: rows, setOpen, setAddr, setLabels, reload };
@@ -39,10 +40,13 @@ export default function Courier() {
         <li><b>Sending a sample, tube or paper?</b> Press “＋ Send something”, choose the party and write what is inside. No need to tell anyone: it shows under “To send”.</li>
         <li><b>Goods with a bill</b> come here by themselves from Dispatch and the Console. Do not enter them again.</li>
         <li><b>Dispatch person:</b> tick the couriers, press “Print labels”, then type or scan the docket no. and the weight, and press “Sent”.</li>
-        <li><b>Where is it?</b> Press “Track”. For Trackon and DTDC the docket no. is copied: just paste it in the page that opens.</li></ol></div>}
-      <div className="fx-tabs">{[["send", `① To send (${toSend.length})`], ["all", "② All couriers"], ["book", `③ Address book (${courierAddresses.rows.filter((a) => a.active).length})`]].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
+        <li><b>Where is it?</b> Press “Track”. For Trackon and DTDC the docket no. is copied: just paste it in the page that opens.</li>
+        <li><b>Not delivered yet:</b> once a day, track the parcels in this list and press “Delivered” or “Came back”.</li>
+        <li><b>Pickup:</b> press “Handover list” under “Sent today”, print it and take the pickup person's signature.</li></ol></div>}
+      <div className="fx-tabs">{[["send", `① To send (${toSend.length})`], ["late", `② Not delivered yet (${late.length})`], ["all", "③ All couriers"], ["book", `④ Address book (${courierAddresses.rows.filter((a) => a.active).length})`]].map(([k, l]) => <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
       {couriers.error && <div className="small-muted" style={{ color: "#b91c1c" }}>Could not load the couriers. Please press Ctrl+F5.</div>}
       {tab === "send" && <ToSend {...shared} toSend={toSend} sentToday={sentToday} missing={missing} loading={couriers.loading} />}
+      {tab === "late" && <Late rows={late} today={today} setOpen={setOpen} reload={reload} loading={couriers.loading} />}
       {tab === "all" && <All {...shared} everything={all} />}
       {tab === "book" && <Book rows={courierAddresses.rows} all={rows} setAddr={setAddr} onSend={(a) => setForm({ address: a })} />}
       {form && <NewCourier seed={form} me={me} addresses={courierAddresses.rows} onClose={() => setForm(null)} onSaved={() => { setForm(null); setTab("send"); reload(); }} />}
@@ -56,7 +60,7 @@ export default function Courier() {
 }
 
 function ToSend({ toSend, sentToday, missing, all, setOpen, setAddr, setLabels, reload, loading }) {
-  const [sel, setSel] = useState({}); const chosen = toSend.filter((r) => sel[r.id]); const every = toSend.length > 0 && chosen.length === toSend.length;
+  const [sel, setSel] = useState({}), [hand, setHand] = useState(false); const chosen = toSend.filter((r) => sel[r.id]); const every = toSend.length > 0 && chosen.length === toSend.length;
   const props = { all, setOpen, setAddr, reload };
   const head = (first) => <thead><tr><th>{first}</th><th>To</th><th>What is inside</th><th>Boxes</th><th style={{ minWidth: 330 }}>Docket no. and weight</th><th /></tr></thead>;
   return <>
@@ -65,8 +69,9 @@ function ToSend({ toSend, sentToday, missing, all, setOpen, setAddr, setLabels, 
         <tbody>{toSend.map((r) => <SendRow key={r.id} r={r} {...props} first={<input type="checkbox" aria-label={`Tick ${r.to_name}`} checked={!!sel[r.id]} onChange={() => setSel({ ...sel, [r.id]: !sel[r.id] })} />} />)}</tbody></table></div>}</div>
     {missing.length > 0 && <div className="fx-card" style={{ marginTop: 12 }}><div className="fx-card-h"><h3>⚠ Already sent, docket or weight missing ({missing.length})</h3></div><div className="small-muted">Last 14 days. The weight is needed later to check the courier company's bill.</div>
       <div className="table-wrap"><table className="tbl dp-t">{head("Sent")}<tbody>{missing.map((r) => <SendRow key={r.id} r={r} {...props} first={fmtDate(r.sent_on)} />)}</tbody></table></div></div>}
-    <div className="fx-card" style={{ marginTop: 12 }}><div className="fx-card-h"><h3>Sent today ({sentToday.length})</h3></div>
+    <div className="fx-card" style={{ marginTop: 12 }}><div className="fx-card-h"><h3>Sent today ({sentToday.length})</h3><button className="btn-ghost sm" onClick={() => setHand(true)}>🖨 Handover list</button></div>
       {sentToday.length === 0 ? <Empty>Nothing sent yet today.</Empty> : <Table rows={sentToday} all={all} setOpen={setOpen} />}</div>
+    {hand && <Handover rows={all} onClose={() => setHand(false)} />}
   </>;
 }
 
@@ -92,6 +97,41 @@ function SendRow({ r, all, first, setOpen, setAddr, reload }) {
       {r.weight_kg == null ? <><input className="form-inp cr-w" inputMode="decimal" placeholder="Weight" aria-label={`Weight for ${r.to_name}`} value={w} onChange={(e) => setW(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} /><select className="form-inp cr-u" aria-label="kg or gram" value={u} onChange={(e) => setU(e.target.value)}><option value="kg">kg</option><option value="g">gram</option></select></> : <b>{kgText(r.weight_kg)}</b>}</div>
       {twin && <div className="small-muted" style={{ color: "#b45309" }}>⚠ This docket no. is already on {twin.to_name}</div>}{kg > 100 && <div className="small-muted" style={{ color: "#b45309" }}>⚠ {kg} kg? Check kg or gram.</div>}</td>
     <td className="dp-act">{(!goods || r.weight_kg == null) && <button className={goods || r.sent_on ? "fx-mini" : "btn-primary sm"} disabled={busy} onClick={save}>{goods || r.sent_on ? "Save" : "Sent ✓"}</button>}</td></tr>;
+}
+
+// parcels sent more than 5 days ago: track them, then say what happened
+function Late({ rows, today, setOpen, reload, loading }) {
+  const [sel, setSel] = useState({}), [done, setDone] = useState(null), [on, setOn] = useState(today), [busy, setBusy] = useState(false); const chosen = rows.filter((r) => sel[r.id]), every = rows.length > 0 && chosen.length === rows.length;
+  const start = (list, what) => { setOn(today); setDone({ list, what }); };
+  const save = async () => { const bad = doneBad(done.list, on, today); if (bad) return toast(bad, "err"); setBusy(true);
+    const x = await run(supabase.from("couriers").update({ [done.what]: on }).in("id", done.list.map((r) => r.id)), done.what === "delivered_on" ? "Marked as delivered" : "Marked as came back"); setBusy(false); if (x.ok) { setDone(null); setSel({}); reload(); } };
+  const got = done?.what === "delivered_on";
+  return <div className="fx-card"><div className="fx-card-h"><h3>Not delivered yet ({rows.length})</h3>{chosen.length > 0 && <button className="btn-primary" onClick={() => start(chosen, "delivered_on")}>✓ Delivered ({chosen.length})</button>}</div>
+    <div className="small-muted">Sent more than {LATE_DAYS} days ago, from 1 December 2026. Press Track, then Delivered or Came back.</div>
+    {rows.length === 0 ? <Empty>{loading ? "Loading…" : "Nothing is pending. All older parcels are closed."}</Empty> : <div className="table-wrap"><table className="tbl dp-t"><thead><tr><th><input type="checkbox" aria-label="Tick all" checked={every} onChange={() => setSel(every ? {} : Object.fromEntries(rows.map((r) => [r.id, true])))} /></th><th>Sent</th><th>To</th><th>What is inside</th><th>Courier and docket no.</th><th /></tr></thead>
+      <tbody>{rows.map((r) => <tr key={r.id}><td><input type="checkbox" aria-label={`Tick ${r.to_name}`} checked={!!sel[r.id]} onChange={() => setSel({ ...sel, [r.id]: !sel[r.id] })} /></td><td style={{ whiteSpace: "nowrap" }}>{fmtDate(r.sent_on)}<div style={{ color: "#b45309", fontSize: 13 }}>{daysSince(r.sent_on, today)} days ago</div></td>
+        <td><button className="cr-link" onClick={() => setOpen(r.id)}><b>{r.to_name}</b></button><div className="small-muted">{[placeOf(r), r.to_phone].filter(Boolean).join(" · ")}</div><Type t={r.type} /></td><td>{r.contents}{r.invoice_no && <div className="small-muted">Inv. {r.invoice_no}</div>}</td><td>{r.vendor}<div>{key(r.docket_no) ? <b>{r.docket_no}</b> : <span style={{ color: "#b45309" }}>⚠ No docket no.</span>}</div></td>
+        <td className="dp-act"><TrackBtn r={r} /><button className="fx-mini cr-ok" onClick={() => start([r], "delivered_on")}>✓ Delivered</button><button className="fx-mini" onClick={() => start([r], "returned_on")}>↩ Came back</button></td></tr>)}</tbody></table></div>}
+    {done && <Modal title={got ? "Delivered" : "Came back"} onClose={() => setDone(null)} actions={<><button className="btn-ghost" onClick={() => setDone(null)}>Close</button><button className="btn-primary" disabled={busy} onClick={save}>Save</button></>}>
+      <p style={{ marginTop: 0 }}><b>{done.list.length === 1 ? done.list[0].to_name : `${done.list.length} couriers`}</b></p>
+      <Field label={got ? "Delivered on" : "Came back on"} hint={done.list.length > 1 ? "The same date is saved for all of them." : undefined}><input type="date" className="form-inp" value={on} max={today} onChange={(e) => setOn(e.target.value)} /></Field>
+      <div className="small-muted">Pressed by mistake? Open the courier under “All couriers” and clear the date.</div></Modal>}
+  </div>;
+}
+
+// one page per courier company, signed by the pickup person
+function Handover({ rows, onClose }) {
+  const [day, setDay] = useState(todayISO()), [pickV, setV] = useState(null), [busy, setBusy] = useState(false); const by = handover(rows, day), names = Object.keys(by).sort(); const v = names.includes(pickV) ? pickV : names[0], list = by[v] || [], blank = list.filter((r) => !key(r.docket_no)).length;
+  const go = async (mode) => { setBusy(true); try { const { npdPdf } = await import("../lib/npdPdf");
+    await npdPdf({ title: `Courier handover: ${v || "company not chosen"}`, subtitle: `Date: ${fmtDate(day)}     From: Velite, ${SENDERS[0].address}, Mob ${SENDERS[0].phone}`, head: ["No.", "Docket no.", "To", "Place", "Pieces", "Weight"], rows: handoverRows(list), totalRow: handoverTotal(list), landscape: false, fontSize: 9.5, grid: true, footer: "Velite Courier", fileName: `handover-${(v || "courier").toLowerCase().replace(/\s+/g, "-")}-${day}.pdf`, mode,
+      extra: (doc) => { const H = doc.internal.pageSize.getHeight(); let y = doc.lastAutoTable.finalY + 50; if (y > H - 90) { doc.addPage(); y = 80; } doc.setFont("helvetica", "normal").setFontSize(10); [["Handed over by (Velite)", 28], ["Received by (courier company)", 310]].forEach(([l, x]) => { doc.text(l, x, y); ["Name", "Signature", "Time"].forEach((n, i) => { doc.text(`${n}:`, x, y + 24 + i * 24); doc.line(x + 52, y + 26 + i * 24, x + 230, y + 26 + i * 24); }); }); } });
+  } catch { toast("Could not make the list. Please try again.", "err"); } setBusy(false); };
+  return <Modal title="Handover list for the pickup" onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-ghost" disabled={busy || !list.length} onClick={() => go("download")}>⬇ PDF</button><button className="btn-primary" disabled={busy || !list.length} onClick={() => go("print")}>🖨 Print</button></>}>
+    <div className="form-grid"><Field label="Sent on"><input type="date" className="form-inp" value={day} max={todayISO()} onChange={(e) => setDay(e.target.value)} /></Field>
+      <Field label="Courier company"><select className="form-inp" value={v ?? ""} disabled={!names.length} onChange={(e) => setV(e.target.value)}>{names.map((n) => <option key={n} value={n}>{n || "Company not chosen"} ({by[n].length})</option>)}</select></Field></div>
+    {list.length === 0 ? <Empty>Nothing was sent on this day.</Empty> : <div className="small-muted">{list.length} courier{list.length === 1 ? "" : "s"}: {list.map((r) => r.to_name).join(", ")}</div>}
+    {blank > 0 && <div style={{ color: "#b45309", marginTop: 8 }}>⚠ {blank} without a docket no. The space is left empty to write it by hand.</div>}
+  </Modal>;
 }
 
 function Table({ rows, all, setOpen }) {
@@ -142,7 +182,12 @@ const addrRow = (f) => ({ kind: f.kind, name: f.name.trim(), contact: nz(f.conta
 const addrBad = (f) => (!f.kind ? "Please choose who it is." : !nz(f.name) ? "Please type the name." : !nz(f.address) ? "Please type the address." : null);
 
 function AddressForm({ a, addresses, onClose, onSaved }) {
-  const { frPartners, tpoParties } = useData(); const { courier, ...seed } = a; const [f, setF] = useState({ ...EMPTY, ...seed }), [busy, setBusy] = useState(false); const set = (p) => setF((x) => ({ ...x, ...p }));
+  const { frPartners, tpoParties } = useData(); const { courier, ...seed } = a; const [f, setF] = useState({ ...EMPTY, ...seed }), [busy, setBusy] = useState(false), [ideas, setIdeas] = useState([]); const set = (p) => setF((x) => ({ ...x, ...p }));
+  // no address yet: look for this party in the other records of the Hub
+  const ask = a.id ? "" : f.name.trim(); useEffect(() => { setIdeas([]); if (nameKey(ask).length < 2) return; let on = true; const t = setTimeout(async () => { const { data } = await supabase.rpc("courier_find_address", { p_name: ask }); if (on) setIdeas(addressIdeas(ask, data)); }, 400); return () => { on = false; clearTimeout(t); }; }, [ask]);
+  const take = (x) => set({ address: x.address, city: x.city || f.city, state: x.state || f.state, pin: x.pin || f.pin, phone: x.phone || f.phone, contact: x.contact || f.contact, ...(x.fr_code ? { kind: "franchisee", fr_partner_code: x.fr_code } : x.tp_id && f.kind !== "franchisee" ? { kind: "third_party", tpo_party_id: x.tp_id } : {}) });
+  // already in the address book: this courier gets that address, no second copy
+  const useSaved = async (x) => { setBusy(true); const { to_name, ...s } = snap(x); const r = await run(supabase.from("couriers").update(s).eq("id", courier.id), "Address added"); setBusy(false); if (r.ok) onSaved(); };
   const save = async (extra = {}) => {
     const bad = extra.active === false ? null : addrBad(f); if (bad) return toast(bad, "err"); setBusy(true);
     const row = { ...addrRow(f), needs_check: false, fr_partner_code: f.fr_partner_code || null, tpo_party_id: f.tpo_party_id || null, ...extra };
@@ -153,7 +198,8 @@ function AddressForm({ a, addresses, onClose, onSaved }) {
     setBusy(false); if (r.ok) onSaved();
   };
   return <Modal wide title={a.id ? "Change address" : "New address"} onClose={onClose} actions={<>{a.id && !courier && <button className="btn-ghost" style={{ marginRight: "auto", color: "#b91c1c" }} disabled={busy} onClick={() => save({ active: false })}>Remove from the book</button>}<button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" disabled={busy} onClick={() => save()}>{a.needs_check ? "Checked, save" : "Save address"}</button></>}>
-    <AddressFields f={f} set={set} addresses={addresses} id={a.id} />
+    {ideas.length > 0 && <div className="cr-ideas"><b>Found in the Hub's records</b> <span className="small-muted">Please check it is the right party before you save.</span>{ideas.map((x, i) => <div key={i}><div><b>{x.name}</b> <span className="small-muted">{x.src}</span>{x.near < 2 && <span style={{ color: "#b45309", fontSize: 13 }}> ⚠ name is a little different</span>}<div className="small-muted">{[x.address, x.city, x.state, x.phone].filter(Boolean).join(", ")}</div></div><button className="fx-mini" onClick={() => take(x)}>Fill this in</button></div>)}</div>}
+    <AddressFields f={f} set={set} addresses={addresses} id={a.id} onUse={courier && !a.id && !busy ? useSaved : undefined} />
     {f.kind === "franchisee" && frPartners.rows.length > 0 && <Field label="Which franchisee?" hint="Then the goods of this party get this address by themselves."><select className="form-inp" value={f.fr_partner_code || ""} onChange={(e) => set({ fr_partner_code: e.target.value })}><option value="">Not linked</option>{frPartners.rows.map((p) => <option key={p.code} value={p.code}>{p.name} ({p.code})</option>)}</select></Field>}
     {f.kind === "third_party" && tpoParties.rows.length > 0 && <Field label="Which third-party?" hint="Then the goods of this party get this address by themselves."><select className="form-inp" value={f.tpo_party_id || ""} onChange={(e) => set({ tpo_party_id: e.target.value })}><option value="">Not linked</option>{tpoParties.rows.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
     {a.updated_at && <div className="small-muted">Last changed {fmtDateTime(a.updated_at)}{a.updated_by_name ? ` by ${a.updated_by_name}` : ""}</div>}
