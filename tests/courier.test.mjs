@@ -31,3 +31,18 @@ test("goods from the Console without a docket join their row in the old sheet, o
   assert.deepEqual(ids([r("NEO NEEDS", "2026-09-19", "3")], [g("b", "NEO NEEDS", "2026-10-08")]), ["b"]); assert.deepEqual(ids([r("NEO NEEDS", "2026-09-19", "3")], [g("b", "NEO NEEDS", "2026-10-09")]), [null]);
   assert.deepEqual(ids([r("NEO NEEDS", "2026-11-04", "4")], [g("c", "NEO NEEDS", "2026-11-04", { vendor: "DTDC" })]), [null]); assert.deepEqual(ids([r("NEO NEEDS", "2026-11-04", "4")], [g("c", "NEO NEEDS", "2026-11-04", { sheet_ref: "S:1" })]), [null]);
   assert.deepEqual(ids([r("NEO NEEDS", "2026-11-04", "5", { type: "fr_sample" })], [g("d", "NEO NEEDS", "2026-11-04")]), [null]); assert.deepEqual(ids([r("NEO NEEDS", "2026-11-04", "77")], [g("e", "NEO NEEDS", "2026-11-04"), g("f", "X", "2026-11-04", { docket_no: "77" })]), [null]); });
+test("not delivered yet: more than 5 days, from December only, nothing already closed", () => {
+  const r = (no, sent_on, x) => ({ no, to_name: "P" + no, sent_on, ...x }), rows = [r(1, "2026-12-20"), r(2, "2026-12-21"), r(3, "2026-11-30"), r(4, "2026-12-01"), r(5, "2026-12-05", { delivered_on: "2026-12-08" }), r(6, "2026-12-05", { returned_on: "2026-12-08" }), r(7, null), r(8, "2026-12-05", { cancelled_at: "x" })];
+  assert.deepEqual(C.notDelivered(rows, "2026-12-26").map((x) => x.no), [4, 1]); assert.equal(C.daysSince("2026-12-30", "2027-01-02"), 3);
+  assert.equal(C.doneBad([rows[0]], "2026-12-20", "2026-12-26"), null); assert.match(C.doneBad([rows[0]], "2026-12-27", "2026-12-26"), /future/); assert.match(C.doneBad([rows[3], rows[0]], "2026-12-10", "2026-12-26"), /P1 was sent after/); assert.match(C.doneBad([rows[0]], "", "2026-12-26"), /choose/);
+});
+test("handover list: one company, one day, with totals", () => {
+  const r = (no, vendor, x) => ({ no, vendor, to_name: "P" + no, to_city: "Delhi", to_pin: "110001", sent_on: "2026-12-26", boxes: 2, packing: "Box", weight_kg: 1.1, docket_no: "D" + no, ...x });
+  const h = C.handover([r(2, "DTDC"), r(1, "DTDC", { docket_no: null, boxes: null, weight_kg: 0.2 }), r(3, "Trackon"), r(4, "DTDC", { sent_on: "2026-12-25" }), r(5, "DTDC", { cancelled_at: "x" })], "2026-12-26");
+  assert.deepEqual(Object.keys(h).sort(), ["DTDC", "Trackon"]); assert.deepEqual(C.handoverRows(h.DTDC), [[1, "", "P1", "Delhi - 110001", "1 Box", "200 g"], [2, "D2", "P2", "Delhi - 110001", "2 Box", "1.1 kg"]]); assert.deepEqual(C.handoverTotal(h.DTDC), ["", "", "Total: 2 couriers", "", "3 pcs", "1.3 kg"]);
+});
+test("addresses found elsewhere in the Hub: same party only, once, with the PIN", () => {
+  const f = (name, address, x) => ({ src: "S", name, address, ...x }); const out = C.addressIdeas("M/s AAKRITI PHARMA", [f("AAKRITI SKIN WORLD", "9 Other Road, Agra 282001"), f("Aakriti Pharma Pvt Ltd", "12 MG Road, Agra - 282 001"), f("AAKRITI PHARMA", "12 MG ROAD AGRA 282001"), f("AAKRITI", "Agra")]);
+  assert.equal(out[0].pin, "282001"); assert.equal(out[0].near, 2); assert.ok(!out.some((x) => x.address === "Agra")); assert.equal(out.filter((x) => /12 MG/i.test(x.address)).length, 1);
+  assert.deepEqual(C.addressIdeas("RIYA MEDICAL", [f("RIYANSH TRADERS", "1 Long Street, Pune 411001")]), []); assert.equal(C.addressIdeas("X CO", [f("X CO", "Mobile 9888926869 road")]).length, 0);
+});

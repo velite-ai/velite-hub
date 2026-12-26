@@ -44,6 +44,16 @@ export function warningsOf(r, rows = []) {
   if (Number(r.weight_kg) > 100) w.push("Weight above 100 kg: check kg or gram");
   return w;
 }
+// sent more than 5 days ago and nobody has said what happened. Couriers from before December 2026 are left out: the list starts clean.
+export const LATE_FROM = "2026-12-01", LATE_DAYS = 5;
+export const daysSince = (iso, today) => Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${iso}T00:00:00Z`)) / 864e5);
+export const notDelivered = (rows, today) => rows.filter((r) => stateOf(r) === "sent" && r.sent_on >= LATE_FROM && daysSince(r.sent_on, today) > LATE_DAYS).sort((a, b) => a.sent_on.localeCompare(b.sent_on) || (a.no || 0) - (b.no || 0));
+// the date a parcel reached or came back: not in the future, not before the first of the ticked couriers was sent
+export const doneBad = (rows, on, today) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(on || "")) return "Please choose the date."; if (on > today) return "The date cannot be in the future."; const r = rows.find((x) => x.sent_on > on); return r ? `${r.to_name} was sent after this date. Please check the date.` : null; };
+// what one courier company picks up on a day; "" = company not chosen
+export function handover(rows, day) { const out = {}; rows.filter((r) => live(r) && r.sent_on === day).sort((a, b) => (a.no || 0) - (b.no || 0)).forEach((r) => { (out[r.vendor || ""] ||= []).push(r); }); return out; }
+export const handoverRows = (list) => list.map((r, i) => [i + 1, r.docket_no || "", r.to_name, [placeOf(r), r.to_pin].filter(Boolean).join(" - "), `${r.boxes || 1} ${r.packing || ""}`.trim(), kgText(r.weight_kg)]);
+export const handoverTotal = (list) => ["", "", `Total: ${list.length} courier${list.length === 1 ? "" : "s"}`, "", `${list.reduce((a, r) => a + (Number(r.boxes) || 1), 0)} pcs`, kgText(Math.round(list.reduce((a, r) => a + (Number(r.weight_kg) || 0), 0) * 1000) / 1000)];
 export const placeOf = (r) => [r.to_city, r.to_state].map(s).filter(Boolean).join(", ");
 export const monthsOf = (rows) => [...new Set(rows.filter((r) => live(r) && r.sent_on).map((r) => r.sent_on.slice(0, 7)))].sort().reverse();
 export function pick(rows, { type = "all", month = "all", q = "", state = "all" } = {}) {
@@ -68,6 +78,13 @@ export function matchName(name, list) { // list: [{ k: nameKey, ... }]
   const k = nameKey(name); if (k.length < 3) return null; const same = list.filter((x) => x.k === k); if (same.length) return same.find((x) => x.id) || same[0];
   const spelt = k.length >= 7 ? list.filter((x) => x.k.length >= 7 && offBy(x.k, k) <= (k.length >= 11 ? 2 : 1)) : []; if (spelt.length && new Set(spelt.map((x) => x.kind)).size === 1) return spelt.find((x) => x.id) || spelt[0];
   const near = list.filter((x) => Math.min(x.k.length, k.length) >= 6 && (x.k.startsWith(k) || k.startsWith(x.k) || (x.k.length >= 9 && k.includes(x.k)))); return new Set(near.map((x) => x.kind)).size === 1 ? near[0] : null;
+}
+// addresses of the same party found elsewhere in the Hub: same name first, then a longer or shorter form of it. The PIN is read from the address when it is not written apart.
+export function addressIdeas(name, found) {
+  const k = nameKey(name), seen = new Set(); if (k.length < 2) return [];
+  const near = (x) => { const n = nameKey(x.name); return n === k ? 2 : Math.min(n.length, k.length) >= 6 && (n.startsWith(k) || k.startsWith(n)) ? 1 : 0; };
+  return (found || []).map((x) => ({ ...x, near: near(x), pin: s(x.pin) || (String(x.address || "").replace(/\b(\d{3})[ -](\d{3})\b/g, "$1$2").match(/(?<!\d)[1-9]\d{5}(?!\d)/) || [""])[0] })).filter((x) => x.near && s(x.address).length > 9)
+    .sort((a, b) => b.near - a.near).filter((x) => { const h = key(x.address).slice(0, 40); if (seen.has(h)) return false; seen.add(h); return true; }).slice(0, 4);
 }
 const VEND = /poly ?tech|traxi[mn]|lamitube|jasco|print(er|ing)|poly ?tube|packing|packag|propack|\bepl\b|plast|3d techno|carton|kaizen|label/i, LAB = /analytic|laborator|test(ing)? (house|centre|lab)|research lab/i;
 export const kindGuess = (name) => (LAB.test(name || "") ? "lab" : VEND.test(name || "") ? "vendor" : null);
