@@ -5,6 +5,7 @@ import { useData, run, toast } from "../lib/data";
 import { Modal, Field, Empty, SearchBox, useConfirm } from "../components/ui";
 import { FIRM_COLORS } from "./compliance/common";
 import Shipments from "./ExportShipments";
+import Routes from "./ExportRoutes";
 import { SentEmails } from "./ExportMail";
 import Payments, { useSettlements } from "./ExportPayments";
 import { partyHistory } from "../lib/partyHistory";
@@ -32,7 +33,7 @@ function usePartyHistory() {
 const FirmTag = ({ id }) => <span className="tk-firm" style={{ background: FIRM_COLORS[id] }}>{id}</span>;
 
 export default function Export() {
-  const { expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, isOwner } = useData();
+  const { expFirms, expParties, expAgents, expRoutes, expProducts, expPrices, expCountries, expShipments, isOwner } = useData();
   const [view, setView] = useState("shipments");
   const { items: pay } = useSettlements();
   const overdueN = pay.filter((i) => i.s.status === "Overdue").length;
@@ -41,7 +42,7 @@ export default function Export() {
   const agents = useMemo(() => expAgents.rows.filter((r) => !r.deleted_at), [expAgents.rows]);
   const products = useMemo(() => expProducts.rows.filter((r) => !r.deleted_at), [expProducts.rows]);
   const countries = expCountries.rows;
-  const tabs = [["shipments", "📦 Shipments"], ["payments", `💰 Payments${overdueN ? ` (${overdueN} overdue)` : ""}`], ["overview", "🏠 Overview"], ["products", `🧴 Products (${products.length})`], ["parties", `🤝 Parties (${parties.length})`], ["firms", "🏢 Our firms"], ["countries", `🌍 Countries (${countries.length})`], ["agents", `🚚 Agents (${agents.length})`], ["mail", "✉️ Sent emails"]];
+  const tabs = [["shipments", "📦 Shipments"], ["payments", `💰 Payments${overdueN ? ` (${overdueN} overdue)` : ""}`], ["overview", "🏠 Overview"], ["products", `🧴 Products (${products.length})`], ["parties", `🤝 Parties (${parties.length})`], ["routes", "📍 Ports & destinations"], ["firms", "🏢 Our firms"], ["countries", `🌍 Countries (${countries.length})`], ["agents", `🚚 Agents (${agents.length})`], ["mail", "✉️ Sent emails"]];
   return (
     <div className="section qcp">
       <div className="mt-hero ex-hero"><div><div className="mt-hero-title">🚢 Export</div>
@@ -52,6 +53,7 @@ export default function Export() {
         : view === "overview" ? <Overview firms={firms} parties={parties} products={products} prices={expPrices.rows} countries={countries} go={setView} />
         : view === "products" ? <Products products={products} prices={expPrices.rows} parties={parties} reloadAll={() => { expProducts.reload(); expPrices.reload(); }} />
         : view === "parties" ? <Parties rows={parties} countries={countries} reload={expParties.reload} />
+        : view === "routes" ? <Routes rows={expRoutes.rows} parties={parties} reload={expRoutes.reload} />
         : view === "firms" ? <Firms rows={firms} reload={expFirms.reload} />
         : view === "countries" ? <Countries rows={countries} reload={expCountries.reload} isOwner={isOwner} />
         : view === "mail" ? <SentEmails shipments={expShipments.rows} />
@@ -334,7 +336,7 @@ function PartyForm({ row, countries, onClose, onSaved }) {
         <Field label="Contact person"><input className="form-inp" value={f.contact_person} onChange={set("contact_person")} /></Field>
         <Field label="Usual exporting firm"><select className="form-inp" value={f.usual_firm} onChange={set("usual_firm")}><option value="">Not fixed</option>{FIRM_IDS.map((x) => <option key={x} value={x}>{FIRM_NAME[x]}</option>)}</select></Field>
         <Field label="Invoice currency"><select className="form-inp" value={f.currency} onChange={set("currency")}><option>INR</option><option>USD</option></select></Field>
-        <Field label="Entry point / port"><input className="form-inp" value={f.entry_point} onChange={set("entry_point")} /></Field>
+        <Field label="Entry point / port" hint="Used when Ports & destinations has none for this buyer."><input className="form-inp" value={f.entry_point} onChange={set("entry_point")} /></Field>
       </div>
       <datalist id="ex-countries">{countries.map((x) => <option key={x.country} value={x.country} />)}</datalist>
       <Field label="Address (as it must print)"><textarea className="form-inp" rows={2} value={f.address} onChange={set("address")} /></Field>

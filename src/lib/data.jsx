@@ -125,6 +125,7 @@ export function DataProvider({ me, children }) {
   const expFirms = useLater("exp_firms", { enabled: canExport, order: "id", ascending: true });
   const expParties = useLater("exp_parties", { enabled: canExport, order: "name", ascending: true });
   const expAgents = useLater("exp_agents", { enabled: canExport, order: "name", ascending: true });
+  const expRoutes = useLater("exp_routes", { enabled: canExport, order: "last_used", ascending: false });
   const expProducts = useLater("exp_products", { enabled: canExport, order: "name", ascending: true });
   const expPrices = useLater("exp_prices", { enabled: canExport, order: "created_at" });
   const expCountries = useLater("exp_countries", { enabled: canExport, order: "country", ascending: true });
@@ -152,7 +153,7 @@ export function DataProvider({ me, children }) {
   const cmpDocs = useLater("hub_cmp_docs", { enabled: isStaff, order: "created_at", ascending: true });
   const chkHeads = useLater("hub_chk_heads", { enabled: isStaff, order: "dept", ascending: true });
 
-  const value = { canReserve, canCourier, couriers, courierAddresses, dispatchAdvances, qcLog, canQcDelete, canQuotes, canGst, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canParty, canProd, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, dispatchEntries, frOrders, dispatchTransporters, frPartners, partyProfiles, partyAddresses, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo, appParties, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
+  const value = { expRoutes, canReserve, canCourier, couriers, courierAddresses, dispatchAdvances, qcLog, canQcDelete, canQuotes, canGst, canNpd, canNpdEdit, npdProjects, npdBriefs, npdFormulas, npdItems, npdTrials, npdEvals, npdNotes, npdIngredients, npdGates, npdStability, npdReference, canTpo, canParty, canProd, canTpoView, tpoViews, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoOrders, dispatchEntries, frOrders, dispatchTransporters, frPartners, partyProfiles, partyAddresses, dispatchEntryOrders, dispatchPacked, dispatchOrderInfo, appParties, tpoPacking, tpoDealingHands, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials, me, isOwner, isStaff, matLists, canQc, qc, canBatch, canBatchEdit, batches, products, canReg, canIpr, regIngredients, regProducts, canExport, expFirms, expParties, expAgents, expProducts, expPrices, expCountries, expShipments, expLines, expReceipts, profiles, materials, tasks, comments, goals, goalItems, trademarks,
     iprNotices, iprThird, iprDocs, iprMatters, iprOptions,
     cmpItems, cmpLib, cmpFirms, cmpAssign, cmpLic, chkPoints, chkAnswers, chkHeads, cmpDocs, notifs };
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>;

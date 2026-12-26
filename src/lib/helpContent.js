@@ -82,10 +82,10 @@ export const HELP = {
     mistakes: [["Making an MSDS from an unfinished formula", "अधूरे फ़ॉर्मूले से MSDS बनाना"]],
   },
   export: {
-    v: 2, tour: [{ sel: ".qc-tabs", en: "Shipments, Payments, and the masters: products, parties, firms and document sets.", hi: "Shipments, Payments, और मास्टर: प्रोडक्ट, पार्टियाँ, फर्म और डॉक्यूमेंट सेट।" },{ sel: ".qc-tabs + *", en: "Follow 'What to complete' to fill the missing details first.", hi: "पहले 'What to complete' के हिसाब से बची हुई जानकारी भरें।" }], icon: "🚢", title: ["Export", "एक्सपोर्ट"],
+    v: 3, tour: [{ sel: ".qc-tabs", en: "Shipments, Payments, and the masters: products, parties, firms and document sets.", hi: "Shipments, Payments, और मास्टर: प्रोडक्ट, पार्टियाँ, फर्म और डॉक्यूमेंट सेट।" },{ sel: ".qc-tabs + *", en: "Follow 'What to complete' to fill the missing details first.", hi: "पहले 'What to complete' के हिसाब से बची हुई जानकारी भरें।" }], icon: "🚢", title: ["Export", "एक्सपोर्ट"],
     intro: ["Masters (firms, buyers, products, document sets), shipments, papers and payments for exports.", "एक्सपोर्ट के मास्टर (फर्म, खरीदार, प्रोडक्ट, डॉक्यूमेंट सेट), शिपमेंट, कागज़ात और पेमेंट।"],
     flow: [["Masters: firm, buyer, products", "मास्टर: फर्म, खरीदार, प्रोडक्ट"], ["New shipment", "नई शिपमेंट"], ["Prepare the papers", "कागज़ात तैयार करें"], ["Track payment", "पेमेंट देखें"]],
-    must: [["Complete the buyer and product masters before the first shipment.", "पहली शिपमेंट से पहले खरीदार और प्रोडक्ट के मास्टर पूरे करें।"], ["Keep an eye on 'Payments (overdue)'.", "'Payments (overdue)' पर नज़र रखें।"]],
+    must: [["Complete the buyer and product masters before the first shipment.", "पहली शिपमेंट से पहले खरीदार और प्रोडक्ट के मास्टर पूरे करें।"], ["The port of discharge and final destination fill in when you choose the buyer. A new one is remembered when you save. The list is under 'Ports & destinations'.", "खरीदार चुनते ही port of discharge और final destination अपने आप भर जाते हैं। नया लिखकर सेव करने पर याद रहता है। सूची 'Ports & destinations' में है।"], ["Keep an eye on 'Payments (overdue)'.", "'Payments (overdue)' पर नज़र रखें।"]],
     mistakes: [["Typing buyer details again in each shipment (use the master)", "हर शिपमेंट में खरीदार की जानकारी दोबारा लिखना (मास्टर से चुनें)"]],
   },
   npd: {
