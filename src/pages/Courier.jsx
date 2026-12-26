@@ -6,7 +6,7 @@ import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { fmtDate, fmtDateTime, todayISO, addDaysISO } from "../lib/dates";
 import { downloadCsv } from "../lib/csv";
 import { TYPES, KINDS, VENDORS, PACKING, SENDERS, STATE, ADDR_HEAD, typeFor, senderFor, isGoods, guessVendor, trackOf, toKg, kgText, live, fromElsewhere, stateOf, warningsOf, placeOf, monthsOf, pick, byType, shareText, key, nameKey, parseTracker, joinGoods, partyNames, parseAddresses, notDelivered, daysSince, doneBad, handover, handoverRows, handoverTotal, addressIdeas, LATE_DAYS } from "../lib/courier";
-import { LABEL_SIZES, drawLabels, labelList } from "../lib/courierLabel";
+import { allSizes, drawLabels, labelList, toMm, sizeBad } from "../lib/courierLabel";
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const monthName = (m) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -40,7 +40,7 @@ export default function Courier() {
         <li><b>Sending a sample, tube or paper?</b> Press “＋ Send something”, choose the party and write what is inside. No need to tell anyone: it shows under “To send”.</li>
         <li><b>Goods of clients (third-party)</b> come here by themselves when a courier company is chosen in Dispatch: under “How to send” before they leave, or while marking them dispatched. The docket no. is typed in Dispatch, the weight here.</li>
         <li><b>Goods of franchisees</b> come by themselves from the Console. Do not enter any goods with a bill again.</li>
-        <li><b>Dispatch person:</b> tick the couriers, press “Print labels”, then type or scan the docket no. and the weight, and press “Sent”.</li>
+        <li><b>Dispatch person:</b> tick the couriers, press “Print label / envelope”, choose the size (or add your own), then type or scan the docket no. and the weight, and press “Sent”.</li>
         <li><b>Where is it?</b> Press “Track”. For Trackon and DTDC the docket no. is copied: just paste it in the page that opens.</li>
         <li><b>Not delivered yet:</b> once a day, track the parcels in this list and press “Delivered” or “Came back”.</li>
         <li><b>Pickup:</b> press “Handover list” under “Sent today”, print it and take the pickup person's signature.</li></ol></div>}
@@ -51,7 +51,7 @@ export default function Courier() {
       {tab === "all" && <All {...shared} everything={all} />}
       {tab === "book" && <Book rows={courierAddresses.rows} all={rows} setAddr={setAddr} onSend={(a) => setForm({ address: a })} />}
       {form && <NewCourier seed={form} me={me} addresses={courierAddresses.rows} onClose={() => setForm(null)} onSaved={() => { setForm(null); setTab("send"); reload(); }} />}
-      {open && <Details r={all.find((x) => x.id === open) || {}} all={rows} onClose={() => setOpen(null)} onCancel={cancel} onAddress={(r) => { setOpen(null); setAddr({ courier: r, ...(courierAddresses.rows.find((a) => a.id === r.address_id) || { name: r.to_name, kind: { fr: "franchisee", tp: "third_party" }[r.type.slice(0, 2)] || "other" }) }); }} onSaved={() => { setOpen(null); reload(); }} />}
+      {open && <Details r={all.find((x) => x.id === open) || {}} all={rows} onPrint={(r) => { setOpen(null); setLabels([r]); }} onClose={() => setOpen(null)} onCancel={cancel} onAddress={(r) => { setOpen(null); setAddr({ courier: r, ...(courierAddresses.rows.find((a) => a.id === r.address_id) || { name: r.to_name, kind: { fr: "franchisee", tp: "third_party" }[r.type.slice(0, 2)] || "other" }) }); }} onSaved={() => { setOpen(null); reload(); }} />}
       {addr && <AddressForm a={addr} addresses={courierAddresses.rows} onClose={() => setAddr(null)} onSaved={() => { setAddr(null); reload(); }} />}
       {labels && <Labels rows={labels} onClose={() => setLabels(null)} />}
       {load && <LoadOld onClose={() => setLoad(false)} onDone={reload} />}
@@ -62,10 +62,10 @@ export default function Courier() {
 
 function ToSend({ toSend, sentToday, missing, all, setOpen, setAddr, setLabels, reload, loading }) {
   const [sel, setSel] = useState({}), [hand, setHand] = useState(false); const chosen = toSend.filter((r) => sel[r.id]); const every = toSend.length > 0 && chosen.length === toSend.length;
-  const props = { all, setOpen, setAddr, reload };
+  const props = { all, setOpen, setAddr, setLabels, reload };
   const head = (first) => <thead><tr><th>{first}</th><th>To</th><th>What is inside</th><th>Boxes</th><th style={{ minWidth: 330 }}>Docket no. and weight</th><th /></tr></thead>;
   return <>
-    <div className="fx-card"><div className="fx-card-h"><h3>To send ({toSend.length})</h3>{chosen.length > 0 && <button className="btn-primary" onClick={() => setLabels(chosen)}>🖨 Print labels ({chosen.length})</button>}</div>
+    <div className="fx-card"><div className="fx-card-h"><h3>To send ({toSend.length})</h3>{chosen.length > 0 && <button className="btn-primary" onClick={() => setLabels(chosen)}>🖨 Print label / envelope ({chosen.length})</button>}</div>
       {toSend.length === 0 ? <Empty>{loading ? "Loading…" : "Nothing is waiting to be sent."}</Empty> : <div className="table-wrap"><table className="tbl dp-t">{head(<input type="checkbox" aria-label="Tick all" checked={every} onChange={() => setSel(every ? {} : Object.fromEntries(toSend.map((r) => [r.id, true])))} />)}
         <tbody>{toSend.map((r) => <SendRow key={r.id} r={r} {...props} first={<input type="checkbox" aria-label={`Tick ${r.to_name}`} checked={!!sel[r.id]} onChange={() => setSel({ ...sel, [r.id]: !sel[r.id] })} />} />)}</tbody></table></div>}</div>
     {missing.length > 0 && <div className="fx-card" style={{ marginTop: 12 }}><div className="fx-card-h"><h3>⚠ Already sent, docket or weight missing ({missing.length})</h3></div><div className="small-muted">Last 14 days. The weight is needed later to check the courier company's bill.</div>
@@ -77,7 +77,7 @@ function ToSend({ toSend, sentToday, missing, all, setOpen, setAddr, setLabels, 
 }
 
 // one line: scan the docket, type the weight, press Sent. The docket of goods is typed in Dispatch / the Console, so only the weight is asked here.
-function SendRow({ r, all, first, setOpen, setAddr, reload }) {
+function SendRow({ r, all, first, setOpen, setAddr, setLabels, reload }) {
   const goods = fromElsewhere(r); const [d, setD] = useState(r.docket_no || ""), [v, setV] = useState(r.vendor || ""), [w, setW] = useState(""), [u, setU] = useState("kg"), [busy, setBusy] = useState(false);
   const guess = guessVendor(d), vendor = v || guess || ""; const kg = toKg(w, u);
   const twin = key(d) && all.find((x) => x.id !== r.id && key(x.docket_no) === key(d));
@@ -97,7 +97,7 @@ function SendRow({ r, all, first, setOpen, setAddr, reload }) {
       <select className="form-inp" aria-label="Courier company" value={vendor} onChange={(e) => setV(e.target.value)}><option value="">Company</option>{VENDORS.map((x) => <option key={x}>{x}</option>)}{vendor && !VENDORS.includes(vendor) && <option>{vendor}</option>}</select></>}
       {r.weight_kg == null ? <><input className="form-inp cr-w" inputMode="decimal" placeholder="Weight" aria-label={`Weight for ${r.to_name}`} value={w} onChange={(e) => setW(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} /><select className="form-inp cr-u" aria-label="kg or gram" value={u} onChange={(e) => setU(e.target.value)}><option value="kg">kg</option><option value="g">gram</option></select></> : <b>{kgText(r.weight_kg)}</b>}</div>
       {twin && <div className="small-muted" style={{ color: "#b45309" }}>⚠ This docket no. is already on {twin.to_name}</div>}{kg > 100 && <div className="small-muted" style={{ color: "#b45309" }}>⚠ {kg} kg? Check kg or gram.</div>}</td>
-    <td className="dp-act">{(!goods || r.weight_kg == null) && <button className={goods || r.sent_on ? "fx-mini" : "btn-primary sm"} disabled={busy} onClick={save}>{goods || r.sent_on ? "Save" : "Sent ✓"}</button>}</td></tr>;
+    <td className="dp-act"><button className="fx-mini" title="Print the label or envelope" onClick={() => setLabels([r])}>🖨 Label</button>{(!goods || r.weight_kg == null) && <button className={goods || r.sent_on ? "fx-mini" : "btn-primary sm"} disabled={busy} onClick={save}>{goods || r.sent_on ? "Save" : "Sent ✓"}</button>}</td></tr>;
 }
 
 // parcels sent more than 5 days ago: track them, then say what happened
@@ -230,7 +230,7 @@ function NewCourier({ seed, me, addresses, onClose, onSaved }) {
   </Modal>;
 }
 
-function Details({ r, all, onClose, onCancel, onAddress, onSaved }) {
+function Details({ r, all, onClose, onCancel, onAddress, onPrint, onSaved }) {
   const goods = fromElsewhere(r); const [f, setF] = useState({ type: r.type, sender: r.sender, contents: r.contents || "", boxes: r.boxes || "", packing: r.packing || "", weight: r.weight_kg ?? "", vendor: r.vendor || "", service: r.service || "", docket: r.docket_no || "", sent_on: r.sent_on || "", invoice: r.invoice_no || "", charge: r.charge ?? "", delivered: r.delivered_on || "", returned: r.returned_on || "", note: r.note || "" }), [busy, setBusy] = useState(false), [log, setLog] = useState(null); const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   if (!r.id) return null;
   const off = !!r.cancelled_at, from = r.origin === "console" ? "the Console" : "Dispatch";
@@ -244,7 +244,7 @@ function Details({ r, all, onClose, onCancel, onAddress, onSaved }) {
   const history = async () => { const { data, error } = await supabase.from("courier_log").select("*").eq("courier_id", r.id).order("at", { ascending: false }).limit(50); if (error) toast("Could not load the history.", "err"); else setLog(data); };
   const date = (l, k) => <Field label={l}><input type="date" className="form-inp" value={f[k]} onChange={set(k)} disabled={off || (goods && k === "sent_on")} /></Field>;
   return <Modal wide title={`Courier C-${r.no} · ${r.to_name}`} onClose={onClose} actions={<>{!off && !goods && <button className="btn-ghost" style={{ marginRight: "auto", color: "#b91c1c" }} onClick={() => onCancel(r)}>Cancel courier</button>}<button className="btn-ghost" onClick={onClose}>Close</button>{!off && <button className="btn-primary" disabled={busy} onClick={save}>Save</button>}</>}>
-    <div className="cr-to"><div><St r={r} /> <Type t={r.type} /> <Warn r={r} all={all} /><div className="small-muted" style={{ whiteSpace: "pre-line" }}>{[r.to_contact, r.to_address, placeOf(r), r.to_pin, r.to_phone].filter(Boolean).join("\n") || "No address saved"}</div></div><div className="cr-btns"><TrackBtn r={r} />{!off && <button className="fx-mini" onClick={() => onAddress(r)}>✎ Address</button>}
+    <div className="cr-to"><div><St r={r} /> <Type t={r.type} /> <Warn r={r} all={all} /><div className="small-muted" style={{ whiteSpace: "pre-line" }}>{[r.to_contact, r.to_address, placeOf(r), r.to_pin, r.to_phone].filter(Boolean).join("\n") || "No address saved"}</div></div><div className="cr-btns"><TrackBtn r={r} />{!off && <button className="fx-mini" onClick={() => onAddress(r)}>✎ Address</button>}{!off && <button className="fx-mini" onClick={() => onPrint(r)}>🖨 Label / envelope</button>}
       {!off && !isGoods(r.type) && r.docket_no && <button className="fx-mini" onClick={() => navigator.clipboard?.writeText(msg).then(() => toast("Message copied"), () => toast("Could not copy.", "err"))}>📋 Copy message</button>}{!off && !isGoods(r.type) && r.docket_no && ph.length === 10 && <a className="fx-mini" style={{ textDecoration: "none", color: "inherit" }} href={`https://wa.me/91${ph}?text=${encodeURIComponent(msg)}`} target="_blank" rel="noopener noreferrer">💬 WhatsApp</a>}</div></div>
     {goods && <div className="small-muted" style={{ margin: "6px 0" }}>Goods from {from}: the docket no., courier and date are changed there. Type the weight and charge here.</div>}
     <div className="form-grid">
@@ -262,14 +262,27 @@ function Details({ r, all, onClose, onCancel, onAddress, onSaved }) {
   </Modal>;
 }
 
+// label or envelope: choose the size, or add one. The last size used is remembered on this computer, apart for boxes and for envelopes.
 function Labels({ rows, onClose }) {
-  const [size, setSize] = useState(() => { try { return localStorage.getItem("hubLabelSize") || "a4x4"; } catch { return "a4x4"; } }), [per, setPer] = useState(true), [busy, setBusy] = useState(false); const none = rows.filter((r) => !r.to_address), n = labelList(rows, per).length;
-  const go = async (mode) => { setBusy(true); try { const [{ jsPDF }, { outputPdf }] = await Promise.all([import("jspdf"), import("../lib/npdPdf")]); outputPdf(drawLabels({ jsPDF }, rows, size, per), `courier-labels-${todayISO()}.pdf`, mode); try { localStorage.setItem("hubLabelSize", size); } catch { /* not kept */ } } catch { toast("Could not make the labels. Please try again.", "err"); } setBusy(false); };
-  return <Modal title={`Print labels (${n})`} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-ghost" disabled={busy} onClick={() => go("download")}>⬇ PDF</button><button className="btn-primary" disabled={busy} onClick={() => go("print")}>🖨 Print</button></>}>
-    <Field label="Paper"><select className="form-inp" value={size} onChange={(e) => setSize(e.target.value)}>{Object.entries(LABEL_SIZES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
-    <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={per} onChange={() => setPer(!per)} /> One label for every box</label>
+  const flat = rows.every((r) => r.packing === "Envelope"), store = flat ? "hubEnvelopeSize" : "hubLabelSize"; const [ask, dialog] = useConfirm();
+  const [own, setOwn] = useState([]), [size, setSize] = useState(() => { try { return localStorage.getItem(store) || (flat ? "env_dl" : "a4x4"); } catch { return flat ? "env_dl" : "a4x4"; } }), [per, setPer] = useState(true), [busy, setBusy] = useState(false), [add, setAdd] = useState(null);
+  const load = async () => { const { data, error } = await supabase.from("courier_label_sizes").select("*").eq("active", true).order("name"); if (error) toast("Could not load the sizes your team added.", "err"); else setOwn(data || []); }; useEffect(() => { load(); }, []);
+  const sizes = allSizes(own), g = sizes.find((x) => x.id === size) || sizes.find((x) => x.id === (flat ? "env_dl" : "a4x4")), env = g.kind === "envelope", none = rows.filter((r) => !r.to_address), n = labelList(rows, per).length, boxes = rows.some((r) => r.packing !== "Envelope" && r.boxes > 1);
+  const go = async (mode) => { setBusy(true); try { const [{ jsPDF }, { outputPdf }] = await Promise.all([import("jspdf"), import("../lib/npdPdf")]); outputPdf(drawLabels({ jsPDF }, rows, g, per), `courier-${env ? "envelopes" : "labels"}-${todayISO()}.pdf`, mode); try { localStorage.setItem(store, g.id); } catch { /* not kept */ } } catch { toast("Could not make the print. Please try again.", "err"); } setBusy(false); };
+  const save = async () => { const w = toMm(add.w, add.unit), h = toMm(add.h, add.unit), bad = sizeBad(add.name, w, h); if (bad) return toast(bad, "err"); setBusy(true);
+    const r = await run(supabase.from("courier_label_sizes").insert({ name: add.name.trim(), kind: add.kind, w_mm: w, h_mm: h }).select().single(), "Size added"); setBusy(false); if (r.ok) { setOwn((x) => [...x, r.data]); setSize(r.data.id); setAdd(null); } };
+  const drop = async () => { if (!(await ask({ title: "Remove this size?", message: `${g.text}. It is removed from the list for everyone.`, okText: "Remove", danger: true }))) return; const r = await run(supabase.from("courier_label_sizes").update({ active: false }).eq("id", g.id), "Size removed"); if (r.ok) { setOwn((x) => x.filter((y) => y.id !== g.id)); setSize(flat ? "env_dl" : "a4x4"); } };
+  const opts = (k) => sizes.filter((x) => x.kind === k).map((x) => <option key={x.id} value={x.id}>{x.text}</option>), ch = (k) => (e) => setAdd({ ...add, [k]: e.target.value });
+  return <><Modal title={env ? `Print envelopes (${n})` : `Print labels (${n})`} onClose={onClose} actions={<><button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-ghost" disabled={busy || !!add} onClick={() => go("download")}>⬇ PDF</button><button className="btn-primary" disabled={busy || !!add} onClick={() => go("print")}>🖨 Print</button></>}>
+    <Field label="Size"><select className="form-inp" value={g.id} onChange={(e) => setSize(e.target.value)}><optgroup label="Labels">{opts("label")}</optgroup><optgroup label="Envelopes">{opts("envelope")}</optgroup></select></Field>
+    <div className="cr-btns" style={{ justifyContent: "flex-start", marginBottom: 10 }}>{!add && <button className="fx-mini" onClick={() => setAdd({ name: "", kind: flat ? "envelope" : "label", w: "", h: "", unit: "inch" })}>＋ Add a size</button>}{g.own && !add && <button className="fx-mini" onClick={drop}>Remove this size</button>}</div>
+    {add && <div className="cr-ideas"><b>Add a size</b><div className="form-grid" style={{ display: "grid", border: 0, padding: 0 }}><Field label="For"><select className="form-inp" value={add.kind} onChange={ch("kind")}><option value="label">Label</option><option value="envelope">Envelope</option></select></Field><Field label="Name ★"><input className="form-inp" placeholder="For example: Brown envelope" value={add.name} onChange={ch("name")} /></Field>
+      <Field label="Width ★"><input className="form-inp" inputMode="decimal" value={add.w} onChange={ch("w")} /></Field><Field label="Height ★"><input className="form-inp" inputMode="decimal" value={add.h} onChange={ch("h")} /></Field><Field label="Measured in"><select className="form-inp" value={add.unit} onChange={ch("unit")}><option value="inch">inch</option><option value="cm">cm</option><option value="mm">mm</option></select></Field></div>
+      <div className="cr-btns" style={{ border: 0, paddingTop: 0 }}><button className="btn-ghost sm" onClick={() => setAdd(null)}>Cancel</button><button className="btn-primary sm" disabled={busy} onClick={save}>Save size</button></div></div>}
+    {boxes && <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={per} onChange={() => setPer(!per)} /> One for every box</label>}
+    {g.w_mm && <div className="small-muted" style={{ marginTop: 8 }}>In the print box, choose the same paper size ({g.w_mm} × {g.h_mm} mm) and Scale 100%.</div>}
     {none.length > 0 && <div style={{ color: "#b45309", marginTop: 8 }}>⚠ No address saved for: {none.map((r) => r.to_name).join(", ")}</div>}
-  </Modal>;
+  </Modal>{dialog}</>;
 }
 
 // owners: the old address labels and this year's sheet, from one Excel file (sheets "Addresses" and "COURIER TRACKER"). Safe to load again.
