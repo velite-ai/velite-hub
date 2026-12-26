@@ -156,6 +156,8 @@ export function TpoViewer() {
 export default function ThirdParty() {
   const { tpoOrders, tpoParties, tpoProducts, tpoCommercials, tpoApprovals, tpoEqProducts, tpoVeliteProducts, tpoPackingMaterials } = useData();
   const [view, setView] = useState("dashboard"); const [preset, setPreset] = useState(null); const [openId, setOpenId] = useState(null); const [masterQ, setMasterQ] = useState("");
+  // a notification about one order opens that order (#tpo/<order id>)
+  useEffect(() => { const f = () => { const m = window.location.hash.match(/^#tpo\/([0-9a-f-]{36})$/); if (!m) return; setView("orders"); setPreset(null); setOpenId(m[1]); window.history.replaceState(null, "", "#tpo"); }; f(); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
   const wa = useWaMessages(); const waNew = wa.rows.filter((m) => m.direction === "in" && !m.read_at).length;
   const d = dashboardOf(tpoOrders.rows.filter((o) => !o.deleted_at), todayISO());
   const on = (r) => r.rows.filter((x) => x.is_active).length;

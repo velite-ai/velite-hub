@@ -21,6 +21,7 @@ const Master = lazy(() => import("./pages/Master"));
 const Production = lazy(() => import("./pages/Production"));
 const Masters = lazy(() => import("./pages/Masters"));
 import PartyForm from "./pages/PartyForm";
+import OrderFormParty from "./pages/OrderFormParty";
 const Tasks = lazy(() => import("./pages/Tasks"));
 const Compass = lazy(() => import("./pages/Compass"));
 const Trademarks = lazy(() => import("./pages/Trademarks"));
@@ -37,7 +38,8 @@ export default function App() {
   const [hash, setHash] = useState(window.location.hash);
   useEffect(() => { const f = () => setHash(window.location.hash); window.addEventListener("hashchange", f); return () => window.removeEventListener("hashchange", f); }, []);
   const m = hash.match(/^#\/?party-form\/([A-Za-z0-9_-]{20,80})$/);
-  return m ? <PartyForm code={m[1]} /> : <Main />;
+  const q = hash.match(/^#\/?order-form\/([A-Za-z0-9_-]{20,80})$/);
+  return q ? <OrderFormParty key={q[1]} code={q[1]} /> : m ? <PartyForm code={m[1]} /> : <Main />;
 }
 
 function Main() {
@@ -122,10 +124,10 @@ function Bell({ alerts, go }) {
     if (n.entity_type === "report") window.location.hash = "daily";
     if (n.entity_type === "holiday") window.location.hash = "myday";
     if (n.entity_type === "quote") window.location.hash = "quotes";
-    if (n.entity_type === "tpo") window.location.hash = "tpo";
+    if (n.entity_type === "tpo") window.location.hash = n.kind === "party_answer" && n.entity_id ? `tpo/${n.entity_id}` : "tpo";
     if (n.entity_type === "production") window.location.hash = "production";
   };
-  const icon = { holiday: "🎉", assigned: "📌", helper: "🤝", moved: "↪️", status: "🔄", done: "✅", comment: "💬", due: "⏰", overdue: "🔴", escalated: "⬆️", material: "📦", goal: "🧭", qc: "🧪", report_due: "📝", quote_followup: "📑", production_assigned: "🏭", production_dispense: "⚖️", production_done: "✅", report_missed: "⏰", report_thanks: "🌟", thanks: "👏" };
+  const icon = { party_answer: "📨", holiday: "🎉", assigned: "📌", helper: "🤝", moved: "↪️", status: "🔄", done: "✅", comment: "💬", due: "⏰", overdue: "🔴", escalated: "⬆️", material: "📦", goal: "🧭", qc: "🧪", report_due: "📝", quote_followup: "📑", production_assigned: "🏭", production_dispense: "⚖️", production_done: "✅", report_missed: "⏰", report_thanks: "🌟", thanks: "👏" };
   const n = unread.length + alerts;
   return (
     <div className="bell-wrap">
