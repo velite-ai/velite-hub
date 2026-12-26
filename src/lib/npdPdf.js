@@ -21,8 +21,11 @@ export async function npdPdf({ title, subtitle, head, rows, fileName, landscape 
 }
 export function outputPdf(doc, fileName, mode) {
   if (mode === "download") { doc.save(fileName); return; }
-  // print: load the PDF in a hidden frame and open the browser's print box (falls back to a new tab)
-  const url = URL.createObjectURL(doc.output("blob"));
+  printBlob(doc.output("blob"));
+}
+// load the PDF in a hidden frame and open the browser's print box (falls back to a new tab)
+export function printBlob(blob) {
+  const url = URL.createObjectURL(blob);
   const fr = document.createElement("iframe"); fr.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0"; fr.src = url;
   fr.onload = () => { try { fr.contentWindow.focus(); fr.contentWindow.print(); } catch { window.open(url, "_blank"); } setTimeout(() => { fr.remove(); URL.revokeObjectURL(url); }, 60000); };
   document.body.appendChild(fr);

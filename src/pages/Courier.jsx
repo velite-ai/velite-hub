@@ -6,6 +6,7 @@ import { Modal, Field, Empty, useConfirm } from "../components/ui";
 import { fmtDate, fmtDateTime, todayISO, addDaysISO } from "../lib/dates";
 import { downloadCsv } from "../lib/csv";
 import { TYPES, KINDS, VENDORS, PACKING, SENDERS, STATE, ADDR_HEAD, typeFor, senderFor, isGoods, guessVendor, trackOf, toKg, kgText, live, fromElsewhere, stateOf, warningsOf, placeOf, monthsOf, pick, byType, shareText, key, nameKey, parseTracker, joinGoods, partyNames, parseAddresses, notDelivered, daysSince, doneBad, handover, handoverRows, handoverTotal, addressIdeas, LATE_DAYS } from "../lib/courier";
+import guidePdf from "../assets/courier-guide.pdf?url"; // made from courier-guide.html (same folder): change both together
 import { allSizes, drawLabels, labelList, toMm, sizeBad } from "../lib/courierLabel";
 
 const inr = (n) => `₹${Number(n || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
@@ -35,7 +36,7 @@ export default function Courier() {
   const shared = { all: rows, setOpen, setAddr, setLabels, reload };
   return (
     <div className="fx dp cr">
-      <div className="fx-bar"><h2 style={{ margin: 0 }}>📮 Courier</h2><span className="fx-sp" /><button className="btn-ghost sm" onClick={() => setHow(!how)}>❓ How to use</button>{me.role === "owner" && <button className="btn-ghost sm" onClick={() => setLoad(true)}>📗 Load old records</button>}<button className="btn-primary" onClick={() => setForm({})}>＋ Send something</button></div>
+      <div className="fx-bar"><h2 style={{ margin: 0 }}>📮 Courier</h2><span className="fx-sp" /><button className="btn-ghost sm" onClick={() => setHow(!how)}>❓ How to use</button><button className="btn-ghost sm" title="One A4 page: how to use Courier" onClick={printGuide}>🖨 Print guide</button>{me.role === "owner" && <button className="btn-ghost sm" onClick={() => setLoad(true)}>📗 Load old records</button>}<button className="btn-primary" onClick={() => setForm({})}>＋ Send something</button></div>
       {how && <div className="dp-beta"><ol style={{ margin: "4px 0 4px 18px", padding: 0, lineHeight: 1.7 }}>
         <li><b>Sending a sample, tube or paper?</b> Press “＋ Send something”, choose the party and write what is inside. No need to tell anyone: it shows under “To send”.</li>
         <li><b>Goods of clients (third-party)</b> come here by themselves when a courier company is chosen in Dispatch: under “How to send” before they leave, or while marking them dispatched. The docket no. is typed in Dispatch, the weight here.</li>
@@ -260,6 +261,12 @@ function Details({ r, all, onClose, onCancel, onAddress, onPrint, onSaved }) {
     <div className="small-muted">Entered {fmtDateTime(r.created_at)}{r.created_by_name ? ` by ${r.created_by_name}` : ""}{r.asked_by_name && r.asked_by_name !== r.created_by_name ? ` · asked by ${r.asked_by_name}` : ""}{r.sheet_ref ? " · in the old sheet" : ""}{off ? ` · ${r.cancel_reason || "Cancelled"}` : ""} {!log && <button className="fx-mini" onClick={history}>History</button>}</div>
     {log && <div className="small-muted" style={{ marginTop: 6 }}>{log.map((l) => <div key={l.id}>{fmtDateTime(l.at)} · {l.by_name} · {l.action === "insert" ? "added" : Object.entries(l.detail || {}).filter(([k]) => !["order_refs", "address_id"].includes(k)).map(([k, [o, n]]) => `${k.replace(/^to_/, "").replace(/_/g, " ")}: ${o ?? "empty"} → ${n ?? "empty"}`).join("; ") || "changed"}</div>)}</div>}
   </Modal>;
+}
+
+// the one-page guide: a computer opens the print box, a phone opens the page (phones cannot print from inside another page)
+async function printGuide() {
+  if (window.matchMedia("(pointer: coarse)").matches) { window.open(guidePdf, "_blank", "noopener"); return; }
+  try { const [r, { printBlob }] = await Promise.all([fetch(guidePdf), import("../lib/npdPdf")]); if (!r.ok) throw new Error(); printBlob(await r.blob()); } catch { toast("Could not open the guide. Press Ctrl+F5 and try again.", "err"); }
 }
 
 // label or envelope: choose the size, or add one. The last size used is remembered on this computer, apart for boxes and for envelopes.
