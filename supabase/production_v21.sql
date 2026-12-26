@@ -37,7 +37,7 @@ create or replace function public.prod_log_base() returns table (id uuid, src te
   prods as materialized (select distinct b.firm_id, b.fk, b.bk from b),
   -- a product: the link a person made, else the BOM product with the same name and pack size, else with the same name
   pr as materialized (
-    select p.firm_id, p.fk, l.not_found, l.approval_no l_apn, m.codes, m.rms, m.apn, m.party, o.apn o_apn, o.party o_party
+    select p.firm_id, p.fk, p.bk, l.not_found, l.approval_no l_apn, m.codes, m.rms, m.apn, m.party, o.apn o_apn, o.party o_party
     from prods p left join public.prod_log_links l on l.firm_id = p.firm_id and l.product_key = p.bk left join ord o on o.bk = p.bk and p.bk <> ''
     left join lateral (select array_agg(x.code order by x.code) codes, (select array_agg(distinct r) from bom y, unnest(y.rms) r where y.code = any(array_agg(x.code))) rms, string_agg(x.apn, ',') apn, string_agg(distinct x.party, ', ') party
       from bom x where case when l.bom_code is not null then x.code = l.bom_code when l.not_found then false when p.bk = '' then false when exists (select 1 from bom z where z.fk = p.fk) then x.fk = p.fk else x.bk = p.bk end) m on true),
@@ -52,7 +52,7 @@ create or replace function public.prod_log_base() returns table (id uuid, src te
       case when f.kind = 'generic' then f.name end fname, case when v.id is not null then 'made' when cardinality(coalesce(pr.rms, '{}')) > 0 then 'bom' end ing_src,
       case when v.id is not null then v.rms || public.prod_log_rm_ids(c.extras, 'rm_id') else coalesce(pr.rms, '{}') end rms, pr.codes bom_codes, coalesce(gb.party_name, pr.party, pr.o_party) party,
       coalesce(cardinality(b.import_flags) > 0 and not b.review_done, false) flagged, b.created_at sort_at
-    from b join pr on pr.firm_id = b.firm_id and pr.fk = b.fk left join public.prod_mothers mo on mo.plan_id = b.bulk_plan_id left join public.prod_children c on c.hub_batch_id = b.id left join public.prod_generic_brands gb on gb.id = c.brand_id
+    from b join pr on pr.firm_id = b.firm_id and pr.fk = b.fk and pr.bk = b.bk left join public.prod_mothers mo on mo.plan_id = b.bulk_plan_id left join public.prod_children c on c.hub_batch_id = b.id left join public.prod_generic_brands gb on gb.id = c.brand_id
       left join pl on pl.hub_batch_id = b.id left join public.prod_plans mp on mp.id = b.bulk_plan_id left join public.prod_formulas f on f.id = coalesce(mp.formula_id, pl.formula_id) left join vers v on v.id = coalesce(mp.version_id, pl.version_id)
     union all
     select p.id, case when mo.plan_id is not null then 'bulk' else 'production' end, coalesce(mo.firm_id, f.firm_id), mo.kind, coalesce(mo.batch_no, p.batch_no, ''), f.name, public.prod_product_key(f.name), coalesce(mo.mfg, date_trunc('month', p.plan_date)::date), null, case p.status when 'done' then 'made' else 'planned' end,
