@@ -46,3 +46,15 @@ test("addresses found elsewhere in the Hub: same party only, once, with the PIN"
   assert.equal(out[0].pin, "282001"); assert.equal(out[0].near, 2); assert.ok(!out.some((x) => x.address === "Agra")); assert.equal(out.filter((x) => /12 MG/i.test(x.address)).length, 1);
   assert.deepEqual(C.addressIdeas("RIYA MEDICAL", [f("RIYANSH TRADERS", "1 Long Street, Pune 411001")]), []); assert.equal(C.addressIdeas("X CO", [f("X CO", "Mobile 9888926869 road")]).length, 0);
 });
+test("label and envelope sizes: fixed and added by the team", async () => {
+  const { allSizes, toMm, sizeBad } = await import("../src/lib/courierLabel.js");
+  assert.equal(toMm("4", "inch"), 101.6); assert.equal(toMm("10.5", "cm"), 105); assert.equal(toMm("x", "mm"), null); assert.equal(toMm("", "mm"), null);
+  assert.equal(sizeBad("Brown", 254, 114.3), null); assert.match(sizeBad("Brown", 4, 6), /between 40 and 450/); assert.match(sizeBad("", 100, 100), /name/); assert.match(sizeBad("Brown", null, 100), /numbers/);
+  const r = { no: 7, sender: "Velite India", to_name: "VERY LONG NAME PHARMACEUTICALS AND HEALTHCARE PRIVATE LIMITED", to_contact: "Mr A", to_address: Array.from({ length: 7 }, (_, i) => `Line ${i} of a long address near the old market`).join("\n"), to_city: "Delhi", to_pin: "110001", to_phone: "9888926869", boxes: 2, packing: "Box" };
+  for (const s of allSizes([{ id: "o1", name: "Tiny", kind: "label", w_mm: "75.0", h_mm: "50.0" }, { id: "o2", name: "Tall", kind: "envelope", w_mm: 110, h_mm: 220 }, { id: "o3", name: "Wide", kind: "label", w_mm: 150, h_mm: 100 }, { id: "o4", name: "Small env", kind: "envelope", w_mm: 160, h_mm: 90 }])) {
+    const low = []; const P = function (o) { const d = new jsPDF(o), f = d.text; d.text = function (...a) { low.push([a[1], a[2]]); return f.apply(this, a); }; return d; };
+    const d = drawLabels({ jsPDF: P }, [r], s), W = d.internal.pageSize.getWidth(), H = d.internal.pageSize.getHeight(); assert.ok(low.length > 8, s.name);
+    if (s.w_mm) { assert.ok(Math.abs(W - s.w) < 1 && Math.abs(H - s.h) < 1, `${s.name} page ${W}x${H}`); assert.equal(d.getNumberOfPages(), 2); }
+    assert.ok(low.every(([x, y]) => x >= 0 && x < W && y > 0 && y < H), `${s.name}: text off the page`);
+  }
+});
