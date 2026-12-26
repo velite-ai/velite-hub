@@ -38,7 +38,8 @@ export default function Courier() {
       <div className="fx-bar"><h2 style={{ margin: 0 }}>📮 Courier</h2><span className="fx-sp" /><button className="btn-ghost sm" onClick={() => setHow(!how)}>❓ How to use</button>{me.role === "owner" && <button className="btn-ghost sm" onClick={() => setLoad(true)}>📗 Load old records</button>}<button className="btn-primary" onClick={() => setForm({})}>＋ Send something</button></div>
       {how && <div className="dp-beta"><ol style={{ margin: "4px 0 4px 18px", padding: 0, lineHeight: 1.7 }}>
         <li><b>Sending a sample, tube or paper?</b> Press “＋ Send something”, choose the party and write what is inside. No need to tell anyone: it shows under “To send”.</li>
-        <li><b>Goods with a bill</b> come here by themselves from Dispatch and the Console. Do not enter them again.</li>
+        <li><b>Goods of clients (third-party)</b> come here by themselves when a courier company is chosen in Dispatch: under “How to send” before they leave, or while marking them dispatched. The docket no. is typed in Dispatch, the weight here.</li>
+        <li><b>Goods of franchisees</b> come by themselves from the Console. Do not enter any goods with a bill again.</li>
         <li><b>Dispatch person:</b> tick the couriers, press “Print labels”, then type or scan the docket no. and the weight, and press “Sent”.</li>
         <li><b>Where is it?</b> Press “Track”. For Trackon and DTDC the docket no. is copied: just paste it in the page that opens.</li>
         <li><b>Not delivered yet:</b> once a day, track the parcels in this list and press “Delivered” or “Came back”.</li>
