@@ -232,9 +232,26 @@ export function EntryForm({ entry: e, seed, day, frOrders, entries, names, onNew
       const w = await supabase.from("dispatch_entries").update({ [kind === "invoice" ? "invoice_path" : "bilty_path"]: up.path }).eq("id", entryId); if (w.error) { setBusy(false); toast(w.error.message, "err"); onSaved(); return; } }
     setBusy(false); toast(e ? "Saved" : "Boxes added"); onSaved();
   };
+  const multi = !e && !!seed?.multi; // opened with "One invoice for several orders": the orders come first
+  const ordersCard = f.source === "tp" && (partyOrders.length > 0
+        ? <div className="fx-card" style={{ margin: "8px 0", padding: 8 }}>
+            <b>Orders on this bill</b> <span className="small-muted">One invoice and builty can cover several orders of this party: tick each item and enter its boxes and pieces.</span>
+            <table className="tbl" style={{ marginTop: 6 }}><thead><tr><th /><th>Item</th><th className="r">Ordered</th><th className="r">Balance</th><th>Boxes</th><th>Pieces</th><th title="Needed only when pieces are not entered">Order's total boxes</th></tr></thead>
+              <tbody>{partyOrders.map((o) => { const on = !!lines[o.id]; const pg = orderProgress(o, others, otherLines); const l = lines[o.id] || { cases: "", units: "" }; return (
+                <tr key={o.id}><td><input type="checkbox" checked={on} onChange={() => toggleLine(o.id)} /></td>
+                  <td><b>{o.brand_name}</b>{o.pack_size ? ` · ${o.pack_size}` : ""}<div className="small-muted">{o.order_date ? `Ordered ${fmtDate(o.order_date)} · ` : ""}{o.batch_status}{pg.count ? ` · ${progressText(pg)}` : ""}</div></td>
+                  <td className="r">{o.order_qty || "—"}</td>
+                  <td className="r">{pg.balanceUnits != null ? pg.balanceUnits : "—"}{pg.over && <div style={{ color: "#b91c1c" }}>over</div>}</td>
+                  <td><input className="form-inp" style={{ width: 70 }} inputMode="numeric" disabled={!on} value={l.cases} onChange={(ev) => setLine(o.id, "cases", ev.target.value.replace(/[^0-9]/g, ""))} /></td>
+                  <td><input className="form-inp" style={{ width: 90 }} inputMode="decimal" disabled={!on} value={l.units} onChange={(ev) => setLine(o.id, "units", ev.target.value)} placeholder={pg.unit || "pcs"} /></td>
+                  <td><input className="form-inp" style={{ width: 80 }} inputMode="numeric" disabled={!on} value={l.total ?? (o.total_boxes ?? "")} onChange={(ev) => setLine(o.id, "total", ev.target.value.replace(/[^0-9]/g, ""))} /></td></tr>); })}</tbody></table>
+            <div className="small-muted" style={{ marginTop: 4 }}>Each order closes by itself when all of it has been dispatched: counted in pieces if you enter pieces, otherwise in boxes against the order's total boxes. {lineIds.length > 0 ? `This bill: ${lineIds.length} item${lineIds.length === 1 ? "" : "s"}, ${lineBoxes} boxes.` : "Tick nothing to enter a bill that is not tied to an order."}</div>
+          </div>
+        : <div className="small-muted" style={{ margin: "6px 0" }}>{master || f.party_name.trim() ? "This party has no open order to tick. The bill will not be tied to an order." : "Choose the party to see its open orders."}</div>);
   return (
-    <Modal wide title={e ? "Edit bill" : "Add boxes ready for dispatch"} onClose={onClose} actions={<>{onCancel && <button className="btn-ghost" style={{ marginRight: "auto", color: "#b91c1c" }} onClick={onCancel}>Remove this bill…</button>}{onAnother && <button className="btn-ghost" onClick={onAnother}>＋ Another consignment of this order</button>}<button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
-      <div className="fx-tabs" style={{ marginTop: 0 }}>{[["tp", "Third-party"], ["fr", "Franchisee"]].map(([k, l]) => <button key={k} className={f.source === k ? "on" : ""} onClick={() => setF((x) => x.source === k ? x : ({ ...x, source: k, tpo_party_id: "", fr_partner_code: "" }))}>{l}</button>)}</div>
+    <Modal wide title={e ? "Edit bill" : multi ? `One invoice for several orders · ${f.party_name}` : "Add boxes ready for dispatch"} onClose={onClose} actions={<>{onCancel && <button className="btn-ghost" style={{ marginRight: "auto", color: "#b91c1c" }} onClick={onCancel}>Remove this bill…</button>}{onAnother && <button className="btn-ghost" onClick={onAnother}>＋ Another consignment of this order</button>}<button className="btn-ghost" onClick={onClose}>Close</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
+      {multi && <><div className="rg-note" style={{ marginBottom: 8 }}>1. Tick the orders on this invoice and type the boxes and pieces of each. 2. Type the invoice number and upload the invoice once. 3. Press Save, then “Mark dispatched…”.{partyOrders.length < 2 ? " This party has no other open order now." : ""}</div>{ordersCard}</>}
+      {!multi && <div className="fx-tabs" style={{ marginTop: 0 }}>{[["tp", "Third-party"], ["fr", "Franchisee"]].map(([k, l]) => <button key={k} className={f.source === k ? "on" : ""} onClick={() => setF((x) => x.source === k ? x : ({ ...x, source: k, tpo_party_id: "", fr_partner_code: "" }))}>{l}</button>)}</div>}
       {f.source === "fr" && !e && (open.length > 0
         ? <Field label="From the console (franchisee app)" hint="Fills party, invoice and value from the order; you still type the number of boxes."><select className="form-inp" value={f.fr_order_id} onChange={(ev) => pickFr(ev.target.value)}><option value="">— choose an order, or type below —</option>{open.map((o) => <option key={o.id} value={o.id}>{o.party_name} · {o.id} · {o.status}</option>)}</select></Field>
         : <div className="rg-note">No franchisee orders have been loaded yet. Press ↻ Franchisee orders on the board, or type the bill here.</div>)}
@@ -255,21 +272,7 @@ export function EntryForm({ entry: e, seed, day, frOrders, entries, names, onNew
         <Field label="Transporter / courier (if known)"><input className="form-inp" list="dp-carriers" value={f.transporter} onChange={set("transporter")} placeholder="Choose or type" /><CarrierList names={names} /></Field>
         <Field label="Payment released against (optional)" hint="e.g. advance of ₹50,000"><input className="form-inp" value={f.payment_note} onChange={set("payment_note")} /></Field>
       </div>
-      {f.source === "tp" && (partyOrders.length > 0
-        ? <div className="fx-card" style={{ margin: "8px 0", padding: 8 }}>
-            <b>Orders on this bill</b> <span className="small-muted">One invoice and builty can cover several orders of this party: tick each item and enter its boxes and pieces.</span>
-            <table className="tbl" style={{ marginTop: 6 }}><thead><tr><th /><th>Item</th><th className="r">Ordered</th><th className="r">Balance</th><th>Boxes</th><th>Pieces</th><th title="Needed only when pieces are not entered">Order's total boxes</th></tr></thead>
-              <tbody>{partyOrders.map((o) => { const on = !!lines[o.id]; const pg = orderProgress(o, others, otherLines); const l = lines[o.id] || { cases: "", units: "" }; return (
-                <tr key={o.id}><td><input type="checkbox" checked={on} onChange={() => toggleLine(o.id)} /></td>
-                  <td><b>{o.brand_name}</b>{o.pack_size ? ` · ${o.pack_size}` : ""}<div className="small-muted">{o.batch_status}{pg.count ? ` · ${progressText(pg)}` : ""}</div></td>
-                  <td className="r">{o.order_qty || "—"}</td>
-                  <td className="r">{pg.balanceUnits != null ? pg.balanceUnits : "—"}{pg.over && <div style={{ color: "#b91c1c" }}>over</div>}</td>
-                  <td><input className="form-inp" style={{ width: 70 }} inputMode="numeric" disabled={!on} value={l.cases} onChange={(ev) => setLine(o.id, "cases", ev.target.value.replace(/[^0-9]/g, ""))} /></td>
-                  <td><input className="form-inp" style={{ width: 90 }} inputMode="decimal" disabled={!on} value={l.units} onChange={(ev) => setLine(o.id, "units", ev.target.value)} placeholder={pg.unit || "pcs"} /></td>
-                  <td><input className="form-inp" style={{ width: 80 }} inputMode="numeric" disabled={!on} value={l.total ?? (o.total_boxes ?? "")} onChange={(ev) => setLine(o.id, "total", ev.target.value.replace(/[^0-9]/g, ""))} /></td></tr>); })}</tbody></table>
-            <div className="small-muted" style={{ marginTop: 4 }}>Each order closes by itself when all of it has been dispatched: counted in pieces if you enter pieces, otherwise in boxes against the order's total boxes. {lineIds.length > 0 ? `This bill: ${lineIds.length} item${lineIds.length === 1 ? "" : "s"}, ${lineBoxes} boxes.` : "Tick nothing to enter a bill that is not tied to an order."}</div>
-          </div>
-        : <div className="small-muted" style={{ margin: "6px 0" }}>{master || f.party_name.trim() ? "This party has no open order to tick. The bill will not be tied to an order." : "Choose the party to see its open orders."}</div>)}
+      {!multi && ordersCard}
       <Field label="Ship to (delivery address of this consignment)" hint={master ? "Choose from the Party master, or add a new address; it is saved for next time." : "Choose the party from the list to pick its saved addresses."}>
         <select className="form-inp" value={shipKey} onChange={(ev) => pickShip(ev.target.value)}>
           <option value="">— not set —</option>
@@ -360,14 +363,16 @@ export function Consignments({ order }) {
   const [form, setForm] = useState(null); const [details, setDetails] = useState(null); const [editing, setEditing] = useState(null); const [removing, setRemoving] = useState(null);
   const sends = useSends();
   const seed = { source: "tp", party_name: live.company_name || "", tpo_party_id: live.party_id || "", tpo_order_id: live.id, product: live.brand_name || "" };
+  const more = tpoOrders.rows.filter((o) => o.id !== live.id && !o.deleted_at && !["Closed", "Cancelled"].includes(o.order_status) && o.batch_status !== "Order Closed" && (live.party_id ? o.party_id === live.party_id : norm(o.company_name) === norm(live.company_name))).length;
   const rows = [...p.parts].sort((a, b) => String(a.entry.created_at).localeCompare(String(b.entry.created_at)));
   return (<>
     <h4 className="tp-h">Consignments (dispatch board)</h4>
     <div className="small-muted" style={{ marginBottom: 6 }}>{p.count ? `${progressText(p) || `${p.count} consignment${p.count === 1 ? "" : "s"}`}.` : "Nothing is booked for dispatch yet."} The order closes by itself when everything has been dispatched.</div>
     {rows.map((x, i) => { const e = x.entry; return <div key={e.id} className="cns-row">{e.dispatched_on ? "🚚" : "📦"} <b>#{i + 1}</b> · {e.dispatched_on ? `sent ${fmtDate(e.dispatched_on)}` : e.plan_date ? `ticked for ${fmtDate(e.plan_date)}` : "ready, not ticked"} · {x.cases} box{x.cases === 1 ? "" : "es"}{x.units ? ` · ${x.units} ${p.unit || "pcs"}` : ""}{e.ref_no ? ` · invoice ${e.ref_no}` : ""}{e.instruction || e.transporter ? ` · ${[e.instruction, e.transporter].filter(Boolean).join(" / ")}` : ""}{e.lr_no ? ` · LR ${e.lr_no}` : ""}{e.ship_to ? ` · to ${e.ship_to}` : ""}{e.payment_note ? ` · ${e.payment_note}` : ""} <button type="button" className="fx-mini" style={{ marginLeft: 6 }} onClick={() => setEditing(e)}>Edit</button> <button type="button" className="fx-mini" onClick={() => setDetails([e])}>{e.dispatched_on ? "Dispatch details" : "Mark dispatched…"}</button>{!isConsoleLinked(e) && <button type="button" className="fx-mini" style={RED} title="Take this consignment off, for example when it was entered twice" onClick={() => setRemoving(e)}>Remove…</button>}<ConsignSend entry={e} orderId={live.id} sends={sends} /></div>; })}
     <div className="small-muted" style={{ marginTop: 4 }}>After adding a consignment, press <b>Mark dispatched…</b> to enter the transporter and LR number. Then add its invoice and builty here and send them to the party.</div>
-    <button type="button" className="btn-ghost sm" style={{ marginTop: 6 }} onClick={() => setForm({})}>＋ Add a consignment</button>
-    {form && <EntryForm entry={null} seed={seed} day={istDate()} frOrders={frOrders.rows} entries={dispatchEntries.rows} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "6px 0 12px" }}><button type="button" className="btn-ghost sm" onClick={() => setForm({})}>＋ Add a consignment</button>
+      <button type="button" className="btn-primary sm" title="One invoice and builty for two or more orders of this party" onClick={() => setForm({ multi: true })}>🧾 One invoice for several orders{more ? ` (${more} more open)` : ""}</button></div>
+    {form && <EntryForm entry={null} seed={{ ...seed, ...(form.multi ? { multi: true, product: "" } : {}) }} day={istDate()} frOrders={frOrders.rows} entries={dispatchEntries.rows} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={null} onClose={() => setForm(null)} onSaved={() => { setForm(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
     {editing && <EntryForm entry={editing} day={istDate()} frOrders={frOrders.rows} entries={dispatchEntries.rows} names={names} onNewCarrier={() => dispatchTransporters.reload()} onCancel={null} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
     {removing && <CancelForm entry={removing} onClose={() => setRemoving(null)} onSaved={() => { setRemoving(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
     {details && <DispatchForm rows={details} names={names} onNewCarrier={() => dispatchTransporters.reload()} onClose={() => setDetails(null)} onSaved={() => { setDetails(null); dispatchEntries.reload(); tpoOrders.reload(); }} />}
