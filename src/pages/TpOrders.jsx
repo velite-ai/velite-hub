@@ -17,6 +17,8 @@ import { proofUrl, uploadProof, uploadOrderDoc } from "../lib/proofs";
 import { moveBlockers, moveWarnings, moveMessage, priceFill, blockText, linkedPriceFor, attentionRows, ISSUES, nextStage, lateStages, lateDays, STAGE_LABEL } from "../lib/tpRules";
 import TpSendToParty from "../components/TpSendToParty";
 import TpStages from "../components/TpStages";
+import TpAskParty from "../components/TpAskParty";
+import { partyGaps, takeOver } from "../lib/askParty";
 import { RawNeeded, StockHead } from "../components/TpMaterialBlock";
 import PackingList, { savedStock } from "../components/PackingList";
 import TpCloseOrder, { SuppliesList } from "../components/TpCloseOrder";
@@ -368,6 +370,9 @@ function OrderForm({ row, onClose }) {
     tm_registered: row?.tm_registered || "", tm_affidavit_received: row?.tm_affidavit_received || "", tm_party_informed: row?.tm_party_informed || "", tm_reason: row?.tm_reason || "",
     tm_status: row?.tm_status || "", tm_app_no: row?.tm_app_no || "", tm_source_id: row?.tm_source_id || null,
   }));
+  // the party may answer its form while this order is open here: take the new values over, but only in boxes nobody touched, so Save never wipes them
+  const rowWas = useRef(row);
+  useEffect(() => { const before = rowWas.current; rowWas.current = row; if (row && before && before !== row) setF((x) => takeOver(x, before, row)); }, [row]);
   const saved = useMemo(() => (row ? tpoPacking.rows.filter((p) => p.order_id === row.id) : []), [tpoPacking.rows, row]);
   const [mats, setMats] = useState(() => saved.map((m) => ({ ...m, kind: kindOf(m.item_type, m.kind), by_party: !!m.by_party })));
   const [startIds] = useState(() => saved.map((m) => m.id)); // the lines on screen when the order was opened: only these can be removed by Save, never a line someone else added meanwhile
@@ -390,7 +395,7 @@ function OrderForm({ row, onClose }) {
   const [tmTouched, setTmTouched] = useState(!isNew);
   const tmHit = useMemo(() => (d.canIpr ? findTrademark(d.iprThird.rows, f.brand_name, f.company_name) : null), [d.canIpr, d.iprThird.rows, f.brand_name, f.company_name]);
   useEffect(() => {
-    if (!tmHit) { if (d.canIpr && !d.iprThird.loading) setF((x) => (x.tm_source_id || x.tm_status ? { ...x, tm_source_id: null, tm_status: "", tm_app_no: "" } : x)); return; }
+    if (!tmHit) { if (d.canIpr && !d.iprThird.loading) setF((x) => (x.tm_source_id ? { ...x, tm_source_id: null, tm_status: "", tm_app_no: "" } : x)); return; }
     const sg = suggestFrom(tmHit.rec);
     setF((x) => ({ ...x, tm_source_id: tmHit.rec.id, tm_status: tmHit.rec.status || "", tm_app_no: tmHit.rec.app_no || "",
       ...(tmTouched ? {} : { tm_registered: sg.registered, tm_affidavit_received: x.tm_affidavit_received || sg.affidavit }) }));
@@ -629,6 +634,7 @@ function OrderForm({ row, onClose }) {
     }
     if (released.length) { const x = await run(supabase.from("tpo_pm_reserve").delete().in("id", released.map((r) => r.id))); if (x.ok) await R.reloadReserves(); }
     setBusy(false); if (!(isNew && more.some((m) => String(m.brand_name || "").trim()))) { const w = isNew ? [] : moveWarnings(row, { ...row, ...body }); toast(moveMessage(isNew ? "Order saved" : "Saved.", null, w), w.length ? "warn" : undefined); } tpoOrders.reload(); tpoPacking.reload(); onClose();
+    if (isNew && !thenQuote) { const g = partyGaps(body); if (g.length) toast(`Missing from party: ${g.map((x) => x.en).join(", ")}. Open the order and press Ask the party.`, "warn"); }
     if (thenQuote) { try { sessionStorage.setItem("zq_prefill", JSON.stringify({ party_id: body.party_id, order_id: id })); } catch { /* ignore */ } window.location.hash = "quotes"; }
   };
   const remove = async () => {
@@ -660,7 +666,8 @@ function OrderForm({ row, onClose }) {
       actions={<>{!isNew && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Remove</button>}{!isNew && isOpen(row) && <button className="btn-ghost" onClick={() => setCloseDlg(true)}>Close order…</button>}<button className="btn-ghost" onClick={onClose}>Cancel</button><button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button></>}>
       {!isNew && <div className="small-muted" style={{ marginBottom: 6 }}>Entered by <EnteredBy o={row} /> · {fmtDateTime(row.created_at)}</div>}
       {!isNew && row.production_done_at && <div className="small-muted" style={{ marginBottom: 6 }}>✔ Production done {fmtDateTime(row.production_done_at)}{row.production_done_by ? ` by ${row.production_done_by}` : ""}</div>}
-      {!isNew && isOpen(row) && (() => { const gaps = orderGaps(row, saved, true); return gaps.length ? <div className="skip-strip" role="note"><b>⚠ Still to do on this order / इस ऑर्डर में अभी बाकी:</b>{gaps.map((g) => <span key={g.k} className="skip-chip">☐ {gapText(g)} · {gapText(g, true)}</span>)}</div> : <div className="skip-strip ok">✅ Nothing missing on this order · कुछ बाकी नहीं</div>; })()}
+      {!isNew && isOpen(row) && (() => { const gaps = orderGaps(row, saved, true); return gaps.length ? <div className="skip-strip" role="note"><b>⚠ Still to do on this order / इस ऑर्डर में अभी बाकी:</b>{gaps.map((g) => <span key={g.k} className="skip-chip">☐ {gapText(g)} · {gapText(g, true)}</span>)}</div> : <div className="skip-strip ok">✅ Our side is complete on this order · हमारी तरफ़ से कुछ बाकी नहीं</div>; })()}
+      {!isNew && isOpen(row) && <TpAskParty row={row} />}
       {closeDlg && <TpCloseOrder order={row} onClose={() => setCloseDlg(false)} onDone={() => { tpoOrders.reload(); onClose(); }} />}
       {stepBar}
       <div className="ord-step" style={{ display: step === "order" ? "block" : "none" }}>
