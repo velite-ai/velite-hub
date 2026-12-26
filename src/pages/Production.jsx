@@ -11,6 +11,8 @@ import { nextPhaseId, groupLines, checkPhases, carryForward, phaseOf, assign, po
 import { tbcCount, tbcParts, runs, moveStep, checkSteps, sopHtml } from "../lib/prodSop";
 import { downloadCsv } from "../lib/csv";
 import { buildProducts, findProduct, baseProduct, productKey } from "../lib/prodProduct";
+import { formulaLabel } from "../lib/prodGeneric";
+import GenericFormulas from "./ProdGeneric";
 import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -24,7 +26,7 @@ const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 1
 export default function Production() {
   const { isOwner, me } = useData();
   const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access, store = !!me.production_store_access;
-  const tabs = [...((batch || store) ? [["today", isOwner ? "Today's batches" : "My batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(isOwner ? [["formulas", "Formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
+  const tabs = [...((batch || store) ? [["today", isOwner ? "Today's batches" : "My batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(planner ? [["generic", "Generic formulas"]] : []), ...(isOwner ? [["formulas", "Product formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
   const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
@@ -38,6 +40,7 @@ export default function Production() {
       {tab === "downtime" && <Downtime />}
       {tab === "need" && planner && <Need />}
       {tab === "actual" && planner && <Actual />}
+      {tab === "generic" && planner && <GenericFormulas />}
       {tab === "formulas" && isOwner && <Formulas />}
       {tab === "machines" && isOwner && <Machines />}
       {tab === "access" && isOwner && <Access />}
@@ -137,7 +140,7 @@ function BatchSheet({ id, onClose }) {
       <div style={{ position: "relative", userSelect: "none" }} onCopy={(e) => e.preventDefault()} onContextMenu={(e) => e.preventDefault()}>
         <style>{`@media print{.prod-sheet{display:none!important}} .prod-split{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}@media(min-width:1100px){.prod-split.has-sop{grid-template-columns:minmax(0,3fr) minmax(300px,2fr)}} .prod-wm{position:absolute;inset:0;pointer-events:none;opacity:.07;font-size:28px;transform:rotate(-20deg);display:flex;flex-wrap:wrap;gap:60px;overflow:hidden}`}</style>
         <div className="prod-wm" aria-hidden>{Array.from({ length: 24 }).map((_, i) => <span key={i}>{wm}</span>)}</div>
-        <p className="small-muted">{FLOORS[b.floor]} · formula version {b.version} · {b.kind === "third_party" ? "Third-party: " + b.party_name : "Velite"} · planned {b.plan_date} · Weigh in total {b.weigh_total} kg to make {b.batch_kg} kg{b.weigh_total > b.batch_kg ? " (extra is water lost by evaporation)" : ""}{b.operator_name ? ` · chemist ${b.operator_name}` : ""}</p>
+        <p className="small-muted">{FLOORS[b.floor]} · formula version {b.version} · {b.kind === "third_party" ? "Third-party: " + b.party_name : b.kind === "generic" ? "Generic formula" : "Velite"} · planned {b.plan_date} · Weigh in total {b.weigh_total} kg to make {b.batch_kg} kg{b.weigh_total > b.batch_kg ? " (extra is water lost by evaporation)" : ""}{b.operator_name ? ` · chemist ${b.operator_name}` : ""}</p>
         <p><b>Dispensed {tp.dispensed} of {tp.total}</b> · <b>Added {tp.added} of {tp.total}</b>{b.status === "done" && <> · <b>Finished</b></>}</p>
         {b.status === "planned" && b.can_start && <div style={{ margin: "8px 0" }}><button className="btn-primary" style={dis} onClick={start}>Start this batch</button></div>}
         {b.status === "planned" && !b.can_start && <p className="small-muted">{b.can_dispense ? "Dispense the ingredients below; the chemist starts the batch." : "Waiting to start."}</p>}
@@ -260,13 +263,13 @@ function PlanDay() {
       <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
         <select value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value, machine: "" })}>{Object.entries(FLOORS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <select value={f.formula} onChange={(e) => setF({ ...f, formula: e.target.value })}><option value="">Choose product…</option>{forms.map((x) => <option key={x.id} value={x.id}>{x.name}{x.kind === "third_party" ? " (" + x.party_name + ")" : ""}</option>)}</select>
+        <select value={f.formula} onChange={(e) => setF({ ...f, formula: e.target.value })}><option value="">Choose product…</option>{forms.map((x) => <option key={x.id} value={x.id}>{formulaLabel(x)}</option>)}</select>
         <select value={f.machine} onChange={(e) => setF({ ...f, machine: e.target.value })}><option value="">Machine (optional)</option>{machines.filter((m) => m.floor === f.floor).map((m) => <option key={m.id} value={m.id}>{m.name}{m.capacity_kg ? ` · ${m.capacity_kg} kg` : ""}</option>)}</select>
         <input type="number" placeholder="Batch kg" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} style={{ width: 110 }} />
         <BatchPick compact value={f.batch} onPick={(b) => setF({ ...f, batch: b, kg: b && !f.kg && b.batch_size && /kg/i.test(b.batch_size_unit || "") ? String(b.batch_size) : f.kg })} />
         <button className="btn-primary" disabled={!f.formula || !(Number(f.kg) > 0)} onClick={add}>Add to plan</button>
       </div>
-      {(() => { const fm = forms.find((x) => x.id === f.formula); return fm && f.batch && productKey(baseProduct(f.batch.product_name)) !== productKey(fm.name) ? <div className="rg-note amber" style={{ marginBottom: 8 }}>⚠ Batch {f.batch.batch_no} in Batch Detail is for “{f.batch.product_name}”, but the formula chosen is “{fm.name}”. Check before adding.</div> : null; })()}
+      {(() => { const fm = forms.find((x) => x.id === f.formula); return fm && f.batch && ![fm.name, ...(fm.brands || [])].some((n) => productKey(n) === productKey(baseProduct(f.batch.product_name))) ? <div className="rg-note amber" style={{ marginBottom: 8 }}>⚠ Batch {f.batch.batch_no} in Batch Detail is for “{f.batch.product_name}”, but the formula chosen is “{fm.name}”. Check before adding.</div> : null; })()}
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>Nothing planned for this day.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>kg</th><th>Batch no.</th><th>Machine</th><th>Status</th><th>Planned by</th><th></th></tr></thead>
           <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name} <span className="small-muted">v{p.version}</span></td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.machine || "—"}</td><td>{p.status.replace("_", " ")}{p.cancel_reason ? " — " + p.cancel_reason : ""}</td><td>{p.planned_by_name}</td>
@@ -331,8 +334,8 @@ function PlanWeek() {
 }
 
 function Formulas() {
-  const [list, setList] = useState(null); const [add, setAdd] = useState(false); const [view, setView] = useState(null); const [edit, setEdit] = useState(null); const [ren, setRen] = useState(null); const [ph, setPh] = useState(null); const [sop, setSop] = useState(null); const [q, setQ] = useState(""); const [kind, setKind] = useState("all");
-  const load = useCallback(async () => { const r = await rpc("prod_formula_list"); setList(r.ok ? r.data : []); }, []);
+  const [list, setList] = useState(null); const [add, setAdd] = useState(false); const [view, setView] = useState(null); const [ren, setRen] = useState(null); const [q, setQ] = useState(""); const [kind, setKind] = useState("all");
+  const load = useCallback(async () => { const r = await rpc("prod_formula_list"); setList(r.ok ? r.data.filter((x) => x.kind !== "generic") : []); }, []);
   useEffect(() => { load(); }, [load]);
   const shown = (list || []).filter((x) => (kind === "all" || x.kind === kind) && (x.name + " " + (x.party_name || "")).toLowerCase().includes(q.toLowerCase()));
   const open = async (x) => { const r = await rpc("prod_formula_get", { p_formula: x.id }); if (r.ok) setView(r.data); };
@@ -348,16 +351,26 @@ function Formulas() {
           <tbody>{shown.map((x) => <tr key={x.id}><td>{x.name}</td><td>{x.kind === "third_party" ? "Third-party · " + x.party_name : "Velite"}</td><td>v{x.version}</td><td>{x.ingredients}</td><td>{x.total}</td><td>{new Date(x.updated).toLocaleDateString()}</td><td><button className="fx-mini" onClick={() => open(x)}>View</button> <button className="fx-mini" onClick={() => setRen(x)}>Rename</button></td></tr>)}</tbody></table></div>}
       {ren && <RenameFormula f={ren} onClose={(done) => { setRen(null); if (done) load(); }} />}
       {add && <Upload onClose={() => { setAdd(false); load(); }} />}
-      {view && <Modal title={`${view.name} — v${view.version}`} onClose={() => setView(null)}>
+      {view && <FormulaView view={view} onClose={() => setView(null)} onChanged={() => { setView(null); load(); }} />}
+    </div>
+  );
+}
+
+// One formula, newest version: ingredients, pH range, BOM links, phases, SOP. Used for product formulas and for generic formulas.
+export function FormulaView({ view, onClose, onChanged }) {
+  const [edit, setEdit] = useState(null); const [ph, setPh] = useState(null); const [sop, setSop] = useState(null);
+  return (
+    <>
+      <Modal title={`${view.name} — v${view.version}`} onClose={onClose}>
         <div className="table-wrap"><table className="tbl"><thead><tr><th>#</th><th>Ingredient</th><th>BOM raw material</th><th>kg per 100 kg</th></tr></thead><tbody>{view.lines.map((l) => <tr key={l.sr}><td>{l.sr}</td><td>{l.ingredient}</td><td>{l.rm_id ? `${l.rm_id} · ${l.rm_name}` : "—"}{l.rm_name && isJunkRm({ name: l.rm_name }) && <div style={{ color: "#b45309" }}>⚠ not a real raw material: use Edit links</div>}</td><td>{l.qty}</td></tr>)}<tr><td></td><td><b>Total</b></td><td></td><td><b>{view.total}</b></td></tr></tbody></table></div>
         <PhRange id={view.id} />
         <div style={{ margin: "8px 0" }}><button className="btn-ghost" onClick={() => setEdit(view)}>✎ Edit BOM links</button> <button className="btn-ghost" onClick={() => setPh(view)}>🧪 Phases</button> <button className="btn-ghost" onClick={() => setSop(view)}>📋 SOP</button> <span className="small-muted">Changing a link saves a new version; quantities stay as they are. Phases do not change the formula.</span></div>
         <p className="small-muted">Versions: {view.versions.map((v) => `v${v.version} (${new Date(v.at).toLocaleDateString()}, ${v.by})`).join(" · ")}</p>
-      </Modal>}
-      {edit && <EditLinks f={edit} onClose={(done) => { setEdit(null); if (done) { setView(null); load(); } }} />}
+      </Modal>
+      {edit && <EditLinks f={edit} onClose={(done) => { setEdit(null); if (done) onChanged(); }} />}
       {ph && <PhaseEditor f={ph} onClose={() => setPh(null)} />}
       {sop && <SopEditor f={sop} onClose={() => setSop(null)} />}
-    </div>
+    </>
   );
 }
 
@@ -586,7 +599,7 @@ function Upload({ onClose }) {
 }
 
 // Each ingredient with the BOM raw material it is linked to; unlinked ones get a search box, close-name suggestions and "Add to BOM".
-function LinkTable({ item, bom, same, onLink, onAdded, onMarkSame, startOpen }) {
+export function LinkTable({ item, bom, same, onLink, onAdded, onMarkSame, startOpen }) {
   const vis = useMemo(() => visibleRms(bom.rms, same), [bom, same]);
   const byLabel = useMemo(() => new Map(vis.map((r) => [rmLabel(r), r.id])), [vis]);
   const name = (id) => bom.rms.find((r) => r.id === id)?.name || id;
@@ -644,7 +657,7 @@ function AddRm({ start, bom, same, onCancel, onLinkExisting, onAdded }) {
 }
 
 // Duplicates in the BOM list: mark them as the same material here (the BOM app itself is not changed).
-function DupPanel({ bom, same, onChanged }) {
+export function DupPanel({ bom, same, onChanged }) {
   const groups = useMemo(() => dupGroups(bom.rms, same), [bom, same]);
   const [a, setA] = useState(""); const [b, setB] = useState(""); const [open, setOpen] = useState(false);
   const vis = useMemo(() => visibleRms(bom.rms, same), [bom, same]);
