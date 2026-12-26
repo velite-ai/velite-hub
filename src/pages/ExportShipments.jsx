@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "../supabase";
 import { useData, run, toast } from "../lib/data";
 import { Field, Empty, SearchBox, useConfirm } from "../components/ui";
 import { FIRM_COLORS } from "./compliance/common";
 import { fmtD, fmtM, todayISO, stateOf, STATE_LABEL, STATE_COLOR } from "../lib/qc";
 import { normName } from "../lib/export";
+import { fillRoute, placesFor, routeLabel, routesOf, sameRoute } from "../lib/exportRoutes";
 import { packLines, totals, lineAmount, preflight } from "../lib/shipment";
 import Papers from "./ExportPapers";
 import { useSettlements } from "./ExportPayments";
@@ -40,16 +41,16 @@ function ctxFor(s, lines, d, batchState) {
 }
 
 export default function Shipments() {
-  const { expFirms, expParties, expProducts, expPrices, expCountries, expAgents, expShipments, expLines, canBatch, batches } = useData();
+  const { expFirms, expParties, expProducts, expPrices, expCountries, expAgents, expRoutes, expShipments, expLines, canBatch, batches } = useData();
   const [open, setOpen] = useState(null); const [papers, setPapers] = useState(null); const [q, setQ] = useState("");
   const batchState = useBatchState(canBatch);
   const { byShip: pay } = useSettlements();
-  const d = useMemo(() => ({ firms: expFirms.rows, parties: expParties.rows.filter((p) => !p.deleted_at), countries: expCountries.rows, agents: expAgents.rows.filter((a) => !a.deleted_at),
+  const d = useMemo(() => ({ firms: expFirms.rows, parties: expParties.rows.filter((p) => !p.deleted_at), countries: expCountries.rows, agents: expAgents.rows.filter((a) => !a.deleted_at), routes: expRoutes.rows,
     products: expProducts.rows.filter((p) => !p.deleted_at), prices: expPrices.rows, shipments: expShipments.rows.filter((x) => !x.deleted_at), batches: canBatch ? batches.rows.filter((b) => !b.deleted_at) : [] }),
-  [expFirms.rows, expParties.rows, expCountries.rows, expAgents.rows, expProducts.rows, expPrices.rows, expShipments.rows, batches.rows, canBatch]);
+  [expFirms.rows, expParties.rows, expCountries.rows, expAgents.rows, expRoutes.rows, expProducts.rows, expPrices.rows, expShipments.rows, batches.rows, canBatch]);
   const linesOf = useMemo(() => { const m = {}; expLines.rows.forEach((l) => (m[l.shipment_id] ||= []).push(l)); return m; }, [expLines.rows]);
   const list = useMemo(() => { const s = q.trim().toLowerCase(); return d.shipments.filter((x) => !s || [x.invoice_no, x.country, x.po_no, d.parties.find((p) => p.id === x.party_id)?.name].join(" ").toLowerCase().includes(s)); }, [d, q]);
-  const reload = () => { expShipments.reload(); expLines.reload(); };
+  const reload = () => { expShipments.reload(); expLines.reload(); expRoutes.reload(); };
   if (papers) return <Papers ship={papers} lines={(linesOf[papers.id] || []).slice().sort((a, b) => a.position - b.position)} d={d} batchState={batchState} onClose={() => setPapers(null)} />;
   if (open) return <Editor ship={open.id ? open : null} lines={open.id ? linesOf[open.id] || [] : []} d={d} batchState={batchState} onClose={() => setOpen(null)} onSaved={reload} onPapers={(x) => { setOpen(null); setPapers(x); }} />;
   return (
@@ -101,10 +102,15 @@ export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, on
   const party = d.parties.find((p) => p.id === s.party_id);
   const products = d.products.filter((p) => p.firm_id === s.firm_id);
 
-  const pickCountry = (e) => { const c = d.countries.find((x) => x.country === e.target.value); setS((x) => ({ ...x, country: e.target.value, party_id: null, currency: c?.currency || x.currency })); };
+  // entry point, port and destination come from the buyer's saved list; what the user typed is never replaced
+  const autoRoute = useRef({});
+  const routes = routesOf(d.routes, s.party_id);
+  const routeFor = (p) => { const f = fillRoute(s, autoRoute.current, d.routes, p); autoRoute.current = f.auto; return f.patch; };
+  const pickRoute = (e) => { const r = routes.find((x) => x.id === e.target.value); if (!r) return; const v = { port_discharge: r.port_discharge || "", final_destination: r.final_destination || "", ...(r.entry_point ? { entry_point: r.entry_point } : {}) }; autoRoute.current = { ...autoRoute.current, ...v }; setS((x) => ({ ...x, ...v })); };
+  const pickCountry = (e) => { const country = e.target.value, c = d.countries.find((x) => x.country === country), route = routeFor(null); setS((x) => ({ ...x, country, party_id: null, currency: c?.currency || x.currency, ...route })); };
   const pickParty = (e) => {
-    const p = d.parties.find((x) => x.id === e.target.value);
-    setS((x) => ({ ...x, party_id: p?.id || null, ...(p ? { currency: p.currency || x.currency, firm_id: p.usual_firm || x.firm_id, payment_terms: x.payment_terms || p.payment_terms || "", delivery_terms: x.delivery_terms || p.delivery_terms || "", entry_point: x.entry_point || p.entry_point || "" } : {}) }));
+    const p = d.parties.find((x) => x.id === e.target.value), route = routeFor(p);
+    setS((x) => ({ ...x, party_id: p?.id || null, ...(p ? { currency: p.currency || x.currency, firm_id: p.usual_firm || x.firm_id, payment_terms: x.payment_terms || p.payment_terms || "", delivery_terms: x.delivery_terms || p.delivery_terms || "" } : {}), ...route }));
   };
   const priceFor = (productId) => {
     const all = d.prices.filter((p) => p.product_id === productId && p.currency === s.currency);
@@ -205,12 +211,13 @@ export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, on
       </div>
 
       <div className="ipanel"><div className="ipanel-head"><div><h3>3 · Route and agents</h3></div></div>
+        {routes.length > 0 && (routes.length > 1 || !sameRoute(s, routes[0])) && <Field label="Saved for this buyer" hint="Choose one to fill the port and destination below. A new one you type is remembered when you save."><select className="form-inp" value={routes.find((r) => sameRoute(s, r))?.id || ""} onChange={pickRoute}><option value="">Choose…</option>{routes.map((r) => <option key={r.id} value={r.id}>{routeLabel(r)}</option>)}</select></Field>}
         <div className="ex-grid">
           {!isPI && <Field label="Transport"><select className="form-inp" value={s.transport_mode} onChange={set("transport_mode")}>{MODES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>}
           <Field label="Entry point (customs)"><input className="form-inp" value={s.entry_point || ""} onChange={set("entry_point")} placeholder="Sunauli (India) – Bhairahawa (Nepal)" /></Field>
           {!isPI && <Field label="Port of loading"><input className="form-inp" value={s.port_loading || ""} onChange={set("port_loading")} /></Field>}
-          <Field label="Port of discharge"><input className="form-inp" value={s.port_discharge || ""} onChange={set("port_discharge")} /></Field>
-          <Field label="Final destination"><input className="form-inp" value={s.final_destination || ""} onChange={set("final_destination")} /></Field>
+          <Field label="Port of discharge"><input className="form-inp" list="ex-ports" value={s.port_discharge || ""} onChange={set("port_discharge")} /></Field>
+          <Field label="Final destination"><input className="form-inp" list="ex-dests" value={s.final_destination || ""} onChange={set("final_destination")} /></Field>
           <Field label="Payment terms"><input className="form-inp" value={s.payment_terms || ""} onChange={set("payment_terms")} /></Field>
           <Field label="Delivery terms"><input className="form-inp" value={s.delivery_terms || ""} onChange={set("delivery_terms")} /></Field>
           {!isPI && <Field label="Transporter"><select className="form-inp" value={s.transporter_id || ""} onChange={(e) => setS((x) => ({ ...x, transporter_id: e.target.value || null }))}><option value="">—</option>{agents("t").map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>}
@@ -221,6 +228,8 @@ export function Editor({ ship, lines: saved, d, batchState, onClose, onSaved, on
       </div>
 
       <div className="ipanel"><div className="ipanel-head"><div><h3>{isPI ? "4 · Products" : "4 · Products and batches"}</h3><p>{isPI ? "Choose each product and type the quantity. The rate comes from your price list and can be changed." : "You choose every batch. The Hub shows QC release and shelf life but never picks one for you."}</p></div></div>
+        <datalist id="ex-ports">{placesFor(d.routes, d.parties, s.country, "port_discharge").map((v) => <option key={v} value={v} />)}</datalist>
+        <datalist id="ex-dests">{placesFor(d.routes, d.parties, s.country, "final_destination").map((v) => <option key={v} value={v} />)}</datalist>
         <datalist id="ex-prodnames">{products.map((p) => <option key={p.id} value={p.name} />)}</datalist>
         {lines.map((l, i) => {
           const opts = batchesFor(l); const st = l.batch_id && batchState ? batchState[l.batch_id] : null;
