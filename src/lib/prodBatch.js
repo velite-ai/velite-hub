@@ -22,15 +22,16 @@ export function tickProgress(lines) {
 
 const num = (v) => (v === "" || v == null ? null : Number(v));
 
-// Checks the Finish-batch form. Room temperature, humidity and final pH are needed; batch temperature and actual kg are optional.
+// Checks the Finish-batch form. Room temperature, humidity and final pH are needed; batch temperature and actual kg are optional (kg is needed for a bulk that brands are filled from).
 // Returns { ok, error, values } where values are numbers ready for the database.
-export function checkFinish(f, missing) {
+export function checkFinish(f, missing, needKg = false) {
   const room = num(f.room), hum = num(f.humidity), ph = num(f.ph), bt = num(f.batchTemp), kg = num(f.actualKg);
   if (room == null || !Number.isFinite(room) || room < -10 || room > 60) return { ok: false, error: "Enter the room temperature (°C)" };
   if (hum == null || !Number.isFinite(hum) || hum < 0 || hum > 100) return { ok: false, error: "Enter the humidity (0 to 100 %)" };
   if (ph == null || !Number.isFinite(ph) || ph < 0 || ph > 14) return { ok: false, error: "Enter the final pH (0 to 14)" };
   if (bt != null && (!Number.isFinite(bt) || bt < -10 || bt > 150)) return { ok: false, error: "Check the batch temperature" };
   if (kg != null && (!Number.isFinite(kg) || kg <= 0)) return { ok: false, error: "Check the actual kg" };
+  if (needKg && kg == null) return { ok: false, error: "Enter the actual quantity made (kg): the brands are filled from it" };
   if (missing > 0 && !String(f.reason || "").trim()) return { ok: false, error: `${missing} ingredient(s) are not ticked. Tick them, or write the reason` };
   return { ok: true, values: { room, humidity: hum, ph, batchTemp: bt, actualKg: kg, reason: String(f.reason || "").trim() || null } };
 }

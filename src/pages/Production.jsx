@@ -13,6 +13,7 @@ import { downloadCsv } from "../lib/csv";
 import { buildProducts, findProduct, baseProduct, productKey } from "../lib/prodProduct";
 import { formulaLabel } from "../lib/prodGeneric";
 import GenericFormulas from "./ProdGeneric";
+import BulkBatches, { BulkSheet, PlanBulk } from "./ProdMother";
 import { rmKey, autoLink, suggest, rmLabel, sameMap, visibleRms, dupGroups, similarTo, isJunkRm } from "../lib/rmMatch";
 
 // Production: formulas (Velite / Third-party), the day's plan, and the batch sheet the chemist works from.
@@ -26,7 +27,7 @@ const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 1
 export default function Production() {
   const { isOwner, me } = useData();
   const planner = isOwner || !!me.production_plan_access, batch = isOwner || !!me.production_access, store = !!me.production_store_access;
-  const tabs = [...((batch || store) ? [["today", isOwner ? "Today's batches" : "My batches"]] : []), ...(planner ? [["plan", "Plan"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(planner ? [["generic", "Generic formulas"]] : []), ...(isOwner ? [["formulas", "Product formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
+  const tabs = [...((batch || store) ? [["today", isOwner ? "Today's batches" : "My batches"]] : []), ...(planner ? [["plan", "Plan"], ["bulk", "Bulk batches"]] : []), ...((batch || planner) ? [["packing", "Packing"]] : []), ...((batch || planner) ? [["downtime", "Downtime"]] : []), ...(planner ? [["need", "Material needed"], ["actual", "Plan vs actual"]] : []), ...(planner ? [["generic", "Generic formulas"]] : []), ...(isOwner ? [["formulas", "Product formulas"], ["machines", "Machines"], ["access", "Access & audit"]] : [])];
   const [tab0, setTab] = useState(null); const tab = tabs.some(([k]) => k === tab0) ? tab0 : tabs[0]?.[0];
   return (
     <div>
@@ -40,6 +41,7 @@ export default function Production() {
       {tab === "downtime" && <Downtime />}
       {tab === "need" && planner && <Need />}
       {tab === "actual" && planner && <Actual />}
+      {tab === "bulk" && planner && <BulkBatches />}
       {tab === "generic" && planner && <GenericFormulas />}
       {tab === "formulas" && isOwner && <Formulas />}
       {tab === "machines" && isOwner && <Machines />}
@@ -50,7 +52,7 @@ export default function Production() {
 
 function Today() {
   const { isOwner } = useData();
-  const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [open, setOpen] = useState(null); const [assign, setAssign] = useState(null);
+  const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [open, setOpen] = useState(null); const [assign, setAssign] = useState(null); const [bulk, setBulk] = useState(null);
   const load = useCallback(async () => { const r = isOwner ? await rpc("prod_plan_list", { p_date: day }) : await rpc("prod_my_list"); setRows(r.ok ? r.data : []); }, [day, isOwner]);
   useEffect(() => { load(); }, [load]);
   const extend = async (p) => { const r = await run(supabase.rpc("prod_assign_extend", { p_plan: p.id, p_days: 1 }), "Extended by one day"); if (r.ok) load(); };
@@ -63,10 +65,11 @@ function Today() {
             {isOwner && <td>{p.operator_name ? <>{p.operator_name}<div className="small-muted">{p.visible_from} → {p.visible_to}{p.store_visible ? "" : " · hidden from store"}</div></> : <span className="small-muted">Not assigned{p.store_visible ? "" : " · hidden from store"}</span>}</td>}
             <td>{p.dispensed}/{p.total}</td><td>{p.added}/{p.total}</td>
             {isOwner && <td>{p.final_ph != null ? <span style={p.ph_out ? { color: "#b45309", fontWeight: 700 } : undefined}>{p.final_ph}{p.ph_out ? " ⚠ out of range" : ""}</span> : "—"}</td>}
-            <td style={{ whiteSpace: "nowrap" }}>{p.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(p.id)}>Open</button>}
+            <td style={{ whiteSpace: "nowrap" }}>{p.status !== "cancelled" && <button className="fx-mini" onClick={() => setOpen(p.id)}>Open</button>}{p.kind === "generic" && p.status !== "cancelled" && <> <button className="fx-mini" onClick={() => setBulk(p.id)}>Brands</button></>}
               {isOwner && ["planned", "in_progress"].includes(p.status) && <> <button className="fx-mini" onClick={() => setAssign(p)}>Assign</button></>}
-              {isOwner && p.operator_name && ["planned", "in_progress"].includes(p.status) && <> <button className="fx-mini" onClick={() => extend(p)}>+1 day</button></>}</td></tr>)}</tbody></table></div>)}
+              {isOwner && p.operator_name && (["planned", "in_progress"].includes(p.status) || (p.kind === "generic" && p.status === "done")) && <> <button className="fx-mini" onClick={() => extend(p)}>+1 day</button></>}</td></tr>)}</tbody></table></div>)}
       {open && <BatchSheet id={open} onClose={() => { setOpen(null); load(); }} />}
+      {bulk && <BulkSheet id={bulk} onClose={() => { setBulk(null); load(); }} />}
       {assign && <AssignDialog p={assign} onClose={(done) => { setAssign(null); if (done) load(); }} />}
     </div>
   );
@@ -110,7 +113,7 @@ const hhmm = (t) => new Date(t).toLocaleString("en-IN", { timeZone: "Asia/Kolkat
 // The batch sheet. The store ticks "Dispensed" (optional weight and lot), the chemist ticks "Added", writes notes and finishes the batch with the final readings.
 function BatchSheet({ id, onClose }) {
   const { me } = useData();
-  const [b, setB] = useState(null); const [dr, setDr] = useState({}); const [note, setNote] = useState(""); const [fin, setFin] = useState(false);
+  const [b, setB] = useState(null); const [dr, setDr] = useState({}); const [note, setNote] = useState(""); const [fin, setFin] = useState(false); const [bulk, setBulk] = useState(false);
   const load = useCallback(async () => { const r = await rpc("prod_sheet_open", { p_plan: id }); if (!r.ok) { onClose(); return; } setB(r.data); }, [id]); // eslint-disable-line
   useEffect(() => { load(); }, [load]);
   if (!b) return <Modal title="Opening…" onClose={onClose}><Empty>Loading…</Empty></Modal>;
@@ -170,9 +173,11 @@ function BatchSheet({ id, onClose }) {
         </>}
         <div style={{ marginTop: 14, display: "flex", gap: 8, flexWrap: "wrap" }}>
           {b.status === "in_progress" && b.can_add && <button className="btn-primary" style={dis} onClick={() => setFin(true)}>Done — finish this batch</button>}
+          {b.kind === "generic" && <button className={b.status === "done" ? "btn-primary" : "btn-ghost"} style={dis} onClick={() => setBulk(true)}>Brands from this bulk</button>}
           {b.owner && <button className="btn-ghost" onClick={printIt}>🖨 Print batch record</button>}
         </div>
       </div>
+      {bulk && <BulkSheet id={id} onClose={() => { setBulk(false); load(); }} />}
       {fin && <FinishBatch b={b} missing={tp.missing} onClose={(done) => { setFin(false); if (done) load(); }} />}
     </Modal>
   );
@@ -200,7 +205,7 @@ function FinishBatch({ b, missing, onClose }) {
   const [f, setF] = useState({ room: "", humidity: "", ph: "", batchTemp: "", actualKg: "", reason: "" }); const [busy, setBusy] = useState(false);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v })); const live = phState(f.ph, b.ph_min, b.ph_max);
   const go = async () => {
-    const c = checkFinish(f, missing); if (!c.ok) { toast(c.error, "err"); return; }
+    const c = checkFinish(f, missing, b.kind === "generic"); if (!c.ok) { toast(c.error, "err"); return; }
     if (!window.confirm("Finish this batch? It cannot be reopened by you.")) return;
     setBusy(true);
     const r = await rpc("prod_batch_done", { p_plan: b.id, p_room_temp: c.values.room, p_humidity: c.values.humidity, p_ph: c.values.ph, p_batch_temp: c.values.batchTemp, p_actual_kg: c.values.actualKg, p_reason: c.values.reason });
@@ -216,7 +221,8 @@ function FinishBatch({ b, missing, onClose }) {
         {num("ph", "Final pH" + (b.ph_min != null ? ` (allowed ${b.ph_min} – ${b.ph_max})` : ""), "e.g. 5.6", true)}
         {live === "out" && <div style={{ color: "#b45309", fontWeight: 700 }}>⚠ This pH is outside the allowed range. You can still finish; Sangeeta will be told.</div>}
         {num("batchTemp", "Batch temperature (°C)", "", false)}
-        {num("actualKg", "Actual quantity made (kg)", "", false)}
+        {num("actualKg", "Actual quantity made (kg)", "", b.kind === "generic")}
+        {b.kind === "generic" && <div className="small-muted">The brands are filled from this quantity. The bulk goes to QC Release when you finish.</div>}
         {missing > 0 && <Field label={`${missing} ingredient(s) are not ticked as dispensed and added. Why? *`}><textarea style={FIT} rows={2} value={f.reason} onChange={(e) => set("reason", e.target.value)} /></Field>}
       </div>
     </Modal>
@@ -252,28 +258,32 @@ function BatchPick({ value, onPick, compact }) {
 }
 
 function PlanDay() {
-  const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [forms, setForms] = useState([]); const [ask, dlg] = useConfirm();
+  const [day, setDay] = useState(today()); const [rows, setRows] = useState(null); const [forms, setForms] = useState([]); const [bulk, setBulk] = useState(null); const [divide, setDivide] = useState(null); const [ask, dlg] = useConfirm();
   const [f, setF] = useState({ floor: "ground", formula: "", kg: "", batch: null, machine: "" }); const [machines, setMachines] = useState([]);
   const load = useCallback(async () => { const r = await rpc("prod_plan_list", { p_date: day }); setRows(r.ok ? r.data : []); }, [day]);
   useEffect(() => { load(); rpc("prod_formula_list").then((r) => r.ok && setForms(r.data)); rpc("prod_machine_list").then((r) => r.ok && setMachines(r.data.filter((m) => m.active))); }, [load]);
   const add = async () => { const r = await run(supabase.rpc("prod_plan_add", { p_date: day, p_floor: f.floor, p_formula: f.formula, p_kg: Number(f.kg), p_batch_no: null, p_hub_batch: f.batch?.id || null, p_machine: f.machine || null }), "Planned"); if (r.ok) { setF({ ...f, formula: "", kg: "", batch: null, machine: "" }); load(); } };
-  const cancel = async (p) => { const reason = window.prompt("Reason for cancelling " + p.name + "?"); if (!reason) return; const r = await run(supabase.rpc("prod_plan_cancel", { p_plan: p.id, p_reason: reason }), "Cancelled"); if (r.ok) load(); };
+  const generic = forms.find((x) => x.id === f.formula)?.kind === "generic";
+  const cancel = async (p) => { const reason = window.prompt("Reason for cancelling " + p.name + "?" + (p.kind === "generic" ? " Its brands are cancelled too." : "")); if (!reason) return; const r = await run(supabase.rpc("prod_plan_cancel", { p_plan: p.id, p_reason: reason }), "Cancelled"); if (r.ok) load(); };
   return (
     <div>{dlg}
+      {bulk && <BulkSheet id={bulk} onClose={() => { setBulk(null); load(); }} />}
+      {divide && <PlanBulk start={divide} onClose={(id) => { setDivide(null); if (id) { setF({ ...f, formula: "", kg: "", batch: null, machine: "" }); load(); setBulk(id); } }} />}
       <input type="date" value={day} onChange={(e) => setDay(e.target.value)} />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "12px 0" }}>
         <select value={f.floor} onChange={(e) => setF({ ...f, floor: e.target.value, machine: "" })}>{Object.entries(FLOORS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
         <select value={f.formula} onChange={(e) => setF({ ...f, formula: e.target.value })}><option value="">Choose product…</option>{forms.map((x) => <option key={x.id} value={x.id}>{formulaLabel(x)}</option>)}</select>
         <select value={f.machine} onChange={(e) => setF({ ...f, machine: e.target.value })}><option value="">Machine (optional)</option>{machines.filter((m) => m.floor === f.floor).map((m) => <option key={m.id} value={m.id}>{m.name}{m.capacity_kg ? ` · ${m.capacity_kg} kg` : ""}</option>)}</select>
         <input type="number" placeholder="Batch kg" value={f.kg} onChange={(e) => setF({ ...f, kg: e.target.value })} style={{ width: 110 }} />
+        {generic ? <button className="btn-primary" onClick={() => setDivide({ formula: f.formula, date: day, floor: f.floor, machine: f.machine, kg: f.kg })}>Divide into brands…</button> : <>
         <BatchPick compact value={f.batch} onPick={(b) => setF({ ...f, batch: b, kg: b && !f.kg && b.batch_size && /kg/i.test(b.batch_size_unit || "") ? String(b.batch_size) : f.kg })} />
-        <button className="btn-primary" disabled={!f.formula || !(Number(f.kg) > 0)} onClick={add}>Add to plan</button>
+        <button className="btn-primary" disabled={!f.formula || !(Number(f.kg) > 0)} onClick={add}>Add to plan</button></>}
       </div>
-      {(() => { const fm = forms.find((x) => x.id === f.formula); return fm && f.batch && ![fm.name, ...(fm.brands || [])].some((n) => productKey(n) === productKey(baseProduct(f.batch.product_name))) ? <div className="rg-note amber" style={{ marginBottom: 8 }}>⚠ Batch {f.batch.batch_no} in Batch Detail is for “{f.batch.product_name}”, but the formula chosen is “{fm.name}”. Check before adding.</div> : null; })()}
+      {(() => { const fm = forms.find((x) => x.id === f.formula); return fm && !generic && f.batch && ![fm.name, ...(fm.brands || [])].some((n) => productKey(n) === productKey(baseProduct(f.batch.product_name))) ? <div className="rg-note amber" style={{ marginBottom: 8 }}>⚠ Batch {f.batch.batch_no} in Batch Detail is for “{f.batch.product_name}”, but the formula chosen is “{fm.name}”. Check before adding.</div> : null; })()}
       {rows === null ? <Empty>Loading…</Empty> : rows.length === 0 ? <Empty>Nothing planned for this day.</Empty> :
         <div className="table-wrap"><table className="tbl"><thead><tr><th>Floor</th><th>Product</th><th>kg</th><th>Batch no.</th><th>Machine</th><th>Status</th><th>Planned by</th><th></th></tr></thead>
           <tbody>{rows.map((p) => <tr key={p.id}><td>{FLOORS[p.floor]}</td><td>{p.name} <span className="small-muted">v{p.version}</span></td><td>{p.batch_kg}</td><td>{p.batch_no || "—"}</td><td>{p.machine || "—"}</td><td>{p.status.replace("_", " ")}{p.cancel_reason ? " — " + p.cancel_reason : ""}</td><td>{p.planned_by_name}</td>
-            <td>{p.status === "planned" && <button className="fx-mini" onClick={async () => { if (await moveDate("this batch", p.id, p.plan_date, "prod_plan_move", "p_plan")) load(); }}>Move</button>} {p.status === "planned" && p.latest_version > p.version && <button className="fx-mini" title="A newer formula version exists" onClick={async () => { if (window.confirm(`Use formula version ${p.latest_version} instead of ${p.version} for this batch?`) && await useLatest(p.id)) load(); }}>⚠ Use v{p.latest_version}</button>} {(p.status === "planned" || p.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(p)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
+            <td>{p.kind === "generic" && p.status !== "cancelled" && <button className="fx-mini" onClick={() => setBulk(p.id)}>Brands</button>} {p.status === "planned" && <button className="fx-mini" onClick={async () => { if (await moveDate("this batch", p.id, p.plan_date, "prod_plan_move", "p_plan")) load(); }}>Move</button>} {p.status === "planned" && p.latest_version > p.version && <button className="fx-mini" title="A newer formula version exists" onClick={async () => { if (window.confirm(`Use formula version ${p.latest_version} instead of ${p.version} for this batch?`) && await useLatest(p.id)) load(); }}>⚠ Use v{p.latest_version}</button>} {(p.status === "planned" || p.status === "in_progress") && <button className="fx-mini" onClick={() => cancel(p)}>Cancel</button>}</td></tr>)}</tbody></table></div>}
     </div>
   );
 }

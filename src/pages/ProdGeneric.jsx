@@ -42,8 +42,8 @@ export default function GenericFormulas() {
 
 function GenericDetail({ id, onClose, onNewVersion }) {
   const { isOwner } = useData();
-  const [g, setG] = useState(null); const [view, setView] = useState(null); const [edit, setEdit] = useState(null); const [typed, setTyped] = useState(null); const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => { const r = await rpc("prod_generic_open", { p_formula: id }); if (r.ok) setG(r.data); return r.ok; }, [id]);
+  const [g, setG] = useState(null); const [view, setView] = useState(null); const [edit, setEdit] = useState(null); const [typed, setTyped] = useState(null); const [step, setStep] = useState(null); const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => { const [r, x] = await Promise.all([rpc("prod_generic_open", { p_formula: id }), rpc("prod_generic_more", { p_formula: id })]); if (r.ok && x.ok) setG({ ...r.data, ...x.data }); return r.ok && x.ok; }, [id]);
   useEffect(() => { load().then((ok) => { if (!ok) onClose(); }); }, [load]); // eslint-disable-line
   if (!g) return <Modal title="Opening…" onClose={onClose}><Empty>Loading…</Empty></Modal>;
   const decide = async (b, yes) => {
@@ -54,21 +54,22 @@ function GenericDetail({ id, onClose, onNewVersion }) {
   };
   const remove = async (b) => { const reason = window.prompt(`Why take ${b.brand} ${b.pack || ""} off this formula?`); if (!reason?.trim()) return; const r = await run(supabase.rpc("prod_generic_brand_remove", { p_id: b.id, p_reason: reason }), "Removed"); if (r.ok) load(); };
   const openFormula = async () => { const r = await rpc("prod_formula_get", { p_formula: id }); if (r.ok) setView(r.data); };
-  const saveEdit = async () => { setBusy(true); const r = await run(supabase.rpc("prod_generic_edit", { p_formula: id, p_name: edit.name, p_density: readDensity(edit.density).value }), "Saved"); setBusy(false); if (r.ok) { setEdit(null); load(); } };
+  const whole = (v) => (String(v ?? "").trim() === "" ? null : Math.round(Number(v)));
+  const saveEdit = async () => { setBusy(true); let r = await rpc("prod_generic_edit", { p_formula: id, p_name: edit.name, p_density: readDensity(edit.density).value }); if (r.ok) r = await run(supabase.rpc("prod_generic_limits", { p_formula: id, p_shelf: whole(edit.shelf), p_hold: whole(edit.hold) }), "Saved"); setBusy(false); if (r.ok) { setEdit(null); load(); } };
   const ltr = litres(100, g.density);
   return (
     <Modal title={`${g.approval_no} · ${g.name}`} onClose={onClose} xl actions={<button className="btn-ghost" onClick={onClose}>Close</button>}>
-      <p style={{ margin: "0 0 10px" }}><Firm id={g.firm_id} /> {FIRMS[g.firm_id]} · pH {g.ph_min != null ? `${g.ph_min} – ${g.ph_max}` : "not set"} · density {g.density ? `${g.density} kg per litre (100 kg = ${ltr} litres)` : "not set"}</p>
+      <p style={{ margin: "0 0 10px" }}><Firm id={g.firm_id} /> {FIRMS[g.firm_id]} · pH {g.ph_min != null ? `${g.ph_min} – ${g.ph_max}` : "not set"} · density {g.density ? `${g.density} kg per litre (100 kg = ${ltr} litres)` : "not set"}<br />Approved shelf life {g.shelf_months ? `${g.shelf_months} months` : "not set"} · bulk holding time {g.hold_days ? `${g.hold_days} days (warning only)` : "not set"}</p>
       {isOwner && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
         <button className="btn-primary" onClick={openFormula}>Formula, pH, phases, SOP</button>
         <button className="btn-ghost" onClick={() => onNewVersion({ approval: g.approval_no, firm: g.firm_id, name: g.name })}>Upload a new version</button>
-        <button className="btn-ghost" onClick={() => setEdit({ name: g.name, density: g.density ?? "" })}>✎ Name and density</button></div>}
+        <button className="btn-ghost" onClick={() => setEdit({ name: g.name, density: g.density ?? "", shelf: g.shelf_months ?? "", hold: g.hold_days ?? "" })}>✎ Name, density, shelf life</button></div>}
 
       <h4 style={{ margin: "10px 0 6px" }}>Brands under {g.approval_no} ({g.brands.length})</h4>
       {g.brands.length === 0 ? <Empty>No brand confirmed yet.</Empty> :
-        <div className="table-wrap"><table className="tbl"><thead><tr><th>Brand</th><th>Pack</th><th>Party</th><th>Equivalent product</th><th>Confirmed by</th>{isOwner && <th></th>}</tr></thead>
-          <tbody>{g.brands.map((b) => <tr key={b.id}><td><b>{b.brand}</b></td><td>{b.pack}</td><td>{b.party || "—"}</td><td>{b.eq || "—"}</td><td className="small-muted">{b.by}, {new Date(b.at).toLocaleDateString("en-IN")}</td>
-            {isOwner && <td style={{ whiteSpace: "nowrap" }}><button className="fx-mini" disabled={busy} onClick={() => setTyped({ ...b, locked: true })}>Equivalent</button> <button className="fx-mini" disabled={busy} onClick={() => remove(b)}>Remove</button></td>}</tr>)}</tbody></table></div>}
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>Brand</th><th>Pack</th><th>Party</th><th>Equivalent product</th>{g.firm_id === "VH" && <th>Own last-step ingredients</th>}<th>Confirmed by</th>{isOwner && <th></th>}</tr></thead>
+          <tbody>{g.brands.map((b) => <tr key={b.id}><td><b>{b.brand}</b></td><td>{b.pack}</td><td>{b.party || "—"}</td><td>{b.eq || "—"}</td>{g.firm_id === "VH" && <td>{(g.extras[b.id] || []).map((e) => <div key={e.ingredient}>{e.ingredient}{e.qty != null && <span className="small-muted"> · {e.qty} kg per 100 kg</span>}</div>)}{!g.extras[b.id] && <span className="small-muted">Same as the bulk</span>}</td>}<td className="small-muted">{b.by}, {new Date(b.at).toLocaleDateString("en-IN")}</td>
+            {isOwner && <td style={{ whiteSpace: "nowrap" }}><button className="fx-mini" disabled={busy} onClick={() => setTyped({ ...b, locked: true })}>Equivalent</button> {g.firm_id === "VH" && <button className="fx-mini" disabled={busy} onClick={() => setStep(b)}>Last step</button>} <button className="fx-mini" disabled={busy} onClick={() => remove(b)}>Remove</button></td>}</tr>)}</tbody></table></div>}
 
       {isOwner && <>
         <h4 style={{ margin: "16px 0 4px" }}>Suggested, waiting for you ({g.suggestions.length})</h4>
@@ -83,11 +84,34 @@ function GenericDetail({ id, onClose, onNewVersion }) {
           {g.refused.map((b) => <div key={b.id} style={{ margin: "4px 0" }}>{b.brand} {b.pack || ""}{b.party ? ` · ${b.party}` : ""} <span className="small-muted">{b.by}, {new Date(b.at).toLocaleDateString("en-IN")}</span> <button className="fx-mini" onClick={() => setTyped({ ...b, eq_id: null })}>Confirm after all</button></div>)}</details>}
       </>}
       {typed && <BrandForm start={typed} equivalents={g.equivalents} onClose={() => setTyped(null)} onSave={async (b) => { if (await decide(b, true)) setTyped(null); }} />}
-      {edit && <Modal title="Name and density" onClose={() => setEdit(null)} actions={<><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={busy || edit.name.trim().length < 2 || !!readDensity(edit.density).error} onClick={saveEdit}>Save</button></>}>
+      {step && <LastStep b={step} lines={g.extras[step.id] || []} onClose={(done) => { setStep(null); if (done) load(); }} />}
+      {edit && <Modal title="Name, density and shelf life" onClose={() => setEdit(null)} actions={<><button className="btn-ghost" onClick={() => setEdit(null)}>Cancel</button><button className="btn-primary" disabled={busy || edit.name.trim().length < 2 || !!readDensity(edit.density).error} onClick={saveEdit}>Save</button></>}>
         <Field label="Generic name"><input className="inp" style={FULL} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
         <Field label="Density (kg per litre)" hint={readDensity(edit.density).error || "Used to turn kg of bulk into litres. Leave empty if it is not known."}><input className="inp" type="number" step="0.001" style={{ width: 140 }} value={edit.density} onChange={(e) => setEdit({ ...edit, density: e.target.value })} /></Field>
+        <Field label="Approved shelf life (months)" hint="The expiry of a brand never goes beyond it. Leave empty if it is not known."><input className="inp" type="number" min="3" max="72" style={{ width: 140 }} value={edit.shelf} onChange={(e) => setEdit({ ...edit, shelf: e.target.value })} /></Field>
+        <Field label="Bulk holding time (days)" hint="How long the bulk may wait before filling. This only gives a warning."><input className="inp" type="number" min="1" max="365" style={{ width: 140 }} value={edit.hold} onChange={(e) => setEdit({ ...edit, hold: e.target.value })} /></Field>
       </Modal>}
       {view && <FormulaView view={view} onClose={() => { setView(null); load(); }} onChanged={() => { setView(null); load(); }} />}
+    </Modal>
+  );
+}
+
+// VH only: what is added at the last step to the bulk taken for this brand (fragrance or any other ingredient), per 100 kg of finished product
+function LastStep({ b, lines, onClose }) {
+  const [rms, setRms] = useState(null); const [busy, setBusy] = useState(false);
+  const label = (r) => `${r.name} · ${r.id}`;
+  const [rows, setRows] = useState(lines.length ? lines.map((l) => ({ rm: `${l.rm_name} · ${l.rm_id}`, qty: String(l.qty) })) : [{ rm: "", qty: "" }]);
+  useEffect(() => { rpc("prod_rm_list").then((r) => { if (!r.ok) { onClose(); return; } const drop = new Set((r.data.same || []).map((s) => s.rm_id)); setRms(r.data.rms.filter((x) => !drop.has(x.id))); }); }, []); // eslint-disable-line
+  if (!rms) return <Modal title="Last step" onClose={() => onClose()}><Empty>Loading…</Empty></Modal>;
+  const find = (t) => rms.find((r) => label(r).toLowerCase() === t.trim().toLowerCase()) || null, used = rows.filter((r) => r.rm.trim() || r.qty !== ""), bad = used.some((r) => !find(r.rm) || !(Number(r.qty) > 0));
+  const set = (i, p) => setRows((x) => x.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  const save = async () => { setBusy(true); const r = await run(supabase.rpc("prod_generic_brand_extras", { p_brand: b.id, p_lines: used.map((x) => { const m = find(x.rm); return { ingredient: m.name.trim().slice(0, 120), rm_id: m.id, qty: Number(x.qty) }; }) }), "Saved"); setBusy(false); if (r.ok) onClose(true); };
+  return (
+    <Modal title={`Last step for ${b.brand} ${b.pack || ""}`} onClose={() => onClose()} wide actions={<><button className="btn-ghost" onClick={() => onClose()}>Cancel</button><button className="btn-primary" disabled={busy || bad} onClick={save}>Save</button></>}>
+      <p className="small-muted" style={{ margin: "0 0 10px" }}>Only what this brand gets on top of the common bulk, for example its own fragrance, in kg per 100 kg of finished product. If brands use different fragrances, leave the fragrance out of the generic formula and give it here for each brand. Batches already planned keep the old list.</p>
+      <datalist id="last-rms">{rms.map((r) => <option key={r.id} value={label(r)} />)}</datalist>
+      {rows.map((r, i) => <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}><input className="inp" list="last-rms" placeholder="Raw material (choose from the list)" style={{ flex: 1, minWidth: 0, borderColor: r.rm.trim() && !find(r.rm) ? "crimson" : undefined }} value={r.rm} onChange={(e) => set(i, { rm: e.target.value })} /><input className="inp" type="number" min="0" step="0.0001" placeholder="kg / 100 kg" style={{ width: 120 }} value={r.qty} onChange={(e) => set(i, { qty: e.target.value })} /><button className="icon-btn" title="Remove" onClick={() => setRows((x) => x.filter((_, j) => j !== i))}>✕</button></div>)}
+      <button className="btn-ghost sm" onClick={() => setRows((x) => [...x, { rm: "", qty: "" }])}>＋ Add an ingredient</button>
     </Modal>
   );
 }

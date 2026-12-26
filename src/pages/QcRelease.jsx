@@ -216,9 +216,9 @@ function Entries({ rows, log = [], preset, today, onOpen, onNew, onDelete }) {
       if (r.stage === "packing") { if (!pack.length) out.push({ t: "pack", rows: pack }); pack.push(r); continue; }
       const isBulk = r.stage === "bulk", isVpFp = r.stage === "fp" && r.firm_id === "VP", isVhFp = r.stage === "fp" && r.firm_id === "VH" && !!r.batch_no;
       if (!isBulk && !isVpFp && !isVhFp) { out.push({ t: "row", r }); continue; }
-      const key = (isVhFp ? "vh|" : "") + (isBulk ? gk(r.batch_no, r.mfg) : gk(groupOf(r.batch_no), r.mfg));
+      const isVh = isVhFp || (isBulk && r.firm_id === "VH"), key = (isVh ? "vh|" : "") + (isBulk ? gk(r.batch_no, r.mfg) : gk(groupOf(r.batch_no), r.mfg));
       let g = groups.get(key);
-      if (!g) { g = { t: "batch", key, vh: isVhFp, bulk: [], fps: [] }; groups.set(key, g); out.push(g); }
+      if (!g) { g = { t: "batch", key, vh: isVh, bulk: [], fps: [] }; groups.set(key, g); out.push(g); }
       (isBulk ? g.bulk : g.fps).push(r);
     }
     for (const g of groups.values()) g.fps.sort((a, b) => String(a.batch_no || "").localeCompare(String(b.batch_no || "")));

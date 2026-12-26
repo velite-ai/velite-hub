@@ -107,7 +107,7 @@ function List({ rows, stateFor, onOpen }) {
                 const st = stateFor(r); const n = groupSize[gk(r)];
                 return (
                   <tr key={r.id} className="qc-tr" onClick={() => onOpen(r)}>
-                    <td className="nowrap bd-c-batch" data-label="Batch"><span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span><b>{r.batch_no}</b>{n > 1 && <small className="qc-sub"> {r.child_letter === "A" || !r.child_letter ? "mother" : "child"} of {n}</small>}</td>
+                    <td className="nowrap bd-c-batch" data-label="Batch"><span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span><b>{r.batch_no}</b>{r.bulk_plan_id ? <small className="qc-sub"> child of bulk {r.group_no}</small> : n > 1 && <small className="qc-sub"> {r.child_letter === "A" || !r.child_letter ? "mother" : "child"} of {n}</small>}</td>
                     <td className="bd-c-ent" data-label="Entered">{enteredAt(r) && <><span>{istText(enteredAt(r))}</span><small className="qc-sub bd-by">by {r.created_by_name}</small></>}</td>
                     <td className="bd-c-chg" data-label="Last changed">{changedAt(r) && <><span>{istText(changedAt(r))}</span><small className="qc-sub bd-by">by {r.updated_by_name}</small></>}</td>
                     <td className="nowrap bd-c-type" data-label="Type"><small className="qc-sub">{r.kind === "tube" ? "Tubes only" : "Other than tubes"}</small></td>
@@ -137,7 +137,7 @@ function Planned({ rows, onOpen, canEdit, reload }) {
         <div key={r.id} className="qc-row">
           <span className="qc-row-main"><b><span className="tk-firm" style={{ background: FIRM_COLORS[r.firm_id] }}>{r.firm_id}</span>{r.product_name}</b><small>{r.batch_no} · {KINDS[r.kind]} · mfg {fmtM(r.mfg)}{r.mrp != null ? ` · ₹${r.mrp}` : ""}</small></span>
           <button className="btn-ghost sm" onClick={() => onOpen(r)}>Open</button>
-          {canEdit && <button className="btn-primary sm" onClick={() => mark(r)}>Mark as made</button>}
+          {r.bulk_plan_id ? <small className="qc-sub">from bulk {r.group_no}: filled in Production</small> : canEdit && <button className="btn-primary sm" onClick={() => mark(r)}>Mark as made</button>}
         </div>))}
     </div>
   );
@@ -202,7 +202,7 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
   const packForCalc = packNum || packFromName(f.product_name)?.num || "";
   const piecesCalc = piecesFor(f.batch_size, packForCalc);
   useEffect(() => {
-    if (readOnly || piecesTouched || !armed.current || piecesCalc == null) return;
+    if (readOnly || row?.bulk_plan_id || piecesTouched || !armed.current || piecesCalc == null) return;
     setF((x) => (String(x.pieces) === String(piecesCalc) ? x : { ...x, pieces: String(piecesCalc) }));
   }, [piecesCalc]); // eslint-disable-line
   const uspCalc = f.firm_id === "VH" ? uspFor(f.mrp, packNum) : null;
@@ -252,17 +252,18 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
     const r = await run(supabase.from("hub_batches").update({ deleted_at: new Date().toISOString() }).eq("id", row.id), "Deleted");
     if (r.ok) { onSaved(); onClose(); }
   };
-  const dis = readOnly;
+  const dis = readOnly, bulk = !!row?.bulk_plan_id, lock = dis || bulk;   // a brand filled from a bulk: number, dates and quantity come from Production
 
   return (
     <Modal title={isNew ? "New batch" : `${row.product_name} · ${row.batch_no}`} onClose={onClose} wide cls="bd-modal"
-      actions={<>{!isNew && !dis && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Delete</button>}<button className="btn-ghost" onClick={onClose}>{dis ? "Close" : "Cancel"}</button>{!dis && <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>}</>}>
+      actions={<>{!isNew && !lock && <button className="btn-danger" onClick={remove} style={{ marginRight: "auto" }}>Delete</button>}<button className="btn-ghost" onClick={onClose}>{dis ? "Close" : "Cancel"}</button>{!dis && <button className="btn-primary" onClick={save} disabled={busy}>{busy ? "Saving…" : "Save"}</button>}</>}>
       {dis && <div className="small-muted" style={{ marginBottom: 8 }}>You can look at batches but not change them.</div>}
       {row && enteredAt(row) && <div className="small-muted" style={{ marginBottom: 8 }}>Entered {istText(enteredAt(row))} by {row.created_by_name}{changedAt(row) ? ` · Last changed ${istText(changedAt(row))} by ${row.updated_by_name}` : ""}</div>}
+      {bulk && <div className="rg-note" style={{ marginBottom: 8 }}>🧴 Filled from bulk <b>{row.group_no}</b>. Its number, manufacturing month and quantity come from Production → Bulk batches. MRP, market, note and name can be changed here.</div>}
       <div className="form-grid">
-        <Field label="Firm"><select className="form-inp" value={f.firm_id} onChange={set("firm_id")} disabled={dis}><option value="">Choose…</option><option>VP</option><option>VH</option></select></Field>
-        <Field label="Type"><select className="form-inp" value={f.kind} onChange={set("kind")} disabled={dis}>{Object.entries(KINDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
-        <Field label="Manufacturing month"><input className="form-inp" type="month" value={f.mfg ? f.mfg.slice(0, 7) : ""} onChange={setMfg} disabled={dis} /></Field>
+        <Field label="Firm"><select className="form-inp" value={f.firm_id} onChange={set("firm_id")} disabled={lock}><option value="">Choose…</option><option>VP</option><option>VH</option></select></Field>
+        <Field label="Type"><select className="form-inp" value={f.kind} onChange={set("kind")} disabled={lock}>{Object.entries(KINDS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+        <Field label="Manufacturing month"><input className="form-inp" type="month" value={f.mfg ? f.mfg.slice(0, 7) : ""} onChange={setMfg} disabled={lock} /></Field>
         <Field label="Expires after (months)" hint={shelfNote || "e.g. 24. The expiry month is worked out from it; it starts with the months of the last batch of this product."}><input className="form-inp" type="number" min="1" max="72" value={f.shelf} onChange={setShelf} disabled={dis} placeholder="24" /></Field>
         <Field label="Expiry month" hint={f.mfg && f.shelf ? `Mfg ${f.mfg.slice(5, 7)}/${f.mfg.slice(2, 4)} + ${f.shelf} months: best before the month of manufacture counted as the first month.` : "Filled in automatically."}><input className="form-inp" type="month" value={f.exp ? f.exp.slice(0, 7) : ""} onChange={setExp} disabled={dis} /></Field>
       </div>
@@ -271,7 +272,7 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
       </Field>
       <div className="form-grid">
         <Field label="Batch number" hint={isNew && !batchTouched ? (f.firm_id ? (suggestion ? "Worked out from the latest batch numbers. Type over it to change." : f.firm_id === "VH" && f.kind === "other" ? "Choose the product: the number starts with its first two letters." : "") : "Choose the firm first.") : ""}>
-          <input className="form-inp" value={f.batch_no} onChange={(e) => { setBatchTouched(true); set("batch_no")(e); }} disabled={dis} />
+          <input className="form-inp" value={f.batch_no} onChange={(e) => { setBatchTouched(true); set("batch_no")(e); }} disabled={lock} />
           {isNew && suggestion && f.batch_no !== suggestion && <button type="button" className="link-btn" onClick={() => { setBatchTouched(false); setF((x) => ({ ...x, batch_no: suggestion })); }}>Use suggested: {suggestion}</button>}</Field>
         <Field label="MRP (₹)"><input className="form-inp" type="number" min="0" step="0.01" value={f.mrp} onChange={set("mrp")} disabled={dis} /></Field>
         {f.firm_id === "VH" && <Field label="Unit sale price (₹)" hint="Worked out: MRP ÷ pack size."><input className="form-inp" value={uspCalc != null ? uspCalc.toFixed(2) : ""} disabled placeholder="MRP ÷ pack size" /></Field>}
@@ -281,21 +282,21 @@ function BatchForm({ row, draft, all, products, readOnly, onClose, onSaved }) {
       </div>
       {dup && <div className="mt-dup">⚠️ This batch number is already used for {f.firm_id} {KINDS[f.kind].toLowerCase()} in the same year.</div>}
       <div className="form-grid">
-        <Field label="Batch size"><div style={{ display: "flex", gap: 6 }}><input className="form-inp" type="number" min="0" step="any" value={f.batch_size} onChange={(e) => { armed.current = true; set("batch_size")(e); }} disabled={dis} /><select className="form-inp" style={{ maxWidth: 80 }} value={f.batch_size_unit} onChange={set("batch_size_unit")} disabled={dis}><option>kg</option><option>ltr</option></select></div></Field>
+        <Field label="Batch size"><div style={{ display: "flex", gap: 6 }}><input className="form-inp" type="number" min="0" step="any" value={f.batch_size} onChange={(e) => { armed.current = true; set("batch_size")(e); }} disabled={lock} /><select className="form-inp" style={{ maxWidth: 80 }} value={f.batch_size_unit} onChange={set("batch_size_unit")} disabled={lock}><option>kg</option><option>ltr</option></select></div></Field>
         <Field label="Pieces" hint={piecesCalc != null ? `Worked out: ${f.batch_size} ${f.batch_size_unit} ÷ ${packForCalc} ${f.firm_id === "VH" ? packUnit : (packFromName(f.product_name)?.unit || "g/ml")} = ${piecesCalc.toLocaleString("en-IN")} (1 kg or 1 ltr taken as 1000 g or ml). Type over it to change.` : "Worked out from the batch size and the pack size."}>
-          <input className="form-inp" type="number" min="0" value={f.pieces} onChange={(e) => { setPiecesTouched(true); set("pieces")(e); }} disabled={dis} />
-          {!dis && piecesTouched && piecesCalc != null && String(f.pieces) !== String(piecesCalc) && <button type="button" className="link-btn" onClick={() => { setPiecesTouched(false); setF((x) => ({ ...x, pieces: String(piecesCalc) })); }}>Use worked out: {piecesCalc.toLocaleString("en-IN")}</button>}</Field>
+          <input className="form-inp" type="number" min="0" value={f.pieces} onChange={(e) => { setPiecesTouched(true); set("pieces")(e); }} disabled={lock} />
+          {!lock && piecesTouched && piecesCalc != null && String(f.pieces) !== String(piecesCalc) && <button type="button" className="link-btn" onClick={() => { setPiecesTouched(false); setF((x) => ({ ...x, pieces: String(piecesCalc) })); }}>Use worked out: {piecesCalc.toLocaleString("en-IN")}</button>}</Field>
         <Field label="Market"><select className="form-inp" value={MARKETS.includes(f.market) ? f.market : f.market ? "__other" : ""} onChange={(e) => setF((x) => ({ ...x, market: e.target.value === "__other" ? "Other" : e.target.value }))} disabled={dis}><option value="">India / not specified</option>{MARKETS.map((m) => <option key={m}>{m}</option>)}<option value="__other">Other…</option></select></Field>
       </div>
       {f.market && !MARKETS.includes(f.market) && <Field label="Which market?"><input className="form-inp" value={f.market === "Other" ? "" : f.market} onChange={set("market")} disabled={dis} /></Field>}
       <Field label="Note"><textarea className="form-inp" value={f.note} onChange={set("note")} disabled={dis} placeholder="For example: different MRP, new formula, tube short pending" /></Field>
-      <label className="chk" style={{ margin: "4px 0 10px" }}><input type="checkbox" checked={f.status === "planned"} onChange={(e) => setF((x) => ({ ...x, status: e.target.checked ? "planned" : "made" }))} disabled={dis} /> Planned in advance (number reserved, not made yet). It will not go to QC Release until marked as made.</label>
+      <label className="chk" style={{ margin: "4px 0 10px" }}><input type="checkbox" checked={f.status === "planned"} onChange={(e) => setF((x) => ({ ...x, status: e.target.checked ? "planned" : "made" }))} disabled={lock} /> Planned in advance (number reserved, not made yet). It will not go to QC Release until marked as made.</label>
 
       {sib.length > 0 && (
         <div className="bd-split"><b>Same batch, other products</b>
           {sib.sort((a, b) => ((a.child_letter || "A") < (b.child_letter || "A") ? -1 : 1)).map((s) => <div key={s.id} className="small-muted">{s.batch_no} · {s.product_name} {s.pieces ? `· ${s.pieces.toLocaleString("en-IN")} pcs` : ""} {s.mrp != null ? `· ₹${s.mrp}` : ""}</div>)}
         </div>)}
-      {!dis && (
+      {!lock && (
         <div className="bd-split">
           <b>{isNew ? "Split this batch into more products" : "Add another product from this batch"}</b>
           <div className="small-muted">The same lot filled into other products gets the next letters (A, B, C). They share the manufacturing and expiry month.</div>
